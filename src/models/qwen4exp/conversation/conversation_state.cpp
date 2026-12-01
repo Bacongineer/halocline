@@ -104,7 +104,7 @@ bool conversation_state_sizes(const ModelGeometry& g, ConversationStateSizes& z,
         !product(convolution, {(uint64_t) g.ssm_conv_channels, (uint64_t) (g.ssm_d_conv - 1)}) ||
         !add(recurrence, convolution) ||
         !product(z.gdn, {(uint64_t) g.n_gdn_layers(), recurrence, sizeof(float)}) ||
-        !product(z.ple, {halo::kernels::NG_HIST, halo::kernels::NG_HC_DIM, sizeof(float)}) ||
+        !product(z.ple, {halo::kernels::NG_HIST, (uint64_t) halo::kernels::ple_hc_dim(), sizeof(float)}) ||
         !product(z.tail, {(uint64_t) (halo::kernels::qsa_real_shapes().idx_block - 1),
                           (uint64_t) g.idx_key_dim, sizeof(float)}) ||
         !product(z.dead, {(uint64_t) g.idx_key_dim, sizeof(float)}))

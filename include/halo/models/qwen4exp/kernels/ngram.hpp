@@ -21,8 +21,12 @@
 // All of those are asserted observable in `ple_parity.cpp` rather than trusted.
 #pragma once
 
+#include "halo/models/qwen4exp/kernels/dims.hpp"
+
 #include <cstdint>
 #include <string>
+
+namespace halo { class GgufFile; }
 
 namespace halo::kernels {
 
@@ -39,6 +43,10 @@ inline constexpr int NG_HC_DIM = NG_HC * NG_N_EMBD;                      // 1024
 inline constexpr int NG_HIST = (PLE_CONV_KERNEL - 1) * NGRAM_SIZE;       // 9
 inline constexpr int32_t TOKEN_NULL = -1;       // LLAMA_TOKEN_NULL
 inline constexpr float NG_RMS_EPS = 1e-6f;
+// The active shape's widths (dims.hpp): NG_N_EMBD and NG_HC_DIM above are Flash-Next's, the largest, and size the
+// fixed buffers; every stride and loop bound takes these
+inline int ple_n_embd() { return active_n_embd(); }
+inline int ple_hc_dim() { return NG_HC * active_n_embd(); }
 
 // The table: [160, 320001536] IQ4_NL.  ne0 = 160 is the FAST axis, so one row is 160 contiguous elements =
 // 5 blocks of 32 at 18 bytes = 90 bytes.  The head-slowest flatten then makes 16 rows exactly n_embd = 2560.
@@ -66,6 +74,9 @@ struct PleConsts {
     uint64_t offset[PLE_N_HEADS];
 };
 PleConsts ple_artifact_consts();
+/// The hash constants from a pack's metadata (qwen4exp.ple.layer_multipliers, head_vocab_sizes, head_offsets): empty on
+/// success, else why not.  The offsets must be the running sum of the vocabulary sizes.
+std::string ple_consts_from(const halo::GgufFile& meta, PleConsts& out);
 
 /// `mixed_n = (ctx[0]*m[0]) ^ (ctx[1]*m[1]) ^ ... ^ (ctx[n-1]*m[n-1])` in uint64.
 ///
@@ -97,7 +108,7 @@ int iq4nl_code(int code);
 ///     y[j + QK4_NL/2] = d * kvalues[qs[j] >> 4];
 /// so byte j carries elements j and j+16 - NOT 2j and 2j+1, which is the natural reading and which produces
 /// a perfectly plausible embedding of the wrong 160 values.
-void iq4nl_dequant_row(const uint8_t* row, float* out160);
+void iq4nl_dequant_row(const uint8_t* row, float* out160, int n = PLE_HEAD_DIM);
 
 /// How the table's rows are read. `Direct` is the default: 4 KiB reads from the SSD (platform::DirectFile),
 /// so the table never occupies the process's memory. `Mmap` is the earlier memory-mapped path, kept as the
@@ -174,6 +185,8 @@ public:
     /// True when `PleIoOptions::lock` was asked for and the whole table was locked (false: pages only pre-touched).
     bool locked() const;
     uint64_t rows() const;
+    /// values per row (the table's ne0): the width of one head's slice of the n_embd-wide row
+    int head_dim() const;
     /// "IQ4_NL" or "Q5_0".
     const char* format() const;
 
