@@ -1,0 +1,110 @@
+# Qwen4-35B-A3B: readiness
+
+State on 2026-11-30. No weights, config or tokenizer for Qwen4-35B-A3B are public. This page records what the
+sources say, the shape the engine expects, what a pack of that shape does today, and the port plan. Replace the
+predictions with the real config the day it lands.
+
+## Sources
+
+| Source | What it shows | Tier |
+|---|---|---|
+| Community post (2026-11), quoting withdrawn PRs sgl-project/sgl-amd-mono#227 and ROCm/aiter#8940 | 35B-A3B: 40 layers (30 GDN + 10 sparse attention), 256 experts, 8 routed + 1 shared, hidden 2048, hyper-connections, PLE n-gram embeddings, native MTP, 1M context, `Qwen4ExpForConditionalGeneration` | T4 lead. Both PRs are now titled "Withdrawn" and their diffs return 404; nothing can be checked |
+| openvinotoolkit/openvino#40118 (merged) | QSA (indexer + sparse attention, paged and stateful) validated on `Qwen4-4B-Base-1113-ov-int4-gsadj` | T3 |
+| rkazants/openvino c6574311 | GatedResidual fused for "Qwen4-27B" int4 on an Arc Pro B70: C*D 20480, L 640, and a "tiny Flash-Next" with L 8 | T3 |
+| QwenLM/qwen-code#15762 (merged 2026-10-28) | `^qwen4` sized at a 1M window (qwen4, -plus, -coder-plus, qwen4.5-max) | T3, hosted models |
+| ggml-org/llama.cpp#31072 | "Get ready for qwen4": an empty feature request | none |
+| HF `Qwen/Qwen3.6-35B-A3B` config.json | hidden 2048, 40 layers, interval 4, 256 experts x 512, 8 routed, shared 512, 16 q / 2 kv heads x 256, GDN 16 k / 32 v heads x 128, vocab 248320 | T3 |
+
+The leaked numbers are exactly the Qwen3.6-35B-A3B backbone, and the Flash-Next tech report ran its QSA ablations
+at 35B-A3B scale. The prediction below is that backbone with Flash-Next's layers (QSA, gated residual, PLE, MTP).
+
+## The shape
+
+| Key | Flash-Next (shipped) | 35B-A3B (predicted) | Basis |
+|---|---|---|---|
+| `block_count` | 48 | 40 | leak, Qwen3.6 |
+| `embedding_length` | 2560 | 2048 | leak, Qwen3.6 |
+| `full_attention_interval` | 4 (12 QSA) | 4 (10 QSA) | leak (30 + 10) |
+| `expert_count` / `expert_used_count` | 512 / 10 | 256 / 8 | leak |
+| `expert_feed_forward_length` (and shared) | 640 | 512 | Qwen3.6 |
+| `attention.head_count` / `_kv` / `key_length` | 24 / 2 / 256 | 16 / 2 / 256 | Qwen3.6 |
+| `attention.indexer.head_count` / `key_length` / `top_k` | 4 / 128 / 2048 | 4 / 128 / 2048 | Flash-Next |
+| `ssm.group_count` / `time_step_rank` / `inner_size` | 16 / 48 / 6144 | 16 / 32 / 4096 | Qwen3.6 |
+| `hyper_connection.count` / `low_rank` | 4 / 320 | 4 / 256 | Flash-Next ratio n_embd / 8; Qwen4-27B's L 640 = 5120 / 8 agrees |
+| `embedding_length_per_layer_input` (PLE) | 160 | 128 | n_embd / 16 heads |
+| `context_length` | 262144 | 262144 native, 1M with YaRN | qwen-code sizes qwen4 at 1M |
+
+`meta.hpp` reads every one of these keys from the pack (`read_geometry`) and compares them with the shape the
+kernels were compiled for (`unsupported_geometry`). The CPU test `adapter_registry_test` holds both shapes.
+
+## What a 35B-A3B pack does today
+
+It is refused when the pack is opened, before any weight moves, with every dimension that differs:
+
+```
+this pack is the Qwen4-35B-A3B shape, which needs the A3B kernel variants (docs/qwen4-a3b.md): block_count 40
+(kernels: 48), embedding_length 2048 (kernels: 2560), expert_used_count 8 (kernels: 10), ...
+```
+
+Before this change the pack check compared only `block_count`, `embedding_length` and the two attention head counts,
+and `model.cpp` took the GDN, indexer, gated-residual and expert-width values from the compiled defaults, so a pack
+that matched those four keys but differed elsewhere would have run on the wrong widths.
+
+Ready without changes:
+
+- **Architecture id and tensor names.** The leak names the same `Qwen4ExpForConditionalGeneration`. The converter
+  (`tools/convert/checkpoint.py`) maps tensors by name and has no width constants.
+- **Context.** No 262144 ceiling in the engine; `resolve_rope_scaling` applies YaRN past `context_length`, and the
+  KV is elastic. 1M is a memory question (below), not a code limit.
+- **PLE from storage.** The PLE table is already read row by row from the pack on the host (`side_tables`).
+
+## The port
+
+The qwen4exp kernels are compiled for one shape. About 65 files carry its widths as `constexpr` (2560 in 47, the
+expert width 640 in 23, top-10 in 20, the GDN widths in 22, hc_lr 320 in 16, 12 query heads per KV head in 3). Each
+needs a second instantiation at the A3B widths, one `.cu` per variant behind a getter (CONTRIBUTING, "Build
+structure"), picked once at start from the pack's geometry. That is one compiled path per shape, not a run-time
+option.
+
+Order, each wave with its parity tests at the A3B geometry against the CPU reference (random weights, so this does
+not wait for the release):
+
+1. **Geometry plumbing.** `include/halo/models/qwen4exp/geometry.hpp` (K, H, FF, NE, blob layout) becomes a
+   per-shape trait; `ModelGeometry` comes from `read_geometry` everywhere (`sessions.cpp` still builds the draft's
+   geometry from defaults); `prefill/common.hpp`, `plan/plan.hpp`, `decode/layout.cpp`.
+2. **MoE.** Router top-8 over 256 (`router_top10.cu`), `dec_moe*`, `s2_expert_grouped.cu`, `s_gemv.cu`,
+   `prefill/moe_fused*.cu`, `expert_mmq.cpp`, `pk_moe.cuh`, the CPU expert tier (blob layout from FF and H), the
+   shared expert.
+3. **Gated residual.** `hc_fused*.cu`, `hc_read_ada.cu`, `fused_gr.cu`, `gr.cu`, `prefill/kernels.cu` at
+   N 2048, LR 256 (D 8192).
+4. **GDN.** `mid_chain*.cu`, `attn_chain_kernel.cuh` (P_NQ 8192, P_NZ 4096, R_HV 32), `fused_gdn.cu`,
+   `native_gdn*.cu`, `prefill/common.hpp`.
+5. **QSA.** `qsa_dec_attn.cu`, `qsa_decode_attn.cu`, `qsa_prompt_attn.cu` at G 8.
+6. **PLE and heads.** `ngram.hpp`, `ple.cu`, `native_ple_postops.cu` (N 2048), `q5k_head.cu`, `q6k_head.cu`
+   (blocks per row from n_embd), `q80_*`.
+7. **MTP.** The draft layer at the A3B widths.
+
+Then the gates on the real weights: greedy identity against a reference, the KLD gate against BF16, `halo-bench`
+decode and prefill, depth rows to 262K and 1M.
+
+## Memory on the reference machine (RTX 4090, 62 GiB)
+
+Estimates from Flash-Next's pack (experts 56.2 GiB at 4.0 bits per weight, PLE in the 31.0 GiB `gguf` section) and
+its elastic KV (about 20 KiB per token over 12 QSA layers at int8, from the engine log).
+
+| Part | Flash-Next | 35B-A3B (predicted) |
+|---|---|---|
+| Routed experts, UD-IQ4_XS class | 56.2 GiB (120.8B weights) | about 15 GiB (32.2B weights): close to fitting in VRAM |
+| PLE table on storage | about 31 GiB (51.2B weights) | about 25 GiB if the n-gram vocabulary stays at 20M per head (41B weights); read from storage, not resident |
+| KV, int8, per token | about 20 KiB | about 17 KiB (10 QSA layers) |
+| KV at 262K / 1M | about 5 GiB / 20 GiB | about 4.3 GiB / 17 GiB |
+
+At 262K the A3B model fits on the card with most experts in VRAM. At 1M the KV takes most of the card and the
+experts move to the host tier, so decode speed at 1M will be well below the 262K speed. Measure it; do not quote this
+table.
+
+## Qwen4-27B (dense)
+
+The only 27B signal is the OpenVINO commit: hidden 5120 (C*D 20480 over 4 branches) with a gated residual of rank 640.
+That puts the gated residual in the dense line too, which the `qwen35` dense stack does not have. Nothing else is
+known; this page covers the 35B-A3B.
