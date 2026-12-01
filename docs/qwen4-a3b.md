@@ -84,6 +84,12 @@ not wait for the release):
    (blocks per row from n_embd), `q80_*`.
 7. **MTP.** The draft layer at the A3B widths.
 
+Progress:
+
+| Wave | State | Evidence |
+|---|---|---|
+| 5. QSA | done: `qsa_decode_attn.cu`, `qsa_dec_attn.cu` (verify and the draft layer's tensor-core form), `qsa_prompt_attn.cu` take G as a template parameter, built at 12 and 8 | `qsa_decode_attn_groups_parity`: 18 of 18 against the CPU reference at G 12 and G 8, FP16 and INT8 KV, the decode kernel bitwise equal to the reference kernel at both; the existing `qsa_dec_attn_parity`, `qsa_seg_parity` (bitwise), `qsa_prompt_attn_parity`, `kv_stream_parity`, `kv_hybrid_parity` pass unchanged |
+
 Then the gates on the real weights: greedy identity against a reference, the KLD gate against BF16, `halo-bench`
 decode and prefill, depth rows to 262K and 1M.
 

@@ -1108,6 +1108,11 @@ add_executable(qsa_dec_attn_parity tests/models/qwen4exp/kernels/qsa_dec_attn_pa
 target_include_directories(qsa_dec_attn_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_dec_attn_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME qsa_dec_attn_parity COMMAND qsa_dec_attn_parity 20)
+# qsa_decode_attn_batch at 12 and 8 query heads per KV head (Flash-Next, 35B-A3B) vs a CPU reference (GPU, synthetic).
+add_executable(qsa_decode_attn_groups_parity tests/models/qwen4exp/kernels/qsa_decode_attn_groups_parity.cpp)
+target_include_directories(qsa_decode_attn_groups_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(qsa_decode_attn_groups_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME qsa_decode_attn_groups_parity COMMAND qsa_decode_attn_groups_parity)
 add_executable(qsa_dec_fused_parity tests/models/qwen4exp/kernels/qsa_dec_fused_parity.cpp)
 target_include_directories(qsa_dec_fused_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_dec_fused_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
