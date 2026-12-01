@@ -33,6 +33,65 @@ int main() {
     check(model::check_architecture(GgufFile((dir / "qwen.gguf").string())).find("block_count") != std::string::npos,
           "qwen4exp without its keys is refused");
 
+    // the shipped Flash-Next pack's geometry keys (QFN-UD-IQ4_XS-v3.1)
+    auto qwen4exp_keys = [](uint64_t layers, uint64_t embd, uint64_t experts, uint64_t used, uint64_t ff,
+                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr) {
+        return std::vector<Kv>{str("general.architecture", "qwen4exp"),
+                               u32("qwen4exp.block_count", layers),
+                               u32("qwen4exp.embedding_length", embd),
+                               u32("qwen4exp.expert_count", experts),
+                               u32("qwen4exp.expert_used_count", used),
+                               u32("qwen4exp.expert_feed_forward_length", ff),
+                               u32("qwen4exp.attention.head_count", heads),
+                               u32("qwen4exp.attention.head_count_kv", 2),
+                               u32("qwen4exp.attention.key_length", 256),
+                               u32("qwen4exp.attention.indexer.head_count", 4),
+                               u32("qwen4exp.attention.indexer.key_length", 128),
+                               u32("qwen4exp.full_attention_interval", 4),
+                               u32("qwen4exp.ssm.state_size", 128),
+                               u32("qwen4exp.ssm.group_count", 16),
+                               u32("qwen4exp.ssm.time_step_rank", ssm_v),
+                               u32("qwen4exp.ssm.conv_kernel", 4),
+                               u32("qwen4exp.ssm.inner_size", ssm_inner),
+                               u32("qwen4exp.hyper_connection.count", 4),
+                               u32("qwen4exp.hyper_connection.low_rank", lr)};
+    };
+    write(dir / "fn.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320), {});
+    {
+        const GgufFile fn((dir / "fn.gguf").string());
+        check(model::check_architecture(fn).empty(), "the Flash-Next geometry is accepted");
+        const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(fn);
+        check(d.n_layers == 48 && d.n_embd == 2560 && d.n_expert == 512 && d.n_expert_used == 10 && d.n_ff_exp == 640,
+              "describe reads the Flash-Next geometry from the pack");
+        core::ModelGeometry g;
+        check(models::qwen4exp::read_geometry(fn, g).empty() && g.ssm_conv_channels == 10240 && g.hc_dim() == 10240,
+              "the derived GDN and gated-residual widths match the kernels'");
+    }
+    write(dir / "pruned.gguf", qwen4exp_keys(48, 2560, 384, 10, 640, 24, 48, 6144, 320), {});
+    check(model::check_architecture(GgufFile((dir / "pruned.gguf").string())).empty(),
+          "a pruned pack with fewer experts is accepted");
+
+    // the leaked Qwen4-35B-A3B shape on the Qwen3.6-35B-A3B backbone (hc_lr assumed n_embd / 8)
+    write(dir / "a3b.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 256), {});
+    {
+        const GgufFile a3b((dir / "a3b.gguf").string());
+        const std::string e = model::check_architecture(a3b);
+        check(e.find("Qwen4-35B-A3B") != std::string::npos, "the A3B shape is refused by name");
+        check(e.find("embedding_length 2048 (kernels: 2560)") != std::string::npos &&
+                  e.find("expert_used_count 8 (kernels: 10)") != std::string::npos &&
+                  e.find("block_count 40 (kernels: 48)") != std::string::npos,
+              "the refusal names each dimension the kernels lack");
+        const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(a3b);
+        check(d.n_layers == 40 && d.n_embd == 2048 && d.n_expert == 256 && d.n_expert_used == 8 && d.n_ff_exp == 512,
+              "describe reads the A3B geometry from the pack");
+    }
+    write(dir / "odd.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 32, 48, 6144, 320), {});
+    {
+        const std::string e = model::check_architecture(GgufFile((dir / "odd.gguf").string()));
+        check(e.find("no kernels for") != std::string::npos && e.find("attention.head_count 32") != std::string::npos,
+              "another shape is refused with its dimensions");
+    }
+
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;
 }

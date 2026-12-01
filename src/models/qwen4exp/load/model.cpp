@@ -1,5 +1,6 @@
 #include "halo/model/rope_flags.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "../meta.hpp"
 #include "context.hpp"
 
 namespace halo::models::qwen4exp::generate {
@@ -11,8 +12,8 @@ int model(Context& context) {
     auto& rope_cfg = *context.rope_cfg;
     auto& err = *context.err;
 
-    halo::core::ModelGeometry g;   // canonical defaults; the model file overrides the MoE shape below
-    int64_t K = 10;
+    halo::core::ModelGeometry g;   // read from the model file below; the pack's check refused any shape the kernels lack
+    int64_t K = g.n_expert_used;
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
     // (rope_scaling.hpp); the only hard constraint is "set before that", and dying on a bad rope key beats
@@ -20,12 +21,17 @@ int model(Context& context) {
     {
         halo::model::RopeKeys keys;   // the model file's rope keys, when it carries any
         {
-            // the model file is the authority on its own MoE shape (a pruned variant has fewer experts);
-            // everything else in the geometry is unchanged
+            // the model file is the authority on its own geometry (a pruned variant has fewer experts); a shape the
+            // compiled kernels do not run stops here, before any weight moves
             try {
                 halo::GgufFile model_gguf(o.native_shards.front());   // the metadata shard
-                if (const halo::MetaValue* v = model_gguf.get("qwen4exp.expert_count")) g.n_expert = (int64_t) v->u;
-                if (const halo::MetaValue* v = model_gguf.get("qwen4exp.expert_used_count")) K = (int64_t) v->u;
+                std::string ge = read_geometry(model_gguf, g);
+                if (ge.empty()) ge = unsupported_geometry(g);
+                if (!ge.empty()) {
+                    halo::log::error("halo generate", "%s: %s", o.model.c_str(), ge.c_str());
+                    return 2;
+                }
+                K = g.n_expert_used;
                 keys = halo::model::rope_keys(model_gguf, "qwen4exp");
             } catch (const std::exception& e) {
                 halo::log::error("halo generate", "reading the model's expert shape from %s: %s",

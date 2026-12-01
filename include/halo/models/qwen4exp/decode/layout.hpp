@@ -50,6 +50,7 @@ struct ModelGeometry {
 
     // MoE, on every layer
     int64_t n_expert = 512;
+    int64_t n_expert_used = 10;
     int64_t n_ff = 640;
 
     int64_t hc_dim() const { return hc * n_embd; }
