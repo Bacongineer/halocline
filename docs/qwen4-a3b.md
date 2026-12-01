@@ -88,6 +88,8 @@ Progress:
 
 | Wave | State | Evidence |
 |---|---|---|
+| 1. Plumbing | done: `kernels/dims.hpp` names both shapes' widths and the active one (set at start from the pack); the pack check accepts a shape only if it is one of the compiled ones, and the A3B shape behind `kA3BKernelsReady`; the prefill host sizes every buffer from the pack (`set_dims`), the 640 / 1280 / 12288 / 24 literals named; the expert pool's verify windows take the pack's width | `adapter_registry_test` 14 of 14; greedy identity against main 3037795b on the Flash-Next pack: 900 tokens identical |
+| 3. Gated residual, first step | the 2560-only reads (`hc_fused`, `hc_fused_ada`) run only for Flash-Next; any other width takes the 8-bit copies' read (`hc8_gr.cu`, any width), which the BF16 read now calls with the pack's width | the tuned A3B reads are still to come |
 | 5. QSA | done: `qsa_decode_attn.cu`, `qsa_dec_attn.cu` (verify and the draft layer's tensor-core form), `qsa_prompt_attn.cu` take G as a template parameter, built at 12 and 8 | `qsa_decode_attn_groups_parity`: 18 of 18 against the CPU reference at G 12 and G 8, FP16 and INT8 KV, the decode kernel bitwise equal to the reference kernel at both; the existing `qsa_dec_attn_parity`, `qsa_seg_parity` (bitwise), `qsa_prompt_attn_parity`, `kv_stream_parity`, `kv_hybrid_parity` pass unchanged |
 
 Then the gates on the real weights: greedy identity against a reference, the KLD gate against BF16, `halo-bench`

@@ -66,9 +66,9 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
                       host_w, staged ? &m.stage : nullptr);
     }
     split_q(m.Qf, m.q, T, m.cs);
-    rms_rows(m.q, (const float*) wqn->data, T * 24, 256, 256, EPS, m.cs);
-    rope(m.q, T, 24, 256, 6144, p0, halo::kernels::rope_scaling(), m.cs);
-    if (st.kv_rot) halo::kernels::fwht256_inplace_cuda(m.q, T * 24, m.cs);
+    rms_rows(m.q, (const float*) wqn->data, T * NH, 256, 256, EPS, m.cs);
+    rope(m.q, T, NH, 256, QD, p0, halo::kernels::rope_scaling(), m.cs);
+    if (st.kv_rot) halo::kernels::fwht256_inplace_cuda(m.q, T * NH, m.cs);
     rms_rows(m.q_idx, (const float*) wiqn->data, T * 4, 128, 128, EPS, m.cs);
     rope(m.q_idx, T, 4, 128, 512, p0, halo::kernels::rope_scaling(), m.cs);
     // the indexer appends, token by token; then scores + selection for many queries at once:
@@ -106,11 +106,11 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
                                                             m.attn, T, m.cs))
         for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
             const int64_t nb = std::min(m.attn_batch, T - t0);
-            halo::kernels::qsa_decode_attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,
+            halo::kernels::qsa_decode_attn_batch(m.q + t0 * QD, pools, m.sel_ids + t0 * m.cap,
                                                    m.steps_dev + t0 * halo::kernels::kStepCount, m.cap,
-                                                   s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
+                                                   s, m.attn_scratch, m.attn + t0 * QD, nb, m.cs);
         }
-    if (st.kv_rot || st.kv_hybrid) halo::kernels::fwht256_inplace_cuda(m.attn, T * 24, m.cs);
+    if (st.kv_rot || st.kv_hybrid) halo::kernels::fwht256_inplace_cuda(m.attn, T * NH, m.cs);
     gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs);
     if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err)) return false;
     ++qsa_index;

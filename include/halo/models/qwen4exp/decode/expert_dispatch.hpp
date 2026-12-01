@@ -12,6 +12,7 @@ struct ExpertDispatch {
     halo::kernels::cpu::ExpertPool* pool = nullptr;
     ExpertSource* src = nullptr;
     int64_t n_expert = halo::kernels::cpu::NE;
+    int64_t n_embd = halo::kernels::cpu::H;   ///< the pack's width: a window's activation rows and output rows
 
     /// Counters, for the driver to report rather than for control flow.
     int64_t layers = 0;

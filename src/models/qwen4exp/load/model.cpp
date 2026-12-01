@@ -32,6 +32,9 @@ int model(Context& context) {
                     return 2;
                 }
                 K = g.n_expert_used;
+                halo::kernels::Qwen4Shape shape = halo::kernels::Qwen4Shape::FlashNext;
+                shape_of(g, shape);   // refused above unless one of the compiled shapes
+                halo::kernels::set_active_shape(shape);
                 keys = halo::model::rope_keys(model_gguf, "qwen4exp");
             } catch (const std::exception& e) {
                 halo::log::error("halo generate", "reading the model's expert shape from %s: %s",

@@ -6,6 +6,7 @@
 #include "halo/model/adapter.hpp"
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 
 #include <string>
 
@@ -60,15 +61,26 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
 }
 
 // The shape the Qwen4-35B-A3B leaks describe (2026-11, unconfirmed; docs/qwen4-a3b.md): the Qwen3.6-35B-A3B backbone
-// with the Flash-Next layers.  Named so a pack of it is refused by what it is, not only by a list of numbers.
+// with Flash-Next's layers.  Its widths are kernels::qwen4exp_dims::A3B's.
+inline core::ModelGeometry a3b_geometry() {
+    using D = halo::kernels::qwen4exp_dims::A3B;
+    core::ModelGeometry g;
+    g.n_embd = D::N; g.n_layers = 40; g.hc = D::HC; g.hc_lr = D::LR;
+    g.n_expert = D::NE; g.n_expert_used = D::KT; g.n_ff = D::FF;
+    g.n_head = D::NH; g.n_head_kv = D::NKV; g.ssm_k_heads = D::HK; g.ssm_v_heads = D::HV; g.ssm_state_size = D::S;
+    g.ssm_value_dim = D::S * D::HV;
+    g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_value_dim;
+    return g;
+}
 inline bool is_a3b_shape(const core::ModelGeometry& g) {
     return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert == 256 && g.n_expert_used == 8;
 }
 
-// Empty when this build's kernels run geometry `g`, else every dimension that differs.  The kernels are compiled for
-// one shape (ModelGeometry's defaults); a pruned pack may carry fewer experts than they hold.
-inline std::string unsupported_geometry(const core::ModelGeometry& g) {
-    const core::ModelGeometry k;
+/// Whether every path runs the A3B shape (the port in docs/qwen4-a3b.md).  Until then an A3B pack is refused at open.
+inline constexpr bool kA3BKernelsReady = false;
+
+// Every dimension of `g` that differs from the shape `k`; a pruned pack may carry fewer experts than `k` holds.
+inline std::string geometry_diff(const core::ModelGeometry& g, const core::ModelGeometry& k) {
     std::string diff;
     auto cmp = [&](const char* name, int64_t have, int64_t want, bool at_most = false) {
         if (at_most ? (have >= 1 && have <= want) : have == want) return;
@@ -93,11 +105,28 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
     cmp("ssm.inner_size", g.ssm_value_dim, k.ssm_value_dim);
     cmp("hyper_connection.count", g.hc, k.hc);
     cmp("hyper_connection.low_rank", g.hc_lr, k.hc_lr);
-    if (diff.empty()) return {};
-    const std::string what = is_a3b_shape(g) ? "the Qwen4-35B-A3B shape, which needs the A3B kernel variants "
-                                               "(docs/qwen4-a3b.md)"
-                                             : "a qwen4exp shape this build has no kernels for";
-    return "this pack is " + what + ": " + diff;
+    return diff;
+}
+
+/// The compiled shape geometry `g` is, or false when it is neither.
+inline bool shape_of(const core::ModelGeometry& g, halo::kernels::Qwen4Shape& out) {
+    if (geometry_diff(g, core::ModelGeometry{}).empty()) { out = halo::kernels::Qwen4Shape::FlashNext; return true; }
+    if (geometry_diff(g, a3b_geometry()).empty()) { out = halo::kernels::Qwen4Shape::A3B; return true; }
+    return false;
+}
+
+// Empty when this build runs geometry `g`, else why not: every dimension that differs from the shape it is closest to.
+inline std::string unsupported_geometry(const core::ModelGeometry& g) {
+    halo::kernels::Qwen4Shape s;
+    if (shape_of(g, s)) {
+        if (s == halo::kernels::Qwen4Shape::A3B && !kA3BKernelsReady)
+            return "this pack is the Qwen4-35B-A3B shape, whose kernels are not finished yet (docs/qwen4-a3b.md)";
+        return {};
+    }
+    if (is_a3b_shape(g))
+        return "this pack is the Qwen4-35B-A3B shape but not the widths it was predicted with (docs/qwen4-a3b.md): " +
+               geometry_diff(g, a3b_geometry());
+    return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
 inline std::string validate_meta(const GgufFile& f) {

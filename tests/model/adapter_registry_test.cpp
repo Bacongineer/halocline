@@ -77,13 +77,23 @@ int main() {
         const GgufFile a3b((dir / "a3b.gguf").string());
         const std::string e = model::check_architecture(a3b);
         check(e.find("Qwen4-35B-A3B") != std::string::npos, "the A3B shape is refused by name");
-        check(e.find("embedding_length 2048 (kernels: 2560)") != std::string::npos &&
-                  e.find("expert_used_count 8 (kernels: 10)") != std::string::npos &&
-                  e.find("block_count 40 (kernels: 48)") != std::string::npos,
-              "the refusal names each dimension the kernels lack");
+        check(e.find("not finished") != std::string::npos, "the A3B shape is refused until its kernels are done");
+        core::ModelGeometry g;
+        kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
+        check(models::qwen4exp::read_geometry(a3b, g).empty() && models::qwen4exp::shape_of(g, shape) &&
+                  shape == kernels::Qwen4Shape::A3B,
+              "the A3B pack is recognised as the A3B shape");
         const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(a3b);
         check(d.n_layers == 40 && d.n_embd == 2048 && d.n_expert == 256 && d.n_expert_used == 8 && d.n_ff_exp == 512,
               "describe reads the A3B geometry from the pack");
+    }
+    // the A3B size with another gated-residual rank: refused with the dimensions that differ from the prediction
+    write(dir / "a3b_lr.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 320), {});
+    {
+        const std::string e = model::check_architecture(GgufFile((dir / "a3b_lr.gguf").string()));
+        check(e.find("not the widths it was predicted with") != std::string::npos &&
+                  e.find("hyper_connection.low_rank 320 (kernels: 256)") != std::string::npos,
+              "an A3B-sized pack with other widths names each difference");
     }
     write(dir / "odd.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 32, 48, 6144, 320), {});
     {

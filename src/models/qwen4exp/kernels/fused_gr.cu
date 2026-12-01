@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "halo/log.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 
 namespace halo::kernels {
 namespace {
@@ -688,7 +689,13 @@ void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
             std::exit(1);
         }
     }
-    if (hc8_gr_read_multi(a, n_tok, N, HC, stream)) return;
+    // the 8-bit copies' read takes any width; the BF16 kernels below are built for Flash-Next's
+    if (hc8_gr_read_multi(a, n_tok, active_n_embd(), HC, stream)) return;
+    if (active_n_embd() != N) {
+        halo::log::error("halo", "fused_gr_read_multi: the BF16 read is built for n_embd %d; this pack's %d needs its "
+                                 "8-bit gated-residual copies (the hc8 section)", N, active_n_embd());
+        std::exit(1);
+    }
     m.xn = xn_scratch;
     m.T = n_tok;
     cudaStream_t st = (cudaStream_t) stream;
@@ -712,7 +719,12 @@ void fused_gr_read(const FusedGrArgs& a, void* stream) {
         halo::log::error("halo", "fused_gr_read: invalid arguments");
         std::exit(1);
     }
-    if (hc8_gr_read_multi(&a, 1, N, HC, stream)) return;
+    if (hc8_gr_read_multi(&a, 1, active_n_embd(), HC, stream)) return;
+    if (active_n_embd() != N) {
+        halo::log::error("halo", "fused_gr_read: the BF16 read is built for n_embd %d; this pack's %d needs its "
+                                 "8-bit gated-residual copies (the hc8 section)", N, active_n_embd());
+        std::exit(1);
+    }
     cudaStream_t st = (cudaStream_t) stream;
     gr_down_kernel<<<DOWN_BLOCKS + 1, THREADS, 0, st>>>(a);
     gr_up_kernel<<<UP_BLOCKS, THREADS, 0, st>>>(a);

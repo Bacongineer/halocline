@@ -13,8 +13,17 @@ namespace halo::prefill::detail {
 
 using Clock = std::chrono::steady_clock;
 constexpr float EPS = 1e-6f;
-constexpr int64_t N = halo::kernels::cpu::H, HC = 4, D = N * HC, LR = 320, K = halo::kernels::cpu::K, NE = halo::kernels::cpu::NE;
-constexpr int64_t C = 10240, ZV = 6144, HV = 48;
+// The pack's widths, set once at start from its geometry (set_dims, from init and the sizing calls); Flash-Next's until
+// then.  Process-wide like the expert layout: an engine serves one model.
+//   N n_embd, HC/D/LR the gated residual (streams, HC * N, low rank), K/NE routed and total experts, FF the expert and
+//   shared expert width, C/ZV/HV the GDN conv channels, value width and value heads, NH/QD the QSA query heads and their
+//   width (NH * head_dim; the gated query is 2 * QD)
+inline int64_t N = 2560, HC = 4, D = 10240, LR = 320, K = 10, NE = 512, FF = 640;
+inline int64_t C = 10240, ZV = 6144, HV = 48, NH = 24, QD = 6144;
+inline void set_dims(const core::ModelGeometry& g) {
+    N = g.n_embd; HC = g.hc; D = g.hc_dim(); LR = g.hc_lr; K = g.n_expert_used; NE = g.n_expert; FF = g.n_ff;
+    C = g.ssm_conv_channels; ZV = g.ssm_value_dim; HV = g.ssm_v_heads; NH = g.n_head; QD = g.n_head * g.head_dim;
+}
 // staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) halo::kernels::cpu::expert_layout().max_blob; }
 // host->device expert staging ring of a chunk below stream_all_min(): two groups of MMQ_GROUP experts, so a slot is

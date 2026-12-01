@@ -22,6 +22,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "halo/log.hpp"
 
 namespace halo::kernels {
@@ -1164,7 +1165,8 @@ const DevInfo& dev_info() {
 
 }  // namespace
 
-bool hc_fused_ada_supported() { return dev_info().ok; }
+// the persistent read is built for Flash-Next's widths only (dims.hpp)
+bool hc_fused_ada_supported() { return dev_info().ok && active_shape() == Qwen4Shape::FlashNext; }
 void hc_fused_ada_init() { (void) dev_info(); }
 
 void hc_fused_ada_set_debug(unsigned long long* dbg) { g_dbg = dbg; }
