@@ -171,6 +171,101 @@ class Ranges(FetchCase):
         self.assertEqual(M.verify(str(self.out / "nothing")), [])
 
 
+def raw_shard(entries):
+    """A safetensors file whose header is given as (name, blob, dtype, shape), so a shape can disagree with its bytes."""
+    header, data = {}, b""
+    for name, blob, dtype, shape in entries:
+        header[name] = {"dtype": dtype, "shape": shape, "data_offsets": [len(data), len(data) + len(blob)]}
+        data += blob
+    h = json.dumps(header).encode()
+    return struct.pack("<Q", len(h)) + h + data
+
+
+class LocalSource(unittest.TestCase):
+    """--local-dir reads a checkpoint directory and never opens a socket; verify uses the written manifest."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.src = self.base / "ckpt"
+        self.src.mkdir()
+        for name, body in FILES.items():
+            (self.src / name).write_bytes(body)
+        (self.src / "model.safetensors.index.json").write_bytes(INDEX)
+        self.out = self.base / "out"
+        self.repo = M.REPO
+
+    def tearDown(self):
+        M.REPO = self.repo
+        self.tmp.cleanup()
+
+    def run_cli(self, *argv):
+        with mock.patch.object(sys, "argv", ["mtp_fetch.py", *argv]), \
+                mock.patch.object(M.urllib.request, "urlopen", side_effect=AssertionError("network in local mode")), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            M.main()
+        return out.getvalue()
+
+    def tensor(self, name):
+        return (self.out / "tensors" / (name + ".bin")).read_bytes()
+
+    def test_inventory_names_the_directory_and_only_the_mtp_tensors(self):
+        text = self.run_cli("inventory", "--local-dir", str(self.src), "--out", str(self.out))
+        self.assertFalse(M.pinned(), "a local checkpoint has no pinned revision")
+        inv = json.loads((self.out / "mtp-inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(inv["repo"], M.local_repo(str(self.src)))
+        self.assertEqual(inv["total_bytes"], len(A) + len(B))
+        start_a, end_a = Mirror.span("model-1.safetensors", "mtp.a")
+        self.assertEqual(inv["tensors"], [
+            dict(name="mtp.a", shard="model-1.safetensors", dtype="BF16", shape=[len(A) // 2],
+                 start=start_a, end=end_a, bytes=len(A)),
+            dict(name="mtp.b", shard="model-2.safetensors", dtype="BF16", shape=[len(B) // 2],
+                 start=Mirror.span("model-2.safetensors", "mtp.b")[0],
+                 end=Mirror.span("model-2.safetensors", "mtp.b")[1], bytes=len(B))])
+        self.assertIn("| `mtp.a` | BF16 | %d |" % (len(A) // 2), text)
+        self.assertTrue((self.out / "mtp-inventory.md").is_file())
+
+    def test_fetch_extracts_the_exact_bytes_and_writes_the_manifest(self):
+        self.run_cli("fetch", "--local-dir", str(self.src), "--out", str(self.out))
+        self.assertEqual((self.tensor("mtp.a"), self.tensor("mtp.b")), (A, B))
+        self.assertFalse((self.out / "tensors" / "model.x.bin").exists(), "a non-mtp tensor is not written")
+        rows = {r["name"]: r for r in json.loads((self.out / "mtp-manifest.json").read_text(encoding="utf-8"))}
+        self.assertEqual(rows["mtp.a"], {
+            "name": "mtp.a", "shard": "model-1.safetensors", "dtype": "BF16", "shape": [len(A) // 2],
+            "start": Mirror.span("model-1.safetensors", "mtp.a")[0],
+            "end": Mirror.span("model-1.safetensors", "mtp.a")[1],
+            "bytes": len(A), "file": "tensors/mtp.a.bin", "sha256": hashlib.sha256(A).hexdigest()})
+        self.assertEqual(rows["mtp.b"]["file"], "tensors/mtp.b.bin")
+
+    def test_verify_is_offline_and_catches_a_corrupt_tensor(self):
+        self.run_cli("fetch", "--local-dir", str(self.src), "--out", str(self.out))
+        M.REPO = M.PINNED                      # a fresh `verify --out` does not know how the directory was filled
+        with mock.patch.object(M.urllib.request, "urlopen", side_effect=AssertionError("verify opened a socket")):
+            self.assertEqual(M.verify(str(self.out)), [])
+            path = self.out / "tensors" / "mtp.a.bin"
+            data = bytearray(path.read_bytes())
+            data[0] ^= 0xFF
+            path.write_bytes(data)             # the same size, so only the hash can see it
+            self.assertEqual(M.verify(str(self.out)), ["mtp.a"])
+        self.assertEqual(M.verify(str(self.out / "nothing")), [])
+
+    def test_a_header_shape_that_does_not_match_its_bytes_is_refused(self):
+        (self.src / "model-1.safetensors").write_bytes(
+            raw_shard([("mtp.a", b"\0" * 8, "BF16", [8])]))   # 8 values of BF16 are 16 bytes, not 8
+        (self.src / "model-2.safetensors").unlink()
+        (self.src / "model.safetensors.index.json").write_bytes(
+            json.dumps({"weight_map": {"mtp.a": "model-1.safetensors"}}).encode())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            self.run_cli("inventory", "--local-dir", str(self.src), "--out", str(self.out))
+        self.assertIn("is 16 bytes", str(cm.exception))
+
+    def test_a_missing_index_is_an_error(self):
+        (self.src / "model.safetensors.index.json").unlink()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(IOError) as cm:
+            self.run_cli("inventory", "--local-dir", str(self.src), "--out", str(self.out))
+        self.assertIn("model.safetensors.index.json", str(cm.exception))
+
+
 class Pinned(unittest.TestCase):
     def test_every_tensor_has_a_hash(self):
         self.assertEqual(len(M.SHA256), 31)

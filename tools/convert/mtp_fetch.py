@@ -7,6 +7,9 @@ list each tensor's byte range, so HTTP range requests read only the headers and 
     python tools/convert/mtp_fetch.py fetch --out DIR [--only SUBSTR]  # the tensors, resumable
     python tools/convert/mtp_fetch.py verify --out DIR             # against SHA256 (exit 3: bad ones)
 
+A checkpoint that is already on disk is read with `--local-dir DIR` instead of the network; the same inventory,
+tensors and manifest are written, and `verify` then checks them against the manifest's own SHA-256.
+
 `fetch` writes one raw file per tensor plus `mtp-manifest.json` (dtype, shape, source shard, byte range, sha256).
 
 A mirror that ignores Range answers 200 with the whole shard (possibly cut to length), which size and hash of the
@@ -33,6 +36,7 @@ REPO = HF_ENDPOINT + "/Qwen/Qwen3.8-Flash-Next/resolve/%s/" % REVISION
 PINNED = HF_ENDPOINT + "/Qwen/Qwen3.8-Flash-Next/resolve/%s/" % PINNED_REVISION   # the revision SHA256 covers
 DTYPE_BYTES = {"BF16": 2, "F16": 2, "F32": 4, "F8_E4M3": 1, "I64": 8, "I32": 4}
 BAD = 3                                             # `verify`'s exit code: a tensor is missing or corrupt
+LOCAL = "local://"                                  # a checkpoint read from disk: REPO = LOCAL + absolute directory + "/"
 
 # sha256 of every MTP tensor at PINNED_REVISION: catches a mirror that ignored Range and corrupted installs
 SHA256 = {
@@ -101,7 +105,30 @@ SHA256 = {
 }
 
 
+def is_local(repo=None):
+    """This run reads a directory, not the pinned repository."""
+    return (REPO if repo is None else repo).startswith(LOCAL)
+
+
+def local_repo(path):
+    """The REPO of a checkpoint directory; `REPO + shard` then names a file."""
+    return LOCAL + os.path.abspath(path).rstrip(os.sep) + "/"
+
+
 def get(url, start=None, end=None, retries=4):
+    if is_local(url):
+        path = url[len(LOCAL):]
+        try:
+            with open(path, "rb") as f:
+                if start is None:
+                    return f.read()
+                f.seek(start)
+                data = f.read(end - start + 1)
+        except OSError as e:
+            raise IOError("%s: %s" % (path, e.strerror or e))
+        if len(data) != end - start + 1:
+            raise IOError("short read: %d of %d bytes from %s" % (len(data), end - start + 1, path))
+        return data
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "mtp-fetch"})
@@ -133,7 +160,29 @@ def check_range(status, content_range, start, end):
 
 def pinned():
     """The tensors' hashes are the pinned revision's: they apply when this run reads that revision."""
-    return REPO == PINNED
+    return not is_local() and REPO == PINNED
+
+
+def local_source(out):
+    """`out` was filled from a directory, so its manifest, not the pinned table, says what the bytes should be."""
+    if is_local():
+        return True
+    try:
+        with open(os.path.join(out, "mtp-inventory.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("repo", "")).startswith(LOCAL)
+    except (OSError, ValueError):
+        return False
+
+
+def tensor_size(dtype, shape):
+    """Bytes a tensor of this dtype and shape occupies; a local shard's data offsets must span exactly this."""
+    width = DTYPE_BYTES.get(dtype)
+    if width is None:
+        raise IOError("unsupported safetensors dtype %s" % dtype)
+    n = 1
+    for d in shape:
+        n *= int(d)
+    return n * width
 
 
 def sha256_of(path):
@@ -147,6 +196,8 @@ def sha256_of(path):
 def resolve_repo():
     """REPO, or the repository's current files when the pinned revision is gone from it (a 404 on its index)."""
     global REPO
+    if is_local():
+        return REPO
     try:
         req = urllib.request.Request(REPO + "model.safetensors.index.json", method="HEAD",
                                      headers={"User-Agent": "mtp-fetch"})
@@ -177,6 +228,11 @@ def inventory(out):
         for name, meta in header.items():
             if name in mtp and mtp[name] == shard:
                 a, b = meta["data_offsets"]
+                if is_local():
+                    size = tensor_size(meta["dtype"], meta["shape"])
+                    if size != b - a:
+                        sys.exit("%s: %s %s is %d bytes, its data_offsets span %d"
+                                 % (name, meta["dtype"], meta["shape"], size, b - a))
                 rows.append(dict(name=name, shard=shard, dtype=meta["dtype"], shape=meta["shape"],
                                  start=base + a, end=base + b - 1, bytes=b - a))
                 total += b - a
@@ -236,6 +292,11 @@ def fetch(out, only):
                     print("%s %.0f%%" % (r["name"], 100 * (pos - r["start"]) / r["bytes"]), file=sys.stderr)
             if os.path.getsize(path) != r["bytes"]:
                 sys.exit("%s: size %d != %d" % (path, os.path.getsize(path), r["bytes"]))
+            if is_local():
+                size = tensor_size(r["dtype"], r["shape"])
+                if os.path.getsize(path) != size:
+                    sys.exit("%s: %d bytes, %s %s is %d" % (r["name"], os.path.getsize(path),
+                                                            r["dtype"], r["shape"], size))
             digest = sha256_of(path)
             if want is None or digest == want:
                 break
@@ -249,9 +310,31 @@ def fetch(out, only):
         json.dump(manifest, f, indent=1)
 
 
+def verify_local(out):
+    """Names of tensors whose file is missing, the wrong size or not the SHA-256 `fetch` recorded for it."""
+    try:
+        with open(os.path.join(out, "mtp-manifest.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return []
+    bad = []
+    for r in rows:
+        path = os.path.join(out, r["file"])
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            bad.append(r["name"])
+            continue
+        if size != r["bytes"] or size != tensor_size(r["dtype"], r["shape"]) or sha256_of(path) != r["sha256"]:
+            bad.append(r["name"])
+    return bad
+
+
 def verify(out):
     """Names of fetched tensors that are missing or wrong against SHA256 ([] if right or nothing to check).
-    Verdicts are cached in tensors/verified.json by size and mtime."""
+    Verdicts are cached in tensors/verified.json by size and mtime; a local source is checked against its manifest."""
+    if local_source(out):
+        return verify_local(out)
     tdir = os.path.join(out, "tensors")
     if not pinned() or not os.path.isdir(tdir):
         return []
@@ -288,9 +371,18 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--revision", help="read this revision of the checkpoint instead of the pinned one (e.g. main); "
                                        "its tensors are not hash-checked")
+    ap.add_argument("--local-dir", metavar="DIR",
+                    help="read the checkpoint from this directory (model.safetensors.index.json and its shards); "
+                         "no network, and verify then checks the manifest's own hashes")
     a = ap.parse_args()
-    if a.revision:
-        global REVISION, REPO
+    global REVISION, REPO
+    if a.local_dir and a.revision:
+        ap.error("--local-dir and --revision are exclusive")
+    if a.local_dir:
+        if not os.path.isdir(a.local_dir):
+            ap.error("missing checkpoint directory: %s" % a.local_dir)
+        REPO = local_repo(a.local_dir)
+    elif a.revision:
         REVISION = a.revision
         REPO = REPO.replace("/resolve/%s/" % PINNED_REVISION, "/resolve/%s/" % a.revision)
     if a.cmd == "verify":                           # offline
