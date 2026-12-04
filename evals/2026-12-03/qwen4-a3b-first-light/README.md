@@ -189,3 +189,34 @@ prefill_layout_test            448 cases, 0 failed
 serve.tests.test_generation_tags  3 tests OK
 tools/convert unittest         133 tests OK (skipped=1)
 ```
+
+## The served 262K path
+
+Release `99b7cc8c` (main), the shipped `data/profiles/qwen4exp-40x256.prof`, the pack with the MTP head, server
+line `--spec 8 --prefill auto --max-context 262144 --kv int8`:
+
+```
+[server] Halocline-Qwen4-35B-A3B  prefill=auto ctx=262144 kv=int8 ... spec=8
+[server] auto     ram-experts=11.2GB pool-affinity=auto pool=23
+[server] loaded   18.5GiB 60.1s  cuda0=18.1GiB ram=0.4GiB
+[server] kv       0.5/3.3GiB cuda0 elastic
+```
+
+The server's KV is elastic, so all 10,000 expert slots stay in VRAM at 262,144 (18.1 GiB of weights and state);
+the CLI run above that allocates the whole KV up front is the one that gives 1.7 GiB back to RAM.
+
+A direct request, `temperature 0`, `max_tokens 48`:
+
+```
+prompt 34 tokens, 76.9 ms (442.1 tok/s)
+24 tokens generated in 135.0 ms (177.8 tok/s), 14 of 18 drafts accepted
+content: "The capital of France is Paris."
+```
+
+Through the console, model `qwen4-a3b`, 28-token prompt, `max_tokens 24`:
+
+```
+prompt 58.9 ms (475.4 tok/s); 24 tokens in 128.8 ms (186.3 tok/s), 11 of 16 drafts accepted
+```
+
+Both are one request each, with a warm engine; not a benchmark.

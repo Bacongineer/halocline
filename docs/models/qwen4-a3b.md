@@ -48,8 +48,11 @@ Placement target on the reference machine: 10,000 of the 10,240 layer/expert slo
 the pack's `40x256` key. `--expert-profile-save` replaces it with a learned placement after real traffic.
 
 Context: 262,144 tokens at int8 KV. The QSA layers store 1,056 B per cell layer (10.3 KiB/token over the ten
-layers) plus the pooled indexer keys, about 3.6 GiB in all. 1M needs `--kv q4_0` or `k8v4`, fewer expert slots
-or `--kv-resident`, and is not measured yet.
+layers) plus the pooled indexer keys. The server's KV is elastic, so at 262,144 the engine holds 18.1 GiB of
+weights and state in VRAM with all 10,000 slots in the cache and grows the KV as the conversation does (3.3 GiB
+capacity, 0.5 GiB in use after the first request). A CLI run that allocates the whole 262K KV up front takes
+5.45 GiB and gives 1.7 GiB of the cache back to RAM (14.2 GiB, 88% of the experts); the served path does not.
+1M needs `--kv q4_0` or `k8v4`, fewer expert slots or `--kv-resident`, and is not measured yet.
 
 ## What is measured
 
@@ -61,6 +64,8 @@ First light, 2026-12-03, on the RTX 4090, greedy:
 | 10,000-slot profile, 1,024 cells, no drafter | 114.6 tok/s | 91.2 tok/s |
 | 10,000-slot profile, 8,192 cells, no drafter | 118.1 tok/s | 102.6 tok/s |
 | 10,000-slot profile, 8,192 cells, `--spec 8` | 111.2 tok/s | 155.0 tok/s |
+| Server, 262,144 cells, elastic KV, 18.1 GiB of weights, `--spec 8` | 442 tok/s (34-token prompt) | 177.8 tok/s (14 of 18 drafts) |
+| Console (`qwen4-a3b`), same pack and settings | 475 tok/s (28-token prompt) | 186.3 tok/s (11 of 16 drafts) |
 
 The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
 no-drafter run: `<think>The user is asking a simple factual question: "What is the capital of France?" The answer is
