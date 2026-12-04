@@ -96,6 +96,33 @@ Decoded: `<think>The user is asking a simple factual question: "What is the capi
 experts in VRAM (29%), 11.5 GiB in RAM, and 2.83 distinct experts per layer read over PCIe per token, so the 39 tok/s
 is a placement result, not the model's speed. The first token took 24.2 s (load and PLE).
 
+## Placement: nearly every expert in VRAM
+
+The same pack and prompt with a 10,000-slot profile (all but 240 of the 10,240 layer/expert pairs; 15.9 GiB of
+experts in VRAM, 0.4 GiB in RAM):
+
+```
+pre-filled 10000 of 10000 slots from the profile in 31.7 s (537 MB/s); slot 0 verified
+experts live in VRAM 15.9 GiB (98%), RAM 0.4 GiB (2%), file (SSD) 0.0 GiB (0%); 16.2 GiB in all
+```
+
+```
+16 tokens at 1,024 cells: decode 91.23 tok/s, prefill 114.64 tok/s, first token 1.0 s
+32 tokens at 8,192 cells: decode 102.63 tok/s, prefill 118.12 tok/s, first token 1.0 s
+pcie experts: 0.11 distinct experts per layer read over PCIe
+```
+
+The 32-token greedy output decodes to:
+
+```
+<think>The user is asking a simple factual question: "What is the capital of France?" The answer is Paris.
+I should give a direct, concise answer.
+```
+
+The same 16-token prefix as the 3,000-slot run, so placement changed the speed and not the greedy tokens. This is one
+run; the point is that the model's speed on this card is a placement question, not a kernel wall. A learned profile
+(the engine's `--expert-profile-save`) and a spawned/steered placement are the next steps, not a port.
+
 ## What this does not show
 
 - No KLD or greedy identity against llama.cpp yet. The claim is "it runs and reasons coherently", not "it matches

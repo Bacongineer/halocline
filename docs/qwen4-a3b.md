@@ -161,7 +161,10 @@ Numbers are single runs on the RTX 4090, not tuned results. The commands, raw ou
   `<|im_start|>user\nWhat is the capital of France?<|im_end|>\n<|im_start|>assistant\n` prefilled 14 tokens in
   189.9 ms (74 t/s), then 16 tokens in 405.5 ms (39 t/s) at 1,024 cells, 24.2 s to the first token (load and PLE).
   The output is `<think>The user is asking a simple factual question: "What is the capital of` - coherent, so the
-  dense, GDN, QSA, PLE and MoE paths agree on the real weights well enough to reason.
+  dense, GDN, QSA, PLE and MoE paths agree on the real weights well enough to reason. With a 10,000-slot profile
+  (15.9 GiB, 98% of the experts in VRAM) the same run is 91 t/s at 1,024 cells and 102.6 t/s at 8,192 cells, prefill
+  118 t/s, first token 1.0 s, and the 32-token answer ends "The answer is Paris. I should give a direct, concise
+  answer." The speed is a placement question, not a kernel wall.
 - The real pack's experts are IQ4_XS gate/up with Q4_K down (types 23/23/12). Q4_K down was in neither expert format
   list; it is now (`D_FMTS`, `DM_D_FMTS`) and the decode grouped kernels take it at FF 512. The device-planned MoE
   tail still says "an expert format the kernels do not cover", so those layers keep the host plan and the CPU/MMVQ
@@ -173,5 +176,5 @@ Numbers are single runs on the RTX 4090, not tuned results. The commands, raw ou
   A3B, since the 8-bit GR copies take any width.
 - Still open: the A3B drafter (wave 8; a pack that carries `mtp/*` is now refused by name), the device-planned MoE
   tail for Q4_K down, a shipped `qwen4exp-40x256` expert profile, the KLD and greedy gates against llama.cpp,
-  vision, and every performance number (39 t/s is one run with 29% of experts in VRAM and a naive profile; it is not
-  a result).
+  vision, and a learned rather than hand-written placement (the 10,000-slot profile is layer-major; the engine's
+  `--expert-profile-save` is the way to rank by routing).
