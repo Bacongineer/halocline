@@ -174,9 +174,20 @@ int sessions(Context& context) {
         if (o.spec < 2) o.mtp.clear();
         if (!o.mtp.empty()) mtp.set_prompt_len((int64_t) o.tokens.size());
         if (o.batch > 0) mtp.set_stores(o.batch, slot_cap);   // a draft K/V per batch slot
-        // the draft layer is the canonical model's MTP head (512 experts) even when the target is pruned,
-        // so it always sees the canonical geometry; `static` because MtpDrafter keeps a reference
-        static const halo::core::ModelGeometry draft_geometry{};
+        // The draft layer is one canonical MTP head at the target's widths (A3B: 2048 hidden, FF 512, 256 experts;
+        // Flash-Next: 2560/640/512). Its expert count comes from the section's own size, so a pruned target does not
+        // shrink the drafter. `static`: MtpDrafter keeps a reference, and this object outlives this call.
+        static halo::core::ModelGeometry draft_geometry;
+        draft_geometry = g;
+        const uint64_t draft_blob = halo::kernels::cpu::mtp_blob_bytes(g.n_embd, g.n_ff);
+        if (draft_blob > 0 && srcs.mtp_experts.size() % draft_blob == 0) {
+            const uint64_t n = srcs.mtp_experts.size() / draft_blob;
+            if (n >= 1 && n <= 4096) draft_geometry.n_expert = (int64_t) n;
+        }
+        halo::log::info("halo mtp", "draft geometry: n_embd %lld, n_ff %lld, %lld experts, %lld heads, blob %llu",
+                        (long long) draft_geometry.n_embd, (long long) draft_geometry.n_ff,
+                        (long long) draft_geometry.n_expert, (long long) draft_geometry.n_head,
+                        (unsigned long long) draft_blob);
         if (!o.mtp.empty() && !mtp.load(halo::core::MtpFiles::from(srcs), draft_geometry, ss, o.spec, err, o.mtp_window)) { halo::log::error("halo generate", "%s%s", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
     }
