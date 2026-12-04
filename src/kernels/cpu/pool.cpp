@@ -408,7 +408,16 @@ int ExpertPool::split_multi_batch(const NativeFmt& f, ExpertJobMulti* jobs, int 
     mjobs_ = jobs;
     nfmt_ = &f;
     const int threads = active_.load(std::memory_order_relaxed) + 1;
-    const int tpt = cpu_avx512_ok() ? kTasksPerThread : kTasksPerThreadAvx2;
+    int tpt = cpu_avx512_ok() ? kTasksPerThread : kTasksPerThreadAvx2;
+    int min_tokens = jobs[0].nt, max_tokens = jobs[0].nt, token_sum = 0;
+    for (int e = 0; e < nb; ++e) {
+        min_tokens = std::min(min_tokens, jobs[e].nt);
+        max_tokens = std::max(max_tokens, jobs[e].nt);
+        token_sum += jobs[e].nt;
+    }
+    // Uniform batches retain the existing partitioning. Uneven batches get shorter row tasks.
+    if (min_tokens != max_tokens)
+        tpt = std::max(tpt, static_cast<int>(std::lround(tpt * static_cast<double>(max_tokens) * nb / token_sum)));
     // One batch for the whole layer: an expert's down rows start once its own gate/up rows are done and quantized,
     // so there is no barrier between the three steps and the cores' speed differences cost one tail, not two.
     // The share of tasks follows the share of bytes of the two projections.

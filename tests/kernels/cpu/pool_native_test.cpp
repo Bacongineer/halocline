@@ -16,6 +16,7 @@
 #include "halo/kernels/cpu/pool.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -113,6 +114,84 @@ void serial_expert(const Format& fm, const uint8_t* blob, int nt, float* const* 
         for (int t = 0; t < nt; ++t) { cpu::native_quant_h(f, ff[t], hq[t]); hp[t] = hq[t]; }
         cpu::native_down_rows(f, blob, hp, nt, out, 0, H);
     }
+}
+
+bool same_job(const cpu::ExpertJobMulti& a, const cpu::ExpertJobMulti& b) {
+    if (a.blob != b.blob || a.nt != b.nt) return false;
+    for (int t = 0; t < MAXT; ++t)
+        if (a.act[t] != b.act[t] || a.nact[t] != b.nact[t] || a.out[t] != b.out[t]) return false;
+    return true;
+}
+
+// Uneven jobs can appear anywhere. Scheduling must preserve their descriptors and output bounds.
+bool scheduling_contract(const Format& source, cpu::ExpertPool& pool, int& checked) {
+    Format fm{};
+    fm.gu = source.gu;
+    fm.d = source.d;
+    fm.f = source.f;
+    fm.blobs.assign(source.blobs.begin(), source.blobs.begin() + 4);
+    fm.nact.assign(MAXT, std::vector<uint8_t>(cpu::kNativeActBytes));
+    fm.actq.resize(MAXT);
+    std::vector<float> input(H);
+    for (int t = 0; t < MAXT; ++t) {
+        // Small activations keep random IQ4_XS weights within the down activation's fp16 scale range.
+        for (int i = 0; i < H; ++i) input[(size_t) i] = float((i * (t + 3)) % 17 - 8) / 8192.f;
+        cpu::native_quant_act(fm.f, input.data(), fm.nact[(size_t) t].data());
+        cpu::act_quant_any(input.data(), H, fm.actq[(size_t) t]);
+    }
+    const std::array<std::array<int, 4>, 7> shapes{{
+        {{1, 1, 1, 1}}, {{2, 2, 2, 2}}, {{8, 8, 8, 8}}, {{1, 2, 1, 2}},
+        {{8, 1, 2, 1}}, {{1, 8, 2, 1}}, {{1, 2, 1, 8}}
+    }};
+    for (int workers : {1, 2, std::min(7, pool.workers())}) {
+        pool.set_active_workers(workers);
+        for (const auto& shape : shapes) {
+            for (bool async : {false, true}) {
+                std::vector<cpu::ExpertJobMulti> jobs(4);
+                std::vector<std::vector<float>> got(4 * MAXT, std::vector<float>(H + 2, std::nanf("")));
+                std::vector<std::vector<float>> want(4 * MAXT, std::vector<float>(H));
+                for (int e = 0; e < 4; ++e) {
+                    auto& job = jobs[(size_t) e];
+                    job.blob = fm.blobs[(size_t) e].data();
+                    job.nt = shape[(size_t) e];
+                    float* reference[MAXT]{};
+                    for (int t = 0; t < job.nt; ++t) {
+                        job.act[t] = &fm.actq[(size_t) t];
+                        job.nact[t] = fm.nact[(size_t) t].data();
+                        job.out[t] = got[(size_t) (e * MAXT + t)].data() + 1;
+                        reference[t] = want[(size_t) (e * MAXT + t)].data();
+                    }
+                    serial_expert(fm, job.blob, job.nt, reference);
+                }
+                const auto before = jobs;
+                if (async) {
+                    pool.start_split_multi_native(fm.f, jobs.data(), 4);
+                    pool.finish_split_multi_native();
+                } else {
+                    pool.run_split_multi_native(fm.f, jobs.data(), 4);
+                }
+                for (int e = 0; e < 4; ++e) {
+                    if (!same_job(jobs[(size_t) e], before[(size_t) e])) return false;
+                    for (int t = 0; t < MAXT; ++t) {
+                        const auto& actual = got[(size_t) (e * MAXT + t)];
+                        if (!std::isnan(actual.front()) || !std::isnan(actual.back())) return false;
+                        if (t < shape[(size_t) e]) {
+                            const auto& expected = want[(size_t) (e * MAXT + t)];
+                            if (!std::all_of(expected.begin(), expected.end(), [](float v) { return std::isfinite(v); }) ||
+                                std::memcmp(actual.data() + 1, expected.data(), H * sizeof(float)) != 0) return false;
+                        } else if (!std::all_of(actual.begin(), actual.end(), [](float v) { return std::isnan(v); })) {
+                            return false;
+                        }
+                    }
+                }
+                ++checked;
+            }
+        }
+    }
+    pool.run_split_multi_native(fm.f, nullptr, 0);
+    pool.start_split_multi_native(fm.f, nullptr, 0);
+    pool.finish_split_multi_native();
+    return true;
 }
 
 double now_ms() {
@@ -232,6 +311,15 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("pool_native_test: %d runs over %zu formats, %d mismatches\n", checked, formats.size(), bad);
+
+    int contracts = 0;
+    for (const auto& fm : formats) {
+        if (!scheduling_contract(fm, pool, contracts)) {
+            std::printf("Scheduling contract failed for gate/up %d, down %d\n", fm.gu, fm.d);
+            return 1;
+        }
+    }
+    std::printf("Scheduling contract: %d uniform/uneven, sync/async, worker-count cases passed\n", contracts);
 
     if (bench) {   // a decode layer (15 experts x 2 tokens) and a prompt-sized one (96 x 8), experts far apart in memory
         for (const Format& fm : formats) {

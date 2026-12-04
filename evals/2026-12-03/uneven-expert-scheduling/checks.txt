@@ -1,0 +1,44 @@
+Selected stdout from standalone CPU checks against upstream CPU kernels.
+Section labels identify the builds. The tested cases overlap across modes.
+Compiler: C++20, -O3 -DNDEBUG -Wall -Wextra -Werror.
+The control uses the upstream scheduler. The candidate changes only pool.cpp.o.
+Both archives use upstream IQ sources, without the EVEX VNNI addition.
+
+Control, native capabilities:
+pool_native_test: 603 runs over 9 formats, 0 mismatches
+Scheduling contract: 378 uniform/uneven, sync/async, worker-count cases passed
+
+Control, AVX2 task budget through a link-time capability stub:
+pool_native_test: 603 runs over 9 formats, 0 mismatches
+Scheduling contract: 378 uniform/uneven, sync/async, worker-count cases passed
+
+Control, pool_stress 20 7:
+pool_stress: 7 workers + host, 20 s, run_split_multi_native
+pool_stress: 32258 batches (504 after the workers slept), 0 jobs not run, 0 outputs not equal to the first run's, 52567 idle jobs run, 0 still running after a batch or a stop
+pool_stress OK
+
+Candidate, native capabilities:
+pool_native_test: 603 runs over 9 formats, 0 mismatches
+Scheduling contract: 378 uniform/uneven, sync/async, worker-count cases passed
+
+Candidate, AVX2 task budget through the same stub:
+pool_native_test: 603 runs over 9 formats, 0 mismatches
+Scheduling contract: 378 uniform/uneven, sync/async, worker-count cases passed
+
+Candidate, pool_stress 20 7:
+pool_stress: 7 workers + host, 20 s, run_split_multi_native
+pool_stress: 32818 batches (515 after the workers slept), 0 jobs not run, 0 outputs not equal to the first run's, 53555 idle jobs run, 0 still running after a batch or a stop
+pool_stress OK
+
+Focused contract mutation:
+Contract mutation check: control returned 0 as expected
+Contract mutation check: candidate returned 0 as expected
+Contract mutation check: bad returned 1 as expected
+The mutation changed native_down_range(e, r0, r1) to native_down_range(e, r0 + 1, r1).
+
+Structural checks returned zero: platform boundary, model layering, stderr logging, .cu includes.
+Public analyzer: four unittest methods passed, including seven invalid-data cases.
+
+Source SHA-256:
+e628c838921944fcccbc28a5a52872109943c94d77e30b98919d2b415fba86f5  src/kernels/cpu/pool.cpp
+04eea4376baf8d817f5559a01b69f01a2d70e959c4e52fe862d1c5f3dfe59464  tests/kernels/cpu/pool_native_test.cpp
