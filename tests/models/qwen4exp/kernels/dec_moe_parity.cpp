@@ -2,6 +2,7 @@
 //
 //     build/dec_moe_parity <shard1.gguf> [layer,layer,...] [--bench]
 //     build/dec_moe_parity --nvfp4 [--bench]     (synthetic NVFP4 experts with their scale tail, no GGUF)
+//     build/dec_moe_parity --a3b [--bench]       (synthetic Q8_0 gate/up and down at the Qwen4-35B-A3B geometry, no GGUF)
 //     build/dec_moe_parity --kq [--bench]        (synthetic Q4_K / Q5_K / Q6_K gate/up with Q5_1 / Q8_0 down, and
 //                                                 IQ2_XXS / IQ2_S / IQ3_XXS / IQ4_XS gate/up with Q5_0 down, no GGUF)
 //
@@ -43,7 +44,9 @@ namespace K = halo::kernels;
 namespace {
 
 int g_fail = 0;
-constexpr int64_t H = 2560, FF = 640, NE = 512, KK = 10, MT = 8;
+// The geometry: Qwen3.8-Flash-Next by default; --a3b and a GGUF set their own (Qwen4-35B-A3B: 2048, 512, 256, top-8).
+int64_t H = 2560, FF = 640, NE = 512, KK = 10;
+constexpr int64_t MT = 8;
 
 void ck(cudaError_t e, const char* what) {
     if (e != cudaSuccess) {
@@ -196,7 +199,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 2) {
         std::fprintf(stderr, "usage: dec_moe_parity <shard1.gguf> [layer,layer,...] [--bench]\n       dec_moe_parity --nvfp4 [--bench]\n"
-                     "       dec_moe_parity --kq [--bench]\n");
+                     "       dec_moe_parity --kq [--bench]\n       dec_moe_parity --a3b [--bench]\n");
         return 2;
     }
     bool bench = false;
@@ -207,8 +210,10 @@ int main(int argc, char** argv) {
         std::string t;
         while (std::getline(ss, t, ',')) layers.push_back(std::atoi(t.c_str()));
     }
-    const bool nvfp4 = std::strcmp(argv[1], "--nvfp4") == 0, kq = std::strcmp(argv[1], "--kq") == 0;
+    const bool a3b = std::strcmp(argv[1], "--a3b") == 0;
+    const bool nvfp4 = std::strcmp(argv[1], "--nvfp4") == 0, kq = std::strcmp(argv[1], "--kq") == 0 || a3b;
     const bool synth = nvfp4 || kq;
+    if (a3b) { H = 2048; FF = 512; NE = 256; KK = 8; }
     std::unique_ptr<halo::GgufFile> gguf_p;
     if (!synth) gguf_p = std::make_unique<halo::GgufFile>(argv[1]);
     int ndev = 0;
@@ -219,11 +224,35 @@ int main(int argc, char** argv) {
     std::vector<std::pair<int, int>> fmt(64, {-1, -1});
     std::vector<int> auto_layers;
     if (nvfp4) { fmt[0] = {40, 40}; auto_layers.push_back(0); layers.clear(); }
-    if (kq) {
+    if (a3b) {
+        // the tail's only format at n_ff != 640 (dm_ff_ok); the other pairs must report NOT COVERED at this width
+        for (const auto& p : std::vector<std::pair<int, int>>{{12, 7}, {12, 8}, {13, 8}, {14, 8}, {23, 6}, {23, 8}, {23, 12}})
+            std::printf("a3b geometry: gate/up %d, down %d: %s\n", p.first, p.second,
+                        K::dec_moe_formats_ok(p.first, p.second, H, FF) ? "covered" : "not covered");
+        if (K::dec_moe_formats_ok(12, 7, H, FF) || K::dec_moe_formats_ok(23, 6, H, FF)) {
+            std::printf("FAIL: a K = 40 down format is covered at n_ff %lld\n", (long long) FF);
+            ++g_fail;
+        }
+        fmt[0] = {8, 8};
+        auto_layers = {0};
+    } else if (kq) {
         fmt[0] = {12, 7}; fmt[1] = {12, 8}; fmt[2] = {13, 8}; fmt[3] = {8, 8}; fmt[4] = {14, 8};
         fmt[5] = {16, 6}; fmt[6] = {22, 6}; fmt[7] = {18, 6}; fmt[8] = {23, 6};
         fmt[9] = {21, 8}; fmt[10] = {23, 8};
         auto_layers = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    }
+    if (!synth) {   // the geometry from the first expert tensor (n_embd, n_ff, n_expert) and the metadata's top-k
+        const halo::GgufFile& gguf = *gguf_p;
+        for (int l = 0; l < 64; ++l) {
+            const auto* g = gguf.find("blk." + std::to_string(l) + ".ffn_gate_exps.weight");
+            if (!g || g->shape.size() != 3) continue;
+            H = (int64_t) g->shape[0]; FF = (int64_t) g->shape[1]; NE = (int64_t) g->shape[2];
+            break;
+        }
+        for (const auto& kv : gguf.metadata())
+            if (kv.first.size() > 18 && kv.first.compare(kv.first.size() - 18, 18, ".expert_used_count") == 0) KK = (int64_t) kv.second.u;
+        std::printf("geometry: n_embd %lld, n_ff %lld, %lld experts, top-%lld\n", (long long) H, (long long) FF,
+                    (long long) NE, (long long) KK);
     }
     for (int l = 0; !synth && l < 64; ++l) {
         const halo::GgufFile& gguf = *gguf_p;

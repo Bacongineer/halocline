@@ -200,6 +200,15 @@ std::string dec_moe_stats_text(const unsigned long long* w, double windows) {
     return s;
 }
 
+// The expert widths the tail runs at.  n_ff == 640 (Qwen3.8-Flash-Next) for every format.  Other widths (Qwen4-35B-A3B:
+// 512) only with a Q8_0 down: its rows run dm_down_item's generic branch (8 rows an item, row_dot_multi over n_ff / 32
+// blocks), which is native_down_multi_kernel's generic path at any width, so the rows stay bit for bit; the K = 40 and
+// TD == 42 sub-warp dots exist only at 640.  hq holds kDmMaxEnt * 20 blocks: n_ff <= 640.
+static bool dm_ff_ok(int d_type, int64_t n_ff) {
+    if (n_ff == 640) return true;
+    return d_type == 8 && n_ff % 32 == 0 && n_ff > 0 && n_ff <= 640;
+}
+
 bool dec_moe_formats_ok(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, int up_type) {
     if (up_type >= 0 && up_type != gu_type) {
         bool mix = false;
@@ -231,7 +240,7 @@ bool dec_moe_formats_ok(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, i
 #undef DM_PAIR_OK
         default: break;
     }
-    return pair && gu && d && n_ff == 640 && n_embd % 256 == 0 && !iq_old_kernels() && !native_grouped_v1();
+    return pair && gu && d && dm_ff_ok(d_type, n_ff) && n_embd % 256 == 0 && !iq_old_kernels() && !native_grouped_v1();
 }
 
 // cooperative: the grid is resident at once (the down items wait on other blocks' gate/up items)
