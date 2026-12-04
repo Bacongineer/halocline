@@ -38,6 +38,19 @@ All 18 affected conditions had lower launch-mean P99.
 These are not request-latency percentiles or production traffic-weighted gains.
 The test did not measure cycles, utilization, or energy.
 
+### CPU comparison scope (2026-12-03)
+
+The CPU measurements used the contributor's AMD Ryzen 9 7950X3D, not the Intel reference machine in `SPECS.md`.
+On that Ryzen, `cpu_avxvnni_ok()` is false, so the control used the AVX2 `madd` path.
+The measured comparison is EVEX VNNI against AVX2, not EVEX against AVX-VNNI.
+The two VNNI encodings were never compared on a CPU that supports both features.
+On such CPUs, the selector now prefers EVEX over VEX, but this run does not measure that change.
+A comparison on a CPU with both features remains follow-up work.
+
+The private CPU batch harness (`cpu_probe.cpp`, driven by `worker.py`) stayed outside the repository.
+No command here reproduces that retained timing table.
+The commands below reproduce only the exact-output regression tests.
+
 ## Serving trade-off
 
 One RTX 4090 at 450 W served Flash-Next UD-IQ3_XXS with a 65,536-token draft vocabulary.
@@ -51,6 +64,17 @@ Fresh launches ran control, candidate, candidate, control, with two warm pairs p
 | About 259K | 119.96 tokens/s | 123.63 tokens/s | +3.06% |
 
 The result is not a uniform throughput improvement.
+
+### Serving comparison scope (2026-12-03)
+
+These serving measurements also used the contributor's Ryzen 9 7950X3D, which supports AVX-512 VNNI but lacks AVX-VNNI.
+The control selected AVX2 `madd`, while the candidate selected EVEX VNNI for IQ4_NL down rows.
+They did not run on the Intel reference CPU in `SPECS.md`.
+That reference CPU has no AVX-512, so both builds select the same AVX-VNNI kernel there.
+A pair on that reference CPU would measure launch-to-launch drift, not a cost of this change.
+The table above does not isolate kernel cost or establish reference-machine throughput effects.
+Adaptive placement and generated routing can differ between launches.
+
 All 32 timed replies passed their checks and stopped naturally.
 The candidate passed all eight seeded functional checks.
 One control reasoning reply added an unwanted field, despite correct requested values.
