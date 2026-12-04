@@ -3,6 +3,7 @@
 #include "halo/protocol.hpp"
 #include "qfn_state.hpp"
 #include "../../../program/serve/logprobs.hpp"
+#include "../../../program/serve/batch_plan.hpp"
 
 namespace halo::models::qwen4exp::serve {
 
@@ -361,7 +362,7 @@ bool QfnRuntime::batch_step() {
         // slot go to the slots most likely to use them; the others only advance their draft K/V.
         int cont[MR], nc = 0;
         for (int sg = 0; sg < S; ++sg) if (fin_of[sg] == nullptr) cont[nc++] = sg;
-        int nfull = std::min(nc, MR - nc);
+        int nfull = std::min(nc, MB - nc);
         sort_small(cont, nc, [&](int x1, int x2) {
             const BSlot& s1 = bs[(size_t) rows[x1]];
             const BSlot& s2 = bs[(size_t) rows[x2]];
@@ -381,8 +382,14 @@ bool QfnRuntime::batch_step() {
             if (ci < nfull) {
                 mtp.set_cum_th(sl.cum.th());
                 int nd = 0;
-                if (!mtp.draft_seq(b, Rw + (size_t) r0s[sg] * HCN, Tw, outb + r0s[sg], p0s[sg], a, sl.dr, err, sl.dprob,
-                                   &nd)) {
+                const int configured_cap = mtp.max_drafts();
+                // The next window reserves one base row per continuing slot.
+                const int allowance = halo::program::serve::batch_share(ci, nc, MB) - 1;
+                mtp.set_max_drafts(std::min(configured_cap, allowance));
+                const bool drafted = mtp.draft_seq(b, Rw + (size_t) r0s[sg] * HCN, Tw, outb + r0s[sg], p0s[sg], a,
+                                                   sl.dr, err, sl.dprob, &nd);
+                mtp.set_max_drafts(configured_cap);
+                if (!drafted) {
                     std::printf("ERR %s\n", err.c_str());
                     return false;
                 }
