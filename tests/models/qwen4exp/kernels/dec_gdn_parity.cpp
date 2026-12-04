@@ -1,7 +1,7 @@
 // tests/models/qwen4exp/kernels/dec_gdn_parity.cpp - the verify window's GDN block around dec_gdn_rec against the per-stage verify
 // kernels, bitwise.
 //
-//     build/dec_gdn_parity [--bench | --bench-only]
+//     build/dec_gdn_parity [--a3b] [--bench | --bench-only]
 //
 // The reference is the verify window's GDN sequence: native_quantize_q8_1 + native_mmvq (qkv, z),
 // gdn_conv_l2_multi, gdn_ab_multi, gdn_step_norm_multi, native_quantize_q8_1 + native_mmvq (out).  The path under
@@ -44,7 +44,10 @@ using namespace halo::kernels;
 
 namespace {
 
-constexpr int N = 2560, HK = 16, HV = 48, S = 128, C = 2 * HK * S + HV * S, ZV = HV * S;
+// Flash-Next by default; --a3b takes Qwen4-35B-A3B (n_embd 2048, 32 value heads) and its packs' projection types.
+constexpr int HK = 16, S = 128;
+int N = 2560, HV = 48, C = 2 * HK * S + HV * S, ZV = HV * S;
+bool g_a3b = false;
 constexpr float EPS = 1e-6f;
 
 #define CK(x)                                                                                    \
@@ -61,10 +64,11 @@ struct Fmt {
     const char* name;
     int block_bytes;
     int scale_at[2];
+    int qk = 256;   // values per block (Q8_0: 32)
 };
 const Fmt FMTS[] = {
     {12, "Q4_K", 144, {0, 2}}, {13, "Q5_K", 176, {0, 2}}, {14, "Q6_K", 210, {208, -1}},
-    {21, "IQ3_S", 110, {0, -1}}, {23, "IQ4_XS", 136, {0, -1}},
+    {21, "IQ3_S", 110, {0, -1}}, {23, "IQ4_XS", 136, {0, -1}}, {8, "Q8_0", 34, {0, -1}, 32},
 };
 const Fmt& fmt(int t) {
     for (const Fmt& f : FMTS)
@@ -78,11 +82,11 @@ uint16_t sane_half(std::mt19937& rng) {
     return (uint16_t) (((r >> 31) << 15) | ((5u + (r >> 10) % 5u) << 10) | (r & 0x3ffu));
 }
 
-size_t mat_bytes(int t, int n_in, int n_out) { return (size_t) n_out * (n_in / 256) * fmt(t).block_bytes; }
+size_t mat_bytes(int t, int n_in, int n_out) { return (size_t) n_out * (n_in / fmt(t).qk) * fmt(t).block_bytes; }
 
 void* rand_mat(int t, int n_in, int n_out, std::mt19937& rng) {
     const Fmt& f = fmt(t);
-    const size_t nb = (size_t) n_out * (n_in / 256), bytes = nb * f.block_bytes;
+    const size_t nb = (size_t) n_out * (n_in / f.qk), bytes = nb * f.block_bytes;
     std::vector<uint8_t> w(bytes);
     for (auto& b : w) b = (uint8_t) (rng() & 0xff);
     for (size_t k = 0; k < nb; ++k)
@@ -274,7 +278,10 @@ bool parity_gdnf(cudaStream_t s) {
   bool ok = true;
   for (g_gdnf = g_cluster ? 1 : 2; g_gdnf <= 3; ++g_gdnf) {
     std::mt19937 rng(43);
-    const int combos[5][3] = {{14, 23, 14}, {23, 21, 13}, {12, 14, 21}, {13, 12, 23}, {14, 13, 12}};
+    const int combos_fn[5][3] = {{14, 23, 14}, {23, 21, 13}, {12, 14, 21}, {13, 12, 23}, {14, 13, 12}};
+    // A3B: UD-Q6_K_XL keeps every GDN projection Q8_0; UD-IQ4_XS has Q5_K qkv/gate and a Q8_0 out projection
+    const int combos_a3b[5][3] = {{8, 8, 8}, {13, 13, 8}, {8, 13, 8}, {14, 8, 8}, {13, 8, 13}};
+    const auto& combos = g_a3b ? combos_a3b : combos_fn;
     Bufs r = make_bufs(), n = make_bufs(), w8 = make_bufs();
     for (const auto& cb : combos) {
         Layer L = make_layer(cb[0], cb[1], cb[2], rng);
@@ -881,7 +888,12 @@ int main(int argc, char** argv) {
     cudaDeviceProp p{};
     CK(cudaGetDeviceProperties(&p, dev));
     g_cluster = p.major >= 9;
-    const std::string mode = argc > 1 ? argv[1] : "";
+    std::string mode = argc > 1 ? argv[1] : "";
+    if (mode == "--a3b") {
+        g_a3b = true; N = 2048; HV = 32; C = 2 * HK * S + HV * S; ZV = HV * S;
+        mode = argc > 2 ? argv[2] : "";
+        std::printf("geometry: Qwen4-35B-A3B (n_embd %d, %d value heads)\n", N, HV);
+    }
     std::printf("%s: %d SMs, L2 %d MB, smem/block opt-in %zu KB%s\n", p.name, p.multiProcessorCount, p.l2CacheSize >> 20,
                 p.sharedMemPerBlockOptin >> 10,
                 g_cluster ? "" : "; no thread-block clusters: modes 2 and 3 and the segment kernels only");

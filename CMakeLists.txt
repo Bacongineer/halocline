@@ -860,6 +860,8 @@ target_include_directories(dec_gdn_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(dec_gdn_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME dec_gdn_parity COMMAND dec_gdn_parity)
 set_tests_properties(dec_gdn_parity PROPERTIES SKIP_RETURN_CODE 77)
+halo_gpu_test(NAME dec_gdn_parity_a3b COMMAND dec_gdn_parity --a3b)   # the A3B width (n_embd 2048, NJ 8)
+set_tests_properties(dec_gdn_parity_a3b PROPERTIES SKIP_RETURN_CODE 77)
 # the route tail skip against a plain CPU rule: which entries it drops over random windows, tables and ranks (GPU, synthetic,
 # no model; --bench times the window kernel)
 add_executable(route_tail_skip_parity tests/models/qwen4exp/kernels/route_tail_skip_parity.cpp)
