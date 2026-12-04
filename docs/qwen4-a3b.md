@@ -151,7 +151,8 @@ known; this page covers the 35B-A3B.
 ## First light on the release, 2026-12-03
 
 `kA3BKernelsReady` is true: a synthetic A3B pack and the real UD-IQ4_XS pack both run the decode and prompt paths.
-Numbers are single runs on the RTX 4090, not tuned results.
+Numbers are single runs on the RTX 4090, not tuned results. The commands, raw output and gates are in
+`evals/2026-12-03/qwen4-a3b-first-light/`.
 
 - **Synthetic A3B** (40 layers, 16 of 256 experts, pure IQ4_XS, random weights, no drafter, 3.8 GiB pack): prompt of
   8 tokens, 7-token prefill 126.7 ms (55 t/s), 8 tokens decoded in 71.0 ms (113 t/s) at 1,024 cells. The output is

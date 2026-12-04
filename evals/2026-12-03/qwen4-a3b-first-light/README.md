@@ -1,0 +1,108 @@
+# Qwen4-35B-A3B first light, 2026-12-03
+
+The first runs of the ported engine on A3B weights: a synthetic pack (random weights, every path exercised) and the
+real unsloth UD-IQ4_XS release. One run each, greedy, on the RTX 4090 in aphotic. These are correctness runs, not
+performance results.
+
+## Build
+
+```
+cmake --build build-89 -j 24
+[123/123] Linking CXX executable .../bin/halocline-bench
+```
+
+Branch `qwen4-a3b-port` at the commit that carries this file. The full 403-target build from the branch's earlier
+state is in `/data/models/halostage/build-port.log`.
+
+CPU and GPU gates run after the change:
+
+```
+./build-89/prefill_hc_up_mix_test --no-bench       -> PASSED, hash T=4099 equal (two steps / gr_up_mix)
+./build-89/gdn_chunk_parity                        -> 0 failures (worst element 5.90e-03, bar 1.5e-02)
+./build-89/qsa_decode_attn_groups_parity           -> all passed (G 8 and G 12)
+./build-89/prefill_layout_test                     -> 448 cases, 0 failed
+./build-89/prefill_route_count_test                -> 0 of 512 counts differ at T=4096 and T=8192
+./build-89/adapter_registry_test                   -> ok, including the A3B geometry cases
+python -m unittest discover -s tools/convert       -> 133 tests, OK (skipped=1), in /tmp/opencode/q4venv314
+```
+
+## Packs
+
+Synthetic (random weights, 40 layers, 16 of 256 experts, pure IQ4_XS, no drafter):
+
+```
+python3 tools/synth_qwen4exp.py --pack q4-a3b-dry.halo --gguf-py llama.cpp/gguf-py \
+    --out q4-a3b-synth.gguf --experts 16 --ple-vocab 2003
+llama-quantize --pure q4-a3b-synth.gguf q4-a3b-synth-pure.gguf IQ4_XS
+python3 tools/convert/convert.py --gguf q4-a3b-synth-pure.gguf --no-vision --compat-bf16 \
+    --name "Synthetic Qwen4-35B-A3B pure IQ4_XS" --out q4-a3b-synth-iq4.halo --force
+done: 12 sections, 3.504 GiB
+```
+
+Real (unsloth UD-IQ4_XS, no drafter):
+
+```
+python3 tools/convert/convert.py \
+    --gguf /data/models/Qwen4-UD-IQ4_XS/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    --no-vision --compat-bf16 --drop-nextn --name Qwen4-35B-A3B \
+    --out /data/models/halostage/q4-a3b-real-nomtp.halo --force
+done: 12 sections, 30.400 GiB, 193.9 s
+```
+
+The pack with the drafter (`q4-a3b-real.halo`, 30.689 GiB) was built by the converter's `--mtp-source` path from the
+BF16 `mtp.*` tensors (`qwen4-mtp-bf16`, 31 tensors, 1,717,249,536 bytes). The engine refuses its drafter by name until
+wave 8.
+
+## Synthetic run
+
+```
+bin/halocline --model q4-a3b-synth-iq4.halo \
+  --tokens 248044,1000,2000,3000,4000,5000,6000,7000 --max-new 8 --max-context 1024 \
+  --spec 2 --prefill 8 --expert-profile qwen4exp-40x16.prof
+```
+
+```
+prefill 7 tokens in 1 chunks, 126.7 ms (55.2 tok/s); experts streamed 0, resident 632, on the CPU 0
+prompt  : 248044 1000 2000 3000 4000 5000 6000 7000
+output  : 247304 2019 17210 207759 59511 94461 231550 142430
+decode   8 tokens in 71.0 ms  ->  112.64 tok/s
+prefill  7 tokens in 126.7 ms ->  55.24 tok/s  (time to first token 209.2 ms)
+```
+
+The weights are random; the token ids mean nothing. Every path (prompt kernels, GDN at 32 value heads, MMQ prefill
+experts, QSA, PLE, verify windows) ran without a refusal.
+
+## Real UD-IQ4_XS run
+
+```
+bin/halocline --model q4-a3b-real-nomtp.halo \
+  --tokens 248045,846,198,3710,369,279,6511,314,9338,30,248046,198,248045,74455,198 \
+  --max-new 16 --max-context 1024 --spec 2 --prefill 16 \
+  --expert-profile qwen4exp-40x256.prof
+```
+
+The prompt is the Qwen chat template for `user: What is the capital of France?` then `assistant`.
+
+```
+prefill 14 tokens in 1 chunks, 189.7 ms (73.8 tok/s); experts streamed 510 (510 by DMA), resident 536,
+        on the CPU 763 (share 0.60); PLE 0.3 ms
+prompt  : 248045 846 198 3710 369 279 6511 314 9338 30 248046 198 248045 74455 198
+output  : 248068 760 1156 369 9859 264 4145 57879 3296 25 328 3710 369 279 6511 314
+decode   16 tokens in 405.5 ms -> 39.46 tok/s
+prefill  14 tokens in 189.9 ms -> 73.73 tok/s  (time to first token 24232.8 ms)
+```
+
+Decoded: `<think>The user is asking a simple factual question: "What is the capital of`. The run had 4.8 GiB of
+experts in VRAM (29%), 11.5 GiB in RAM, and 2.83 distinct experts per layer read over PCIe per token, so the 39 tok/s
+is a placement result, not the model's speed. The first token took 24.2 s (load and PLE).
+
+## What this does not show
+
+- No KLD or greedy identity against llama.cpp yet. The claim is "it runs and reasons coherently", not "it matches
+  the reference".
+- The drafter is not ported. A pack with `mtp/*` is refused with a named error; build with `--drop-nextn` to run
+  without one.
+- The device-planned MoE tail reports "an expert format the kernels do not cover" for the Q4_K down layers; those
+  run the host plan and the CPU/MMVQ path.
+- The 40x256 expert profile is generated (the first 3,000 pairs in layer-major order), not a shipped placement.
+- No vision, no Q6 pack, no 262K/1M run.
