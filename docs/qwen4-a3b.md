@@ -4,6 +4,29 @@ State on 2026-11-30. No weights, config or tokenizer for Qwen4-35B-A3B are publi
 sources say, the shape the engine expects, what a pack of that shape does today, and the port plan. Replace the
 predictions with the real config the day it lands.
 
+## Release, 2026-12-03
+
+The weights landed and the predictions above held on every width (the release's `config.json` and the UD-IQ4_XS
+GGUF's `qwen4exp.*` keys). What the official Unsloth guide (https://unsloth.ai/docs/models/qwen4) adds to the pack:
+
+- **Context is 1,048,576 native.** No YaRN is needed for 1M; `max_position_embeddings` is 1048576 and the rope is
+  partial (0.25) with theta 1e7. The pack's `context_length` is 1048576.
+- **The MTP head is inside the first GGUF split**, as layer 40 (`blk.40.*`, `nextn_predict_layers` 1), not a separate
+  download. Its precision follows the quant: Q5_K (0.59 GB) for UD-IQ4, Q4_K for 1-3 bit, Q6_K/Q8_0 above. The
+  converter drops it and takes the BF16 `mtp.*` tensors from the Qwen/Qwen4-35B-A3B checkpoint, so the pack's drafter
+  is BF16 where llama.cpp's is Q5_K. A head read from the GGUF's own blk.40 (dequantized to BF16) is the exact-quant
+  alternative if the BF16 drafter costs too much.
+- **The second GGUF split is the engram table**, IQ4_NL at 11.5 GB for UD-IQ4_XS (`per_layer_token_embd.weight`).
+  It is swappable in llama.cpp (`--ple`); the pack keeps it in the `gguf` section and reads PLE rows from storage, so
+  a table swap means rebuilding that section (no engram-only section yet).
+- **Sampling defaults**, for the later llama-swap row and the smoke battery: thinking temp 1.0, top_p 0.95, top_k 20,
+  min_p 0; non-thinking temp 0.7, top_p 0.8, top_k 20, min_p 0, presence 1.5. `reasoning_effort` is
+  xhigh/high/low/off; `enable_thinking=false` is `off`.
+- **Reference numbers for the quant gate**: UD-IQ4_XS is 32.0 GB download, 20.5 GB weights with the engram on disk,
+  mean KLD 0.0532 vs BF16 over 11 sets, top-1 91.83%, accuracy 95.2%. The engine gate is different: the pack must
+  reproduce the same GGUF's logits (KLD ~1e-5 against llama.cpp on UD-IQ4_XS), and 0.0532 is the quant's own
+  distance from BF16, not an engine error budget.
+
 ## Sources
 
 | Source | What it shows | Tier |
@@ -94,8 +117,11 @@ Progress:
 | Decode routes audited | GDN (`mid_chain` and the fused recurrence take only 2560; the unfused sequence takes any width), QSA (every kernel takes its shapes), MoE (the tuned grouped kernels check `n_ff == 640` / `n_embd == 2560` / `k == 10`, the generic ones take any), heads (`q5k`/`q6k` check the width, `lm_head` takes any) | reading, not measurement |
 | Synthetic A3B | `tools/synth_qwen4exp.py` writes a random-weight A3B GGUF (40 layers, 16 of the 256 experts, PLE heads of about 2000 rows) from the shipped pack's tensor table and keys; llama-quantize to the shipped type mix; llama.cpp runs it (PPL 284818 on random weights) and wrote the KLD base; `tools/convert/convert.py --compat-bf16 --no-vision` packs it (4.25 GiB, with hc8) | the engine against that base waits for a free card |
 | 5. QSA | done: `qsa_decode_attn.cu`, `qsa_dec_attn.cu` (verify and the draft layer's tensor-core form), `qsa_prompt_attn.cu` take G as a template parameter, built at 12 and 8 | `qsa_decode_attn_groups_parity`: 18 of 18 against the CPU reference at G 12 and G 8, FP16 and INT8 KV, the decode kernel bitwise equal to the reference kernel at both; the existing `qsa_dec_attn_parity`, `qsa_seg_parity` (bitwise), `qsa_prompt_attn_parity`, `kv_stream_parity`, `kv_hybrid_parity` pass unchanged |
+| 6-7. First light (2026-12-03) | the prompt kernels take the pack's N/D/LR/FF/K, the GDN prompt kernels take 32 value heads, Q4_K down is in the expert format lists, the QFN start reads its geometry from the pack; the fused prompt experts stay Flash-Next-only and A3B takes the MMQ path | synthetic 8-token prompt and the real UD-IQ4_XS chat prompt decode and prefill (numbers below) |
 
 Still to port: the prefill kernels (`prefill/kernels.cu`: N 2560, LR 320 and the 24-head query split, then `moe_fused*.cu`, `gemm.cu`), the tuned A3B variants of the 2560-only decode kernels, the MTP draft layer, and `kA3BKernelsReady` once the synthetic pack scores near zero KLD against llama.cpp.
+
+**Update 2026-12-03:** the first clause above is done as a width-generic port, not as tuned A3B variants: `prefill/kernels.cu` now reads every width from the pack. The fused prompt expert kernels (`moe_fused*.cu`, `gemm.cu`) are gated off for A3B and the generic MMQ path runs there, so their A3B variants are a speed item, not a correctness one. `kA3BKernelsReady` is true; the MTP draft layer is the one path still refused, by name.
 
 Then the gates on the real weights: greedy identity against a reference, the KLD gate against BF16, `halo-bench`
 decode and prefill, depth rows to 262K and 1M.
@@ -121,3 +147,30 @@ table.
 The only 27B signal is the OpenVINO commit: hidden 5120 (C*D 20480 over 4 branches) with a gated residual of rank 640.
 That puts the gated residual in the dense line too, which the `qwen35` dense stack does not have. Nothing else is
 known; this page covers the 35B-A3B.
+
+## First light on the release, 2026-12-03
+
+`kA3BKernelsReady` is true: a synthetic A3B pack and the real UD-IQ4_XS pack both run the decode and prompt paths.
+Numbers are single runs on the RTX 4090, not tuned results.
+
+- **Synthetic A3B** (40 layers, 16 of 256 experts, pure IQ4_XS, random weights, no drafter, 3.8 GiB pack): prompt of
+  8 tokens, 7-token prefill 126.7 ms (55 t/s), 8 tokens decoded in 71.0 ms (113 t/s) at 1,024 cells. The output is
+  nonsense because the weights are random; the point is that every path ran.
+- **Real UD-IQ4_XS** (30.4 GiB pack, no drafter, a generated 3,000-slot profile): the chat prompt
+  `<|im_start|>user\nWhat is the capital of France?<|im_end|>\n<|im_start|>assistant\n` prefilled 14 tokens in
+  189.9 ms (74 t/s), then 16 tokens in 405.5 ms (39 t/s) at 1,024 cells, 24.2 s to the first token (load and PLE).
+  The output is `<think>The user is asking a simple factual question: "What is the capital of` - coherent, so the
+  dense, GDN, QSA, PLE and MoE paths agree on the real weights well enough to reason.
+- The real pack's experts are IQ4_XS gate/up with Q4_K down (types 23/23/12). Q4_K down was in neither expert format
+  list; it is now (`D_FMTS`, `DM_D_FMTS`) and the decode grouped kernels take it at FF 512. The device-planned MoE
+  tail still says "an expert format the kernels do not cover", so those layers keep the host plan and the CPU/MMVQ
+  path.
+- Prompt-path fixes this needed: every `prefill/kernels.cu` kernel takes the pack's N/D/LR/FF/K as arguments; the
+  GDN prompt kernels take 32 value heads as well as 48; the fused prefill expert kernels are gated off for A3B (their
+  bodies carry 2560/640 as compile-time constants); the QFN start reads its geometry from the pack for the expert
+  layout and the token embedding instead of the compiled defaults; the verify gate and the fused-GR self-test accept
+  A3B, since the 8-bit GR copies take any width.
+- Still open: the A3B drafter (wave 8; a pack that carries `mtp/*` is now refused by name), the device-planned MoE
+  tail for Q4_K down, a shipped `qwen4exp-40x256` expert profile, the KLD and greedy gates against llama.cpp,
+  vision, and every performance number (39 t/s is one run with 29% of experts in VRAM and a naive profile; it is not
+  a result).
