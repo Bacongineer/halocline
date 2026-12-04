@@ -22,8 +22,8 @@ namespace halo::kernels {
 namespace {
 
 constexpr int S = 128, HK = 16;
-// The value heads and conv channels are the model's (48/10240 for Flash-Next, 32/8192 for 35B-A3B); the prompt
-// kernels take them as arguments so one build serves both shapes.  The engine serves one model per process, and
+// The value heads and conv channels are the pack's (the shipped shape and the other compiled shape differ); the
+// prompt kernels take them as arguments so one build serves both.  The engine serves one model per process, and
 // gdn_prompt_supported sets these from the pack's geometry at open.
 int g_hv = 48;
 int g_c = 2 * HK * S + g_hv * S;

@@ -13,7 +13,7 @@
 //                                    share), and more group capacity than groups
 //   5. `moe_group_resident` + `moe_grouped_s2`   the MTP layer's shape, with and without fp32 scales
 //   6. an activation row that is only 2-byte aligned: the new path must fall back to the previous kernels
-//   7. a slot stride that is not a multiple of 8 (BLOB + 4), and 8. an arena 4 bytes past an aligned address: the
+//   7. a slot stride that is not a multiple of 8 (G.blob + 4), and 8. an arena 4 bytes past an aligned address: the
 //      per-hit path must fall back as well (its codes are read as uint2)
 // Every run asks `moe_grouped_last_path` which kernels it launched, so a new path that silently declined cannot pass
 // as "the previous kernels against themselves": forced new must report the new kernels, and 6-8 the previous ones.
@@ -24,6 +24,8 @@
 // kernels agreeing on garbage would otherwise pass.
 #include "halo/kernels/f16_bits.hpp"
 #include "halo/models/qwen4exp/kernels/s2_expert_grouped.hpp"
+#include "halo/models/qwen4exp/geometry.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 
 #include <cuda_runtime.h>
 
@@ -42,15 +44,31 @@
 namespace k = halo::kernels;
 
 namespace {
-// The blob geometry, `cpu/expert.hpp`'s (restated as in the kernel).
-constexpr int H = 2560, FF = 640, NCH_GU = H / 32, NCH_D = FF / 32;
-constexpr size_t ROW_GU = H / 4, ROW_D = FF / 4, SC_GU = H / 64, SC_D = FF / 64;
-constexpr size_t O_D_CODES = 2ull * FF * ROW_GU;
-constexpr size_t O_GU_SCALES = O_D_CODES + (size_t) H * ROW_D;
-constexpr size_t O_D_SCALES = O_GU_SCALES + 2ull * FF * SC_GU * 2;
-constexpr size_t BLOB = O_D_SCALES + (size_t) H * SC_D * 2;
-static_assert(BLOB == 1382400, "the Q2_0 expert blob is 1,382,400 bytes");
-constexpr size_t XROW = (size_t) NCH_GU * 34;   // one token's activation row of block_q8_0
+// The blob geometry, `cpu/expert.hpp`'s (restated as in the kernel), for ONE shape at a time: `main` runs the
+// whole check set once per compiled shape, so the A3B instantiation is checked against the same host reference the
+// Flash-Next one is (h = n_embd, ff = the expert width, blob = 3 * h * ff * 18 / 64 bytes).
+struct Geom {
+    int h, ff, nch_gu, nch_d;
+    size_t row_gu, row_d, sc_gu, sc_d, o_d_codes, o_gu_scales, o_d_scales, blob, xrow;
+};
+Geom geom(int h, int ff) {
+    Geom g{};
+    g.h = h;
+    g.ff = ff;
+    g.nch_gu = h / 32;
+    g.nch_d = ff / 32;
+    g.row_gu = (size_t) h / 4;
+    g.row_d = (size_t) ff / 4;
+    g.sc_gu = (size_t) h / 64;
+    g.sc_d = (size_t) ff / 64;
+    g.o_d_codes = 2ull * (size_t) ff * g.row_gu;
+    g.o_gu_scales = g.o_d_codes + (size_t) h * g.row_d;
+    g.o_d_scales = g.o_gu_scales + 2ull * (size_t) ff * g.sc_gu * 2;
+    g.blob = g.o_d_scales + (size_t) h * g.sc_d * 2;
+    g.xrow = (size_t) g.nch_gu * 34;   // one token's activation row of block_q8_0
+    return g;
+}
+Geom G = geom(2560, 640);
 
 int g_fail = 0;
 
@@ -81,18 +99,18 @@ void put16(uint8_t* p, float f) {
 
 // Random codes; fp16 scales of either sign in [1e-3, 3e-2] (a real pack's range, so no overflow downstream).
 void fill_blob(uint8_t* b, std::mt19937& rng) {
-    for (size_t i = 0; i < O_GU_SCALES; ++i) b[i] = (uint8_t) rng();
+    for (size_t i = 0; i < G.o_gu_scales; ++i) b[i] = (uint8_t) rng();
     std::uniform_real_distribution<float> mag(1e-3f, 3e-2f);
-    for (size_t i = O_GU_SCALES; i < BLOB; i += 2) put16(b + i, (rng() & 1 ? -1.0f : 1.0f) * mag(rng));
+    for (size_t i = G.o_gu_scales; i < G.blob; i += 2) put16(b + i, (rng() & 1 ? -1.0f : 1.0f) * mag(rng));
 }
 
 // `n_tok` activation rows: per 32-chunk an fp16 `d` then 32 int8 in [-127, 127] (what `quantize_q8_0` writes),
 // plus the fp32 scales `quantize_q8_0_scaled` would pass alongside.  Some chunks are saturated on purpose.
 void fill_x(std::vector<uint8_t>& x, std::vector<float>& xs, int n_tok, std::mt19937& rng) {
-    x.assign((size_t) n_tok * XROW, 0);
-    xs.assign((size_t) n_tok * NCH_GU, 0.0f);
+    x.assign((size_t) n_tok * G.xrow, 0);
+    xs.assign((size_t) n_tok * G.nch_gu, 0.0f);
     std::uniform_real_distribution<float> sc(2e-3f, 5e-2f);
-    for (size_t c = 0; c < (size_t) n_tok * NCH_GU; ++c) {
+    for (size_t c = 0; c < (size_t) n_tok * G.nch_gu; ++c) {
         uint8_t* b = x.data() + c * 34;
         xs[c] = sc(rng);
         put16(b, xs[c]);
@@ -134,8 +152,8 @@ struct Scratch {
     void* p = nullptr;
     uint64_t bytes = 0;
     int64_t cap = 0;
-    uint64_t gu_bytes() const { return ((uint64_t) cap * 2 * FF * 4 + 15) & ~15ull; }
-    uint64_t q8_bytes() const { return ((uint64_t) cap * NCH_D * 34 + 15) & ~15ull; }
+    uint64_t gu_bytes() const { return ((uint64_t) cap * 2 * G.ff * 4 + 15) & ~15ull; }
+    uint64_t q8_bytes() const { return ((uint64_t) cap * G.nch_d * 34 + 15) & ~15ull; }
 };
 
 // One entry point, run with the previous kernels then with the new ones from identical sentinel-filled buffers;
@@ -205,24 +223,24 @@ void reference(const char* name, const Run& r, const Scratch& s, const std::vect
     double worst = 0.0;
     for (size_t e = 0; e < ent.size(); ++e) {
         const uint8_t* b = ent[e].blob;
-        const uint8_t* xrow = x.data() + (size_t) ent[e].tok * XROW;
-        const float* xsr = xs ? xs->data() + (size_t) ent[e].tok * NCH_GU : nullptr;
-        for (int rr = 0; rr < FF; rr += 7) {   // up row rr = row-slot 2rr + 1
+        const uint8_t* xrow = x.data() + (size_t) ent[e].tok * G.xrow;
+        const float* xsr = xs ? xs->data() + (size_t) ent[e].tok * G.nch_gu : nullptr;
+        for (int rr = 0; rr < G.ff; rr += 7) {   // up row rr = row-slot 2rr + 1
             double mag;
-            const double ref = row_ref(b + (size_t) (2 * rr + 1) * ROW_GU, b + O_GU_SCALES + (size_t) (2 * rr + 1) * SC_GU * 2,
-                                       xrow, xsr, NCH_GU, &mag);
-            const float got = gu[(size_t) s.cap * FF + e * FF + (size_t) rr];
+            const double ref = row_ref(b + (size_t) (2 * rr + 1) * G.row_gu, b + G.o_gu_scales + (size_t) (2 * rr + 1) * G.sc_gu * 2,
+                                       xrow, xsr, G.nch_gu, &mag);
+            const float got = gu[(size_t) s.cap * G.ff + e * G.ff + (size_t) rr];
             ++checked;
             if (!close_to(got, ref, mag)) ++bad;
             if (mag > 0) worst = std::max(worst, std::fabs((double) got - ref) / mag);
         }
-        const uint8_t* hrow = hq + e * (size_t) NCH_D * 34;
-        const float* hsr = xs ? hs + e * (size_t) NCH_D : nullptr;
-        for (int rr = 0; rr < H; rr += 13) {
+        const uint8_t* hrow = hq + e * (size_t) G.nch_d * 34;
+        const float* hsr = xs ? hs + e * (size_t) G.nch_d : nullptr;
+        for (int rr = 0; rr < G.h; rr += 13) {
             double mag;
-            const double ref = row_ref(b + O_D_CODES + (size_t) rr * ROW_D, b + O_D_SCALES + (size_t) rr * SC_D * 2,
-                                       hrow, hsr, NCH_D, &mag);
-            const float got = r.out[(size_t) ent[e].dst * H + (size_t) rr];
+            const double ref = row_ref(b + G.o_d_codes + (size_t) rr * G.row_d, b + G.o_d_scales + (size_t) rr * G.sc_d * 2,
+                                       hrow, hsr, G.nch_d, &mag);
+            const float got = r.out[(size_t) ent[e].dst * G.h + (size_t) rr];
             ++checked;
             if (!close_to(got, ref, mag)) ++bad;
             if (mag > 0) worst = std::max(worst, std::fabs((double) got - ref) / mag);
@@ -237,15 +255,15 @@ struct Fixture {
     int nb = 0;
     std::vector<uint8_t> h;   // nb blobs
     uint8_t* d = nullptr;
-    const uint8_t* hb(int i) const { return h.data() + (size_t) i * BLOB; }
+    const uint8_t* hb(int i) const { return h.data() + (size_t) i * G.blob; }
 };
 
 Fixture make_blobs(int nb, std::mt19937& rng) {
     Fixture f;
     f.nb = nb;
-    f.h.resize((size_t) nb * BLOB);
-    for (int i = 0; i < nb; ++i) fill_blob(f.h.data() + (size_t) i * BLOB, rng);
-    f.d = dalloc<uint8_t>((size_t) nb * BLOB);
+    f.h.resize((size_t) nb * G.blob);
+    for (int i = 0; i < nb; ++i) fill_blob(f.h.data() + (size_t) i * G.blob, rng);
+    f.d = dalloc<uint8_t>((size_t) nb * G.blob);
     up(f.d, f.h);
     return f;
 }
@@ -253,7 +271,7 @@ Fixture make_blobs(int nb, std::mt19937& rng) {
 Scratch make_scratch(int64_t cap) {
     Scratch s;
     s.cap = cap;
-    s.bytes = k::moe_hit_grouped_scratch_bytes(cap, H, FF);
+    s.bytes = k::moe_hit_grouped_scratch_bytes(cap, G.h, G.ff);
     s.p = dalloc<uint8_t>(s.bytes);
     return s;
 }
@@ -286,14 +304,14 @@ void check_all() {
         up(d_slot, slot);
         up(d_dst, dst);
         const Scratch s = make_scratch(n_hits);
-        float* d_out = dalloc<float>((size_t) K * H);
+        float* d_out = dalloc<float>((size_t) K * G.h);
         std::vector<Entry> ent;
         for (int i = 0; i < n_hits; ++i) ent.push_back({fx.hb(slot[i]), 0, dst[i]});
         for (int scaled = 1; scaled >= 0; --scaled) {
             Run r;
             const std::string name = std::string("moe_hit_grouped_s2") + (scaled ? " (fp32 scales)" : " (fp16 d)");
-            twice(name.c_str(), d_out, (size_t) K * H, s, [&] {
-                k::moe_hit_grouped_s2(fx.d, d_slot, d_dst, n_hits, (int64_t) BLOB, d_x, s.p, d_out, nullptr,
+            twice(name.c_str(), d_out, (size_t) K * G.h, s, [&] {
+                k::moe_hit_grouped_s2(fx.d, d_slot, d_dst, n_hits, (int64_t) G.blob, d_x, s.p, d_out, nullptr,
                                       scaled ? d_xs : nullptr);
             }, &r);
             reference(name.c_str(), r, s, ent, x, scaled ? &xs : nullptr);
@@ -314,21 +332,21 @@ void check_all() {
         up(d_dst, dst);
         up(d_count, std::vector<int32_t>{count});
         const Scratch s = make_scratch(cap);
-        float* d_out = dalloc<float>((size_t) K * H);
+        float* d_out = dalloc<float>((size_t) K * G.h);
         std::vector<Entry> ent;
         for (int i = 0; i < count; ++i) ent.push_back({fx.hb(slot[i]), 0, dst[i]});
         Run r;
-        twice("moe_hit_grouped_s2_dev (count 7 of 10)", d_out, (size_t) K * H, s, [&] {
-            k::moe_hit_grouped_s2_dev(fx.d, d_slot, d_dst, d_count, cap, (int64_t) BLOB, d_x, s.p, d_out, nullptr,
+        twice("moe_hit_grouped_s2_dev (count 7 of 10)", d_out, (size_t) K * G.h, s, [&] {
+            k::moe_hit_grouped_s2_dev(fx.d, d_slot, d_dst, d_count, cap, (int64_t) G.blob, d_x, s.p, d_out, nullptr,
                                       d_xs);
         }, &r);
         reference("moe_hit_grouped_s2_dev (count 7 of 10)", r, s, ent, x, &xs);
         // the rows of the hits past the count keep the sentinel
         long touched = 0;
         for (int i = count; i < cap; ++i)
-            for (int c = 0; c < H; ++c) {
+            for (int c = 0; c < G.h; ++c) {
                 uint32_t v;
-                std::memcpy(&v, &r.out[(size_t) dst[i] * H + c], 4);
+                std::memcpy(&v, &r.out[(size_t) dst[i] * G.h + c], 4);
                 touched += v != 0xA5A5A5A5u;
             }
         std::printf("  %-44s rows past the count written: %ld\n", "moe_hit_grouped_s2_dev (count 7 of 10)", touched);
@@ -340,8 +358,8 @@ void check_all() {
         const int T = 8, n = T * K;
         uint8_t* h_host = nullptr;
         uint8_t* d_host = nullptr;
-        ck(cudaHostAlloc((void**) &h_host, BLOB, cudaHostAllocMapped), "host blob");
-        std::memcpy(h_host, fx.hb(fx.nb - 1), BLOB);
+        ck(cudaHostAlloc((void**) &h_host, G.blob, cudaHostAllocMapped), "host blob");
+        std::memcpy(h_host, fx.hb(fx.nb - 1), G.blob);
         ck(cudaHostGetDevicePointer((void**) &d_host, h_host, 0), "host blob ptr");
         // group sizes: 8, 1, 5, 2, 7, 3, 1, 6, 4, ... up to n entries
         const int sizes[] = {8, 1, 5, 2, 7, 3, 1, 6, 4, 8, 1, 2, 3, 4, 5, 6, 7, 1, 1, 5};
@@ -356,7 +374,7 @@ void check_all() {
             const int sz = std::min(sizes[gi % 20], n - at);
             const bool host = gi == 3;
             const int b = gi % (fx.nb - 1);
-            gptr.push_back((unsigned long long) (host ? d_host : fx.d + (size_t) b * BLOB));
+            gptr.push_back((unsigned long long) (host ? d_host : fx.d + (size_t) b * G.blob));
             for (int j = 0; j < sz; ++j, ++at) {
                 edst.push_back(order[at]);
                 etok.push_back(order[at] / K);
@@ -379,12 +397,12 @@ void check_all() {
         up(d_edst, edst);
         up(d_etok, etok);
         const Scratch s = make_scratch(n);
-        float* d_out = dalloc<float>((size_t) n * H);
+        float* d_out = dalloc<float>((size_t) n * G.h);
         for (int scaled = 1; scaled >= 0; --scaled) {
             Run r;
             const std::string name = std::string("moe_grouped_s2 (") + std::to_string(n_groups) + " groups" +
                                      (scaled ? ", fp32 scales)" : ", fp16 d)");
-            twice(name.c_str(), d_out, (size_t) n * H, s, [&] {
+            twice(name.c_str(), d_out, (size_t) n * G.h, s, [&] {
                 k::moe_grouped_s2(d_gptr, d_gstart, d_ng, d_edst, d_etok, cap_groups, n, d_x, scaled ? d_xs : nullptr,
                                   s.p, d_out, nullptr);
             }, &r);
@@ -393,7 +411,7 @@ void check_all() {
         ck(cudaFreeHost(h_host), "free host blob");
     }
 
-    // ---- 5. moe_group_resident + moe_grouped_s2: the MTP layer (experts resident at base + id * BLOB)
+    // ---- 5. moe_group_resident + moe_grouped_s2: the MTP layer (experts resident at base + id * G.blob)
     {
         const int T = 5, n = T * K;
         std::vector<int32_t> ids(n);
@@ -410,17 +428,17 @@ void check_all() {
         int32_t* d_counts = dalloc<int32_t>(2);
         int32_t* d_edst = dalloc<int32_t>(n);
         int32_t* d_etok = dalloc<int32_t>(n);
-        k::moe_group_resident(d_ids, n, K, fx.d, (int64_t) BLOB, d_gptr, d_gstart, d_counts, d_edst, d_etok, nullptr);
+        k::moe_group_resident(d_ids, n, K, fx.d, (int64_t) G.blob, d_gptr, d_gstart, d_counts, d_edst, d_etok, nullptr);
         ck(cudaDeviceSynchronize(), "group_resident");
         const std::vector<int32_t> edst = down(d_edst, n), etok = down(d_etok, n);
         std::vector<Entry> ent(n);   // entry e: dst = routing index, blob = its expert
         for (int e = 0; e < n; ++e) ent[e] = {fx.hb(ids[(size_t) edst[e]]), etok[e], edst[e]};
         const Scratch s = make_scratch(n);
-        float* d_out = dalloc<float>((size_t) n * H);
+        float* d_out = dalloc<float>((size_t) n * G.h);
         for (int scaled = 1; scaled >= 0; --scaled) {
             Run r;
             const std::string name = std::string("moe_group_resident + moe_grouped_s2") + (scaled ? " (fp32)" : " (fp16)");
-            twice(name.c_str(), d_out, (size_t) n * H, s, [&] {
+            twice(name.c_str(), d_out, (size_t) n * G.h, s, [&] {
                 k::moe_grouped_s2(d_gptr, d_gstart, d_counts, d_edst, d_etok, n, n, d_x, scaled ? d_xs : nullptr, s.p,
                                   d_out, nullptr);
             }, &r);
@@ -431,7 +449,7 @@ void check_all() {
     // ---- 6. a 2-byte aligned activation row: the new path must decline and the previous kernels run
     {
         uint8_t* d_x2 = dalloc<uint8_t>(x.size() + 2);
-        ck(cudaMemcpy(d_x2 + 2, x.data(), XROW, cudaMemcpyHostToDevice), "x2");
+        ck(cudaMemcpy(d_x2 + 2, x.data(), G.xrow, cudaMemcpyHostToDevice), "x2");
         const int n_hits = 3;
         std::vector<int32_t> slot{2, 5, 7}, dst{4, 0, 9};
         int32_t* d_slot = dalloc<int32_t>(n_hits);
@@ -439,20 +457,20 @@ void check_all() {
         up(d_slot, slot);
         up(d_dst, dst);
         const Scratch s = make_scratch(n_hits);
-        float* d_out = dalloc<float>((size_t) K * H);
+        float* d_out = dalloc<float>((size_t) K * G.h);
         std::vector<Entry> ent;
         for (int i = 0; i < n_hits; ++i) ent.push_back({fx.hb(slot[i]), 0, dst[i]});
         Run r;
-        twice("moe_hit_grouped_s2 (2-byte aligned x)", d_out, (size_t) K * H, s, [&] {
-            k::moe_hit_grouped_s2(fx.d, d_slot, d_dst, n_hits, (int64_t) BLOB, d_x2 + 2, s.p, d_out, nullptr, d_xs);
+        twice("moe_hit_grouped_s2 (2-byte aligned x)", d_out, (size_t) K * G.h, s, [&] {
+            k::moe_hit_grouped_s2(fx.d, d_slot, d_dst, n_hits, (int64_t) G.blob, d_x2 + 2, s.p, d_out, nullptr, d_xs);
         }, &r, /*expect_new=*/false);
         reference("moe_hit_grouped_s2 (2-byte aligned x)", r, s, ent, x, &xs);
     }
 
-    // ---- 7. slots BLOB + 4 bytes apart, and 8. an arena at an address that is 4 mod 8: per-hit fallback
+    // ---- 7. slots G.blob + 4 bytes apart, and 8. an arena at an address that is 4 mod 8: per-hit fallback
     {
-        constexpr size_t STRIDE = BLOB + 4;
-        static_assert(STRIDE % 8 != 0, "the stride must defeat the uint2 code loads");
+        const size_t STRIDE = (size_t) G.blob + 4;
+        if (STRIDE % 8 == 0) { std::fprintf(stderr, "the stride must defeat the uint2 code loads\n"); std::exit(2); }
         const int nb = 8;
         uint8_t* d_arena = dalloc<uint8_t>((size_t) nb * STRIDE + 8);
         const int n_hits = 4;
@@ -462,27 +480,27 @@ void check_all() {
         up(d_slot, slot);
         up(d_dst, dst);
         const Scratch s = make_scratch(n_hits);
-        float* d_out = dalloc<float>((size_t) K * H);
+        float* d_out = dalloc<float>((size_t) K * G.h);
         std::vector<Entry> ent;
         for (int i = 0; i < n_hits; ++i) ent.push_back({fx.hb(slot[i]), 0, dst[i]});
-        // One allocation for both layouts: the BLOB + 4 strided copies first, then the same blobs BLOB apart from
+        // One allocation for both layouts: the G.blob + 4 strided copies first, then the same blobs G.blob apart from
         // `d_arena + 4` over them.
         for (int i = 0; i < nb; ++i)
-            ck(cudaMemcpy(d_arena + (size_t) i * STRIDE, fx.hb(i), BLOB, cudaMemcpyHostToDevice), "arena");
+            ck(cudaMemcpy(d_arena + (size_t) i * STRIDE, fx.hb(i), G.blob, cudaMemcpyHostToDevice), "arena");
         {
             Run r;
-            twice("moe_hit_grouped_s2 (slot stride BLOB + 4)", d_out, (size_t) K * H, s, [&] {
+            twice("moe_hit_grouped_s2 (slot stride BLOB + 4)", d_out, (size_t) K * G.h, s, [&] {
                 k::moe_hit_grouped_s2(d_arena, d_slot, d_dst, n_hits, (int64_t) STRIDE, d_x, s.p, d_out, nullptr,
                                       d_xs);
             }, &r, /*expect_new=*/false);
             reference("moe_hit_grouped_s2 (slot stride BLOB + 4)", r, s, ent, x, &xs);
         }
         for (int i = 0; i < nb; ++i)
-            ck(cudaMemcpy(d_arena + 4 + (size_t) i * BLOB, fx.hb(i), BLOB, cudaMemcpyHostToDevice), "arena");
+            ck(cudaMemcpy(d_arena + 4 + (size_t) i * G.blob, fx.hb(i), G.blob, cudaMemcpyHostToDevice), "arena");
         {
             Run r;
-            twice("moe_hit_grouped_s2 (arena 4 mod 8)", d_out, (size_t) K * H, s, [&] {
-                k::moe_hit_grouped_s2(d_arena + 4, d_slot, d_dst, n_hits, (int64_t) BLOB, d_x, s.p, d_out, nullptr,
+            twice("moe_hit_grouped_s2 (arena 4 mod 8)", d_out, (size_t) K * G.h, s, [&] {
+                k::moe_hit_grouped_s2(d_arena + 4, d_slot, d_dst, n_hits, (int64_t) G.blob, d_x, s.p, d_out, nullptr,
                                       d_xs);
             }, &r, /*expect_new=*/false);
             reference("moe_hit_grouped_s2 (arena 4 mod 8)", r, s, ent, x, &xs);
@@ -498,18 +516,18 @@ void bench() {
     cudaDeviceProp prop{};
     ck(cudaGetDevice(&dev), "dev");
     ck(cudaGetDeviceProperties(&prop, dev), "props");
-    const int nb = std::max(48, (int) (3ull * (size_t) prop.l2CacheSize / BLOB) + 8);
+    const int nb = std::max(48, (int) (3ull * (size_t) prop.l2CacheSize / G.blob) + 8);
     std::printf("bench: %s, L2 %d MB, %d blobs (%.0f MB) cycled\n", prop.name, prop.l2CacheSize >> 20, nb,
-                nb * (double) BLOB / 1e6);
+                nb * (double) G.blob / 1e6);
     std::mt19937 rng(7);
     Fixture fx;
     fx.nb = nb;
-    fx.d = dalloc<uint8_t>((size_t) nb * BLOB);
+    fx.d = dalloc<uint8_t>((size_t) nb * G.blob);
     {
-        std::vector<uint8_t> b(BLOB);
+        std::vector<uint8_t> b(G.blob);
         for (int i = 0; i < nb; ++i) {
             fill_blob(b.data(), rng);
-            ck(cudaMemcpy(fx.d + (size_t) i * BLOB, b.data(), BLOB, cudaMemcpyHostToDevice), "blob");
+            ck(cudaMemcpy(fx.d + (size_t) i * G.blob, b.data(), G.blob, cudaMemcpyHostToDevice), "blob");
         }
     }
     std::vector<uint8_t> x;
@@ -541,7 +559,7 @@ void bench() {
             us[old ? 0 : 1] = time(call);
         }
         k::moe_grouped_select_old(-1);
-        const double gb = blobs_per_call * (double) BLOB / 1e3;   // bytes / us = MB/s ... / 1e3 -> GB/s
+        const double gb = blobs_per_call * (double) G.blob / 1e3;   // bytes / us = MB/s ... / 1e3 -> GB/s
         std::printf("  %-40s previous %8.1f us (%6.0f GB/s)   new %8.1f us (%6.0f GB/s)   x%.2f\n", name, us[0],
                     gb / us[0], us[1], gb / us[1], us[0] / us[1]);
     };
@@ -557,10 +575,10 @@ void bench() {
         up(d_slots, slots);
         up(d_dst, dst);
         const Scratch s = make_scratch(n_hits);
-        float* d_out = dalloc<float>((size_t) K * H);
+        float* d_out = dalloc<float>((size_t) K * G.h);
         const std::string name = "moe_hit_grouped_s2, " + std::to_string(n_hits) + " hits";
         ab(name.c_str(), n_hits, [&](int set) {
-            k::moe_hit_grouped_s2(fx.d, d_slots + (size_t) set * n_hits, d_dst, n_hits, (int64_t) BLOB, d_x, s.p,
+            k::moe_hit_grouped_s2(fx.d, d_slots + (size_t) set * n_hits, d_dst, n_hits, (int64_t) G.blob, d_x, s.p,
                                   d_out, nullptr, d_xs);
         });
     }
@@ -596,7 +614,7 @@ void bench() {
             }
             int at = 0;
             for (size_t q = 0; q < g.size(); ++q) {
-                gptr[(size_t) set * n + q] = (unsigned long long) (fx.d + (size_t) gexp[q] * BLOB);
+                gptr[(size_t) set * n + q] = (unsigned long long) (fx.d + (size_t) gexp[q] * G.blob);
                 gstart[(size_t) set * (n + 1) + q] = at;
                 for (int e : g[q]) {
                     edst[(size_t) set * n + at] = e;
@@ -619,7 +637,7 @@ void bench() {
         up(d_edst, edst);
         up(d_etok, etok);
         const Scratch s = make_scratch(n);
-        float* d_out = dalloc<float>((size_t) n * H);
+        float* d_out = dalloc<float>((size_t) n * G.h);
         char name[96];
         std::snprintf(name, sizeof name, "moe_grouped_s2, %s (%.0f groups)", sh.what, groups);
         ab(name, groups, [&](int set) {
@@ -641,8 +659,18 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("s2_expert_grouped_parity: new expert kernels vs the previous ones, bitwise\n");
-    check_all();
-    if (do_bench) bench();
+    for (const k::Qwen4Shape shape : {k::Qwen4Shape::FlashNext, k::Qwen4Shape::A3B}) {
+        k::set_active_shape(shape);
+        G = shape == k::Qwen4Shape::A3B ? geom(2048, 512) : geom(2560, 640);
+        if (G.blob != (size_t) k::cpu::mtp_blob_bytes(G.h, G.ff) || (shape == k::Qwen4Shape::FlashNext && G.blob != 1382400)) {
+            std::fprintf(stderr, "blob geometry %zu disagrees with the kernels'\n", G.blob);
+            return 2;
+        }
+        std::printf("\n%s: H %d, FF %d, blob %zu B\n", shape == k::Qwen4Shape::A3B ? "A3B" : "Flash-Next", G.h, G.ff,
+                    G.blob);
+        check_all();
+        if (do_bench && shape == k::Qwen4Shape::FlashNext) bench();
+    }
     std::printf("s2_expert_grouped_parity: %d failures\n%s\n", g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }
