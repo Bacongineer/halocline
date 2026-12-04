@@ -106,9 +106,18 @@ def main() -> int:
     if meta["gguf_kv"].get("general.architecture") != "qwen4exp":
         print("the pack is not qwen4exp", file=sys.stderr)
         return 2
+    # A source already at the target widths (the release's own tensor table) needs no width map; applying Flash-Next's
+    # map to it would collapse widths the target keeps (12288 is both a source width here and a mapped one there).
+    if meta["gguf_kv"].get("qwen4exp.embedding_length") == sh["kv"]["qwen4exp.embedding_length"]:
+        dims = {}
     kv = dict(meta["gguf_kv"])
     kv.update(sh["kv"])
     kv["qwen4exp.expert_count"] = a.experts
+    # the synthetic model carries no drafter layer; the release's nextn layer is not in the template's first
+    # `n_layers` and must not make the converter drop a main layer
+    kv["qwen4exp.nextn_predict_layers"] = 0
+    if isinstance(kv.get("qwen4exp.attention.recurrent_layers"), list):
+        kv["qwen4exp.attention.recurrent_layers"] = kv["qwen4exp.attention.recurrent_layers"][:n_layers]
     kv["qwen4exp.attention.compress_ratios"] = [4 if is_qsa(l) else 0 for l in range(n_layers)]
     n_heads = len(kv["qwen4exp.ple.head_vocab_sizes"])
     sizes = [a.ple_vocab + 2 * h for h in range(n_heads)]
@@ -130,7 +139,7 @@ def main() -> int:
             globals_[name] = t["shape"]
             continue
         l, rest = int(m.group(1)), m.group(2)
-        if l >= SRC_LAYERS:
+        if l >= n_layers:          # a source's later layers (the release's nextn layer included) are not templates
             continue
         if rest.startswith("ple_"):
             per_kind["ple"][rest] = t["shape"]

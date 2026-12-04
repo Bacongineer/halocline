@@ -100,7 +100,7 @@ class Qwen4Exp(Arch):
             model.where[new] = (g, replace(t, name=new, shape=[ne0, cols], offset=t.offset + at * cb), p)
             at += cols
 
-    def unfuse(self, model, mtp_source: bool) -> dict:
+    def unfuse(self, model, mtp_source: bool, drop_nextn: bool = False) -> dict:
         from model_sections import ConvertError
         meta = model.files[0].metadata
         n_nextn = int(meta.get("qwen4exp.nextn_predict_layers") or 0)
@@ -126,9 +126,9 @@ class Qwen4Exp(Arch):
                 if (d := re.match(r"blk\.(\d+)\.", n)) and int(d.group(1)) >= n_main}
         if not drop:
             raise ConvertError(f"nextn_predict_layers is {n_nextn}, but layers {n_main}.. are not in the source")
-        if not mtp_source:
+        if not mtp_source and not drop_nextn:
             raise ConvertError(f"the source stores its nextn layer's {len(drop)} tensors as layers {n_main}..; "
-                               f"the pack's drafter needs --mtp-source")
+                               f"the pack's drafter needs --mtp-source (or --drop-nextn to build without one)")
         for n in drop:
             del model.where[n]
         return {"qwen4exp.block_count": n_main}

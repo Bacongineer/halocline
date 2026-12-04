@@ -373,7 +373,7 @@ def convert(a) -> None:
     try:
         print("reading the source GGUFs ...", flush=True)
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset())
-        kv_patch = arch.unfuse(model, bool(a.mtp_source))
+        kv_patch = arch.unfuse(model, bool(a.mtp_source), bool(getattr(a, "drop_nextn", False)))
         kv, tensors = source_tensors(model, arch.own_sections)
         kv.update(kv_patch)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
@@ -765,6 +765,8 @@ def main():
     ap.add_argument("--roll-back", action="store_true", help="with --into and --undo-dir: restore the pack as it was")
     ap.add_argument("--out", help="the .halo file to write")
     ap.add_argument("--mtp-source", metavar="DIR", help="the drafter's BF16 tensors written by tools/convert/mtp_fetch.py fetch")
+    ap.add_argument("--drop-nextn", action="store_true",
+                    help="drop the source's nextn layer and build without a drafter (no --mtp-source)")
     ap.add_argument("--mtp-dense", metavar="FILE", help="a tuned (self-distilled) mtp/dense section to embed (needs --mtp-source)")
     ap.add_argument("--draft-vocab", metavar="FILE", help="int32 token ids the draft head may propose (needs --mtp-source)")
     ap.add_argument("--name")
