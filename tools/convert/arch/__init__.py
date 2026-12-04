@@ -47,6 +47,11 @@ class Arch:
     def check(self, kv: dict, own: dict) -> None:
         """Raise ConvertError when the source does not fit this architecture."""
 
+    def unfuse(self, model, mtp_source: bool) -> dict:
+        """Adapt the source's tensor table (`model.where`) to the pack's names, before any section reads it, and
+        return `kv` keys the pack stores differently (a layer count, ...). Runs once per conversion; identity here."""
+        return {}
+
 
 REGISTRY: dict[str, Arch] = {}
 

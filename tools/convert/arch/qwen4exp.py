@@ -1,6 +1,8 @@
 """Flash-Next (and any architecture without its own entry)."""
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from pathlib import Path
 
 from . import Arch, register
@@ -58,6 +60,78 @@ class Qwen4Exp(Arch):
         if tail:
             return "Qwen3.8-Flash-Next " + tail
         return kv.get("general.name") or "Qwen3.8-Flash-Next"
+
+    # The Qwen4 release GGUFs (llama.cpp's converter; unsloth's among them) fuse three tensor pairs that the pack
+    # format stores apart: the GDN q, k, v and z projections as one attn_qkv_gate, the gated-residual down matrix and
+    # its inject columns as one hc_*_down_inject, and beta and alpha as one ssm_beta_alpha (beta first). GGML blocks
+    # run along ne0, so a range of columns of a quantized tensor is one byte range: the splits copy bytes and never
+    # requantize. The release also counts its nextn/MTP layer as a layer and stores it last; the pack's drafter
+    # comes from --mtp-source, so those layers leave the table and the stored block_count drops to the main layers.
+    FUSED = {"attn_qkv_gate.weight", "hc_attn_down_inject.weight", "hc_ffn_down_inject.weight",
+             "ssm_beta_alpha.weight"}
+
+    @staticmethod
+    def _bare(name: str) -> str:
+        return re.sub(r"^blk\.\d+\.", "", name)
+
+    @staticmethod
+    def _col_bytes(t) -> int:
+        from gguf_reader import BLOCK_GEOMETRY
+        from model_sections import ConvertError
+        geom = BLOCK_GEOMETRY.get(t.type_name)
+        if geom is None or int(t.shape[0]) % geom[0]:
+            raise ConvertError(f"{t.name}: {t.type_name} columns cannot be sliced byte for byte")
+        return int(t.shape[0]) // geom[0] * geom[1]
+
+    def _split(self, model, name: str, parts: list[tuple[str, int]]) -> None:
+        """Replace `name` with (suffix, columns) parts, in order, over the same bytes."""
+        from model_sections import ConvertError
+        g, t, p = model.where.pop(name)
+        ne0 = int(t.shape[0])
+        cb = self._col_bytes(t)
+        if sum(c for _, c in parts) != int(t.shape[1]):
+            raise ConvertError(f"{name}: {t.shape} does not split into {parts}")
+        at = 0
+        for suffix, cols in parts:
+            bare = self._bare(name)
+            new = name[: len(name) - len(bare)] + suffix
+            if new in model.where:
+                raise ConvertError(f"{name}: {new} is already in the source")
+            model.where[new] = (g, replace(t, name=new, shape=[ne0, cols], offset=t.offset + at * cb), p)
+            at += cols
+
+    def unfuse(self, model, mtp_source: bool) -> dict:
+        from model_sections import ConvertError
+        meta = model.files[0].metadata
+        n_nextn = int(meta.get("qwen4exp.nextn_predict_layers") or 0)
+        fused = [n for n in model.where if self._bare(n) in self.FUSED]
+        if not fused and not n_nextn:
+            return {}
+        m = lambda k: int(meta["qwen4exp." + k])
+        n_qkv, n_gate = 2 * m("ssm.group_count") * m("ssm.state_size") + m("ssm.inner_size"), m("ssm.inner_size")
+        n_lr, n_hc, n_ab = m("hyper_connection.low_rank"), m("hyper_connection.count"), m("ssm.time_step_rank")
+        for name in fused:
+            bare = self._bare(name)
+            if bare == "attn_qkv_gate.weight":
+                self._split(model, name, [("attn_qkv.weight", n_qkv), ("attn_gate.weight", n_gate)])
+            elif bare.endswith("_down_inject.weight"):
+                self._split(model, name, [(bare.replace("_down_inject", "_down"), n_lr),
+                                          (bare.replace("_down_inject", "_inject"), n_hc)])
+            else:
+                self._split(model, name, [("ssm_beta.weight", n_ab), ("ssm_alpha.weight", n_ab)])
+        if not n_nextn:
+            return {}
+        n_main = m("block_count") - n_nextn
+        drop = {n for n in list(model.where)
+                if (d := re.match(r"blk\.(\d+)\.", n)) and int(d.group(1)) >= n_main}
+        if not drop:
+            raise ConvertError(f"nextn_predict_layers is {n_nextn}, but layers {n_main}.. are not in the source")
+        if not mtp_source:
+            raise ConvertError(f"the source stores its nextn layer's {len(drop)} tensors as layers {n_main}..; "
+                               f"the pack's drafter needs --mtp-source")
+        for n in drop:
+            del model.where[n]
+        return {"qwen4exp.block_count": n_main}
 
 
 register(Qwen4Exp())

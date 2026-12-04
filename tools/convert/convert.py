@@ -373,7 +373,9 @@ def convert(a) -> None:
     try:
         print("reading the source GGUFs ...", flush=True)
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset())
+        kv_patch = arch.unfuse(model, bool(a.mtp_source))
         kv, tensors = source_tensors(model, arch.own_sections)
+        kv.update(kv_patch)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
         if not arch.side_sections:
             arch.check(kv, own)
