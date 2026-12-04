@@ -4,8 +4,8 @@
 
 <p align="center">
   <b>Halocline: the engine that hides nothing.</b><br>
-  <b>One engine, two paths, three models: sparse and dense.</b> Qwen mixture-of-experts and dense models on one NVIDIA Ada GPU
-  (sm_89), a 24 GB RTX 4090. Qwen4-35B-A3B, Qwen3.8-Flash-Next and Qwen3.8-27B. Each result names the run directory that produced it.
+  <b>One engine, two paths, three models.</b> Sparse and dense Qwen models on one NVIDIA Ada GPU (sm_89), a 24 GB RTX 4090:
+  Qwen4-35B-A3B, Qwen3.8-Flash-Next and Qwen3.8-27B. Each result names the run directory that produced it.
 </p>
 
 <p align="center">
@@ -16,13 +16,13 @@
   <img src="docs/img/console.png" alt="The Halocline console: live decode and prefill speed, context fill, drafts kept and prefix reuse for the request in flight, the card's VRAM, power and temperature, and a card per model with Load, Swap and Unload. Here a 46,791-token prompt reads at 6,719 tok/s." width="100%">
 </p>
 <p align="center">
-  <sub><a href="docs/console.md">The console</a>: one page and one API port for every model on the machine. Six models from four releases, one on the card, a 46,791-token prompt reading at 6,719 tok/s. Monitoring only, no chat.</sub>
+  <sub><a href="docs/console.md">The console</a>: one page and one API port for every model on the machine. Eight models from five releases, one on the card, a 46,791-token prompt reading at 6,719 tok/s. Monitoring only, no chat.</sub>
 </p>
 
 ## Branches
 
-This branch, `main`, is the default install and the one the rest of this README describes. Three optional research
-branches add other weights for people who want them: install none, one or more, alone or beside `main`. Only `main` is
+This branch, `main`, is the default install; the rest of this README describes it. Three optional research branches
+add other weights for people who want them: install none, one or more, alone or beside `main`. Only `main` is
 supported; the others are published for people to build and test on their own.
 Each keeps its own docs, configs and data under `branches/<name>/`; an engine change a branch needs for its model is
 listed in that folder's README.
@@ -48,12 +48,12 @@ Each branch builds from its own clone and serves on its own ports (`main` 8092 a
 | Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-IQ4_XS v3.1, repacked; the MTP head from the base checkpoint's BF16 `mtp.*` tensors | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
 | Mean KLD to BF16, top-1 | 0.08195, 90.45% | pending (Unsloth's own UD-IQ4_XS row: 0.0532 mean KLD, 91.83% top-1) | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
 | Against llama.cpp, same GGUF | | pending | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
-| Prefill | 5,322 t/s at 16K, 5,070 at 64K | 111 t/s at 8K, 108 t/s at 262,144 (one run) | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
-| Decode, MTP drafter | 212 t/s over three fixtures | 155 t/s at 8K with the drafter (72.7% of drafts kept); served at 262,144, 177.8 t/s direct and 186.3 t/s through the console (78.5% and 68.8% of drafts kept), 442-475 t/s prefill (one run each, [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
-| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
+| Prefill | 5,322 t/s at 16K, 5,070 at 64K | 8,400-11,300 t/s at 16K and 12,100 at 64K, 1.8x Flash-Next at both; 111 t/s for a 32-token prompt ([`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/)) | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
+| Decode, MTP drafter | 212 t/s over three fixtures | 216.7 t/s on live agent traffic, 207-214 t/s on a 33K prompt, 155 t/s at 8K with the drafter (72.7% of drafts kept); 177.8 t/s direct and 186.3 through the console at 262,144 (78.5% and 68.8% kept) ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
+| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV, 10,000 of 10,000 expert slots on the card; 500,000 measured on k8v4 (5.1 GiB of KV with the drafter's, 93% of the slots, 124.6 t/s, [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/)) | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
 | Vision | `--vision dynamic`: the encoder on the card, 1.2 s median to the first token on an image ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)) | `--vision dynamic` with the BF16 projector: a 1,021-token image prompt read at 4,143 tok/s and answered in 0.9 s ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | `--vision dynamic`: the encoder borrows the prompt workspace, 0.53 s median to the first token on an image against 14.4 s on the CPU ([`halocline-vision-lend`](evals/2026-11-21/halocline-vision-lend/)) |
-| Status | **runs**, served through llama-swap | **runs**, first light on main | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
-| Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
+| Status | **runs**, served through llama-swap | **runs**, served through the console with vision | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
+| Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/), [`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/), [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
 
 ## Dense against NInfer
 
@@ -89,8 +89,8 @@ bandwidth ([`halocline-dense-profile-fixed`](evals/2026-11-19/halocline-dense-pr
 16% slower at 36K and 31% at 137K.
 
 Both paths share the build, the pack format, the server and the gates: the same BF16 KLD method, greedy identity, the
-GPU suite. The sparse path trades quality for a model 4.6 times larger; the dense path keeps every weight on the card
-and lands within llama.cpp's error bar on the same quant.
+GPU suite. The sparse path pays for a model 4.6 times larger: mean KLD 0.0820 against the dense path's 0.0058. The
+dense path keeps every weight on the card and lands within llama.cpp's error bar on the same quant.
 
 ## Agent benchmark
 
@@ -132,7 +132,7 @@ from 4-bit weights, an int8 KV cache and a draft layer, on a single 24 GB card.
 | **Host** | The machine in [SPECS.md](SPECS.md): i9-14900K (AVX2, AVX-VNNI), 64 GB RAM, Arch Linux, CUDA 13.4. |
 | **Models** | The Qwen4 family only. Another architecture belongs in its own fork (`halocline-<family>`). |
 | **Paths** | Sparse (Qwen3.8-Flash-Next: 512 experts, 10 routed plus 1 shared, expert offload; and Qwen4-35B-A3B: 256 experts, 8 plus 1) and dense (Qwen3.8-27B: 64 layers, no experts, no router). All three run. |
-| **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** Qwen4-35B-A3B: 40 layers, 30 Gated DeltaNet and 10 QSA, 256 experts (8 plus 1), hidden 2,048, the MTP head inside the quant. **Runs, first light on main.** |
+| **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** Qwen4-35B-A3B: 40 layers, 30 Gated DeltaNet and 10 QSA, 256 experts (8 plus 1), hidden 2,048, the MTP head inside the quant. **Runs**, served through the console with vision. |
 | **Dense** | Qwen3.8-27B (`qwen35`), standing in for Qwen4-27B until its weights exist: Gated DeltaNet and gated attention (3 to 1), SwiGLU, MTP drafter. Unsloth's v3.1 UD GGUFs repacked with every tensor as stored; the matrices run on llama.cpp's MMQ and MMVQ kernels in their stored types. **Runs, at 262,144 tokens by default** ([two profiles](docs/models/qwen38-27b.md#two-profiles)). |
 | **Weights** | Unsloth GGUFs, converted to a pack that copies the quantized tensors byte for byte. One interim exception: the 195 `hc_*` tensors (Q8_0 in the GGUF) are cast to BF16. |
 | **API** | OpenAI chat completions and Responses, Anthropic Messages, streaming and tool calls, and a stats page, all from one standalone server (`halocline serve`). One request at a time is the supported mode. Run it alone, or add it to [llama-swap](https://github.com/mostlygeek/llama-swap) as one entry ([Ada user?](#ada-user) step 6). No chat UI. Several models, from any branch: [the console](docs/console.md), one page and one port that loads, swaps and watches them. |
@@ -245,9 +245,9 @@ log that made each measurement, `gates/` with the SASS hashes per step, and `log
 
 ## Ada user?
 
-You have an RTX 40-series card or an Ada workstation or server card and want to try this. Halocline is pre-alpha, with
-one maintainer and one reference machine, and its numbers hold on that machine until you measure your own. The steps
-below take you from a clean checkout to a validated pack and a posted bench.
+Take these steps on an RTX 40-series card, or an Ada workstation or server card. Halocline is pre-alpha: one
+maintainer, one reference machine, and its numbers hold there until you measure your own. The steps go from a clean
+checkout to a validated pack and a posted bench.
 
 **1. Check the card.** `nvidia-smi --query-gpu=name,compute_cap --format=csv` has to print `8.9`. The build refuses
 anything else, and that stays. You need Linux x86-64 and the CUDA toolkit (the reference machine runs 13.4). The dense
@@ -419,4 +419,4 @@ Original notices are kept in `LICENSE` and `THIRD_PARTY_LICENSES`; [`LIFTS.md`](
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
-<p align="center"><sub>Measurements from the reference machine, 2026-11-16 and 2026-11-17. The repository holds the runs.</sub></p>
+<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-04. The repository holds the runs.</sub></p>
