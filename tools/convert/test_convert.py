@@ -377,8 +377,6 @@ class DrafterTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.src = Path(self.tmp.name)
-        self._dims = (S.MTP_H, S.MTP_FF, S.MTP_NE)
-        S.MTP_H, S.MTP_FF, S.MTP_NE = self.H, self.FF, self.NE
         rng = np.random.default_rng(1)
         manifest, self.vals = [], {}
 
@@ -397,7 +395,6 @@ class DrafterTest(unittest.TestCase):
         (self.src / "mtp-manifest.json").write_text(json.dumps(manifest))
 
     def tearDown(self):
-        S.MTP_H, S.MTP_FF, S.MTP_NE = self._dims
         self.tmp.cleanup()
 
     def test_dense(self):
@@ -486,6 +483,71 @@ class DrafterTest(unittest.TestCase):
                 convert.convert(t.args(mtp_dense=str(f), force=True))
         finally:
             t.tearDown()
+
+
+class A3BDrafterTest(unittest.TestCase):
+    """The A3B release's drafter is 2048 hidden, 512 FF and 256 experts; the manifest's shapes say so, so the
+    section sizes at those widths must come out exact without a 1 GiB pair of expert files."""
+
+    H, FF, NE = 2048, 512, 256
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = Path(self.tmp.name)
+        self.manifest = [
+            {"name": S.MTP_EXPERTS[0], "shape": [self.NE, 2 * self.FF, self.H], "file": "gu.bin", "sha256": "0" * 64},
+            {"name": S.MTP_EXPERTS[1], "shape": [self.NE, self.H, self.FF], "file": "dn.bin", "sha256": "0" * 64},
+            {"name": "mtp.pre_fc_norm_hidden.weight", "shape": [self.H], "file": "norm.bin", "sha256": "0" * 64},
+        ]
+        (self.src / "norm.bin").write_bytes(b"\0" * (self.H * 2))
+        self.write_manifest()
+
+    def write_manifest(self):
+        (self.src / "mtp-manifest.json").write_text(json.dumps(self.manifest))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_widths_come_from_the_expert_shapes(self):
+        m = S.Mtp(self.src)
+        self.assertEqual((m.n_expert, m.hidden, m.ff), (self.NE, self.H, self.FF))
+        self.assertEqual(S.mtp_blob_size(self.H, self.FF), 884736)
+        self.assertEqual(m.n_expert * S.mtp_blob_size(self.H, self.FF), 226492416)
+
+    def test_the_dense_index_line_takes_the_manifest_shape(self):
+        m = S.Mtp(self.src)
+        blob = b"".join(m.dense_chunks())
+        self.assertEqual(m.dense_index().decode().splitlines(),
+                         ["pre_fc_norm_hidden.weight f32 1 2048 0 8192"])
+        got = np.frombuffer(blob, dtype="<f4")
+        self.assertEqual(got.size, self.H)
+        np.testing.assert_array_equal(got, np.ones(self.H, dtype=np.float32))   # the Gemma RMSNorm +1
+
+    def test_the_blob_math_at_a3b_widths(self):
+        rng = np.random.default_rng(4)
+        gu = rng.integers(0, 256, size=(2 * self.FF, self.H // 64, 18), dtype=np.uint8)
+        dn = rng.integers(0, 256, size=(self.H, self.FF // 64, 18), dtype=np.uint8)
+        blob = S.mtp_blob(gu, dn, self.H, self.FF)
+        self.assertEqual(len(blob), 884736)
+        blocks = self.H // 64
+        gu_codes, dn_codes = 2 * self.FF * blocks * 16, self.H * (self.FF // 64) * 16
+        self.assertEqual((gu_codes, dn_codes), (524288, 262144))
+        self.assertEqual(blob[:16], gu[0, 0, 2:].tobytes())                    # gate row 0, first block
+        self.assertEqual(blob[16:32], gu[0, 1, 2:].tobytes())                  # gate row 0, second block
+        up = blocks * 16
+        self.assertEqual(blob[up:up + 16], gu[self.FF, 0, 2:].tobytes())       # up row 0, first block
+        scales = gu_codes + dn_codes
+        self.assertEqual(blob[scales:scales + 2], gu[0, 0, :2].tobytes())
+        self.assertEqual(blob[scales + blocks * 2:scales + blocks * 2 + 2], gu[self.FF, 0, :2].tobytes())
+        dn_scales = scales + 2 * self.FF * (self.H // 64) * 2
+        self.assertEqual(blob[dn_scales:dn_scales + 2], dn[0, 0, :2].tobytes())
+        self.assertEqual(dn_scales + self.H * (self.FF // 64) * 2, len(blob))
+
+    def test_expert_shapes_that_do_not_fit_each_other_are_refused(self):
+        self.manifest[1]["shape"] = [self.NE, self.H, self.FF // 2]
+        self.write_manifest()
+        with self.assertRaises(S.ConvertError):
+            S.Mtp(self.src)
 
 
 class PleFp8Test(unittest.TestCase):

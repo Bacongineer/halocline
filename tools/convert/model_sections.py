@@ -336,7 +336,6 @@ def nvfp4_layout_text(n_expert: int, total: int, layout) -> bytes:
 
 
 # ------------------------------------------------------------------ the drafter
-MTP_H, MTP_FF, MTP_NE = 2560, 640, 512
 MTP_EXPERTS = ("mtp.layers.0.mlp.experts.gate_up_proj", "mtp.layers.0.mlp.experts.down_proj")
 MTP_Q8 = {"fc_embedding.weight", "fc_hidden.weight", "self_attn.q_proj.weight", "self_attn.k_proj.weight",
           "self_attn.v_proj.weight", "self_attn.o_proj.weight", "self_attn.indexer.index_qk_proj.weight",
@@ -388,17 +387,37 @@ def _bf16_to_f32(u16: np.ndarray) -> np.ndarray:
     return (u16.astype(np.uint32) << 16).view(np.float32)
 
 
-def mtp_blob(gu: np.ndarray, dn: np.ndarray) -> bytes:
-    """One expert in the engine's blob layout: gu is its (1280, 40, 18) Q2_0 rows (gate 0..639, up 640..1279), dn its
-        (2560, 10, 18). Gate/up rows interleave (2r = gate r, 2r+1 = up r), then the down rows; codes of all rows in one
-        plane, fp16 scales in another."""
+def mtp_blob_size(H: int, FF: int) -> int:
+    """Bytes of one expert's blob: gate, up and down values as Q2_0, 18 bytes per 64 values."""
+    return 3 * (H * FF * 18 // 64)
+
+
+def mtp_blob(gu: np.ndarray, dn: np.ndarray, H: int, FF: int) -> bytes:
+    """One expert in the engine's blob layout: gu is its (2*FF, H/64, 18) Q2_0 rows (gate 0..FF-1, up FF..2*FF-1),
+        dn its (H, FF/64, 18). Gate/up rows interleave (2r = gate r, 2r+1 = up r), then the down rows; codes of all
+        rows in one plane, fp16 scales in another."""
     inter = np.empty_like(gu)
-    inter[0::2] = gu[:MTP_FF]
-    inter[1::2] = gu[MTP_FF:]
+    inter[0::2] = gu[:FF]
+    inter[1::2] = gu[FF:]
     out = b"".join([inter[:, :, 2:].tobytes(), dn[:, :, 2:].tobytes(), inter[:, :, :2].tobytes(),
                     dn[:, :, :2].tobytes()])
-    assert len(out) == 3 * (MTP_H * MTP_FF * 18 // 64), len(out)
+    assert len(out) == mtp_blob_size(H, FF), len(out)
     return out
+
+
+def expert_widths(gu_shape, dn_shape):
+    """(n_expert, hidden, ff) from the drafter's expert tensors, whose shapes say how wide this release's drafter is:
+        gate_up is [NE, 2*FF, H] and down is [NE, H, FF]."""
+    g = [int(x) for x in gu_shape]
+    d = [int(x) for x in dn_shape]
+    if len(g) != 3 or len(d) != 3 or g[1] % 2:
+        raise ConvertError(f"unexpected drafter expert shapes {g} {d}")
+    ne, h, ff = g[0], g[2], g[1] // 2
+    if g != [ne, 2 * ff, h] or d != [ne, h, ff]:
+        raise ConvertError(f"unexpected drafter expert shapes {g} {d}")
+    if h % 64 or ff % 64:
+        raise ConvertError(f"drafter expert shapes {g} {d} are not whole Q2_0 blocks")
+    return ne, h, ff
 
 
 class Mtp:
@@ -423,6 +442,8 @@ class Mtp:
         for n in MTP_EXPERTS:
             if n not in self.manifest:
                 raise ConvertError(f"{mf}: tensor {n} is missing")
+        self.n_expert, self.hidden, self.ff = expert_widths(
+            self.manifest[MTP_EXPERTS[0]]["shape"], self.manifest[MTP_EXPERTS[1]]["shape"])
         self.dense_lines: list[str] = []
         self.dense_bytes = 0
 
@@ -480,16 +501,16 @@ class Mtp:
         return ("\n".join(self.dense_lines) + "\n").encode("utf-8")
 
     def expert_chunks(self):
-        """512 blobs, one per expert; each expert is quantized to Q2_0 on its own, so the memory stays small."""
+        """One blob per expert; each expert is quantized to Q2_0 on its own, so the memory stays small."""
         gu_t, dn_t = (self.manifest[n] for n in MTP_EXPERTS)
-        if gu_t["shape"] != [MTP_NE, 2 * MTP_FF, MTP_H] or dn_t["shape"] != [MTP_NE, MTP_H, MTP_FF]:
-            raise ConvertError(f"unexpected drafter expert shapes {gu_t['shape']} {dn_t['shape']}")
-        gu = np.memmap(self.src / gu_t["file"], dtype="<u2", mode="r", shape=tuple(gu_t["shape"]))
-        dn = np.memmap(self.src / dn_t["file"], dtype="<u2", mode="r", shape=tuple(dn_t["shape"]))
-        for e in range(MTP_NE):
-            g = q2_0(_bf16_to_f32(np.asarray(gu[e]))).reshape(2 * MTP_FF, MTP_H // 64, 18)
-            d = q2_0(_bf16_to_f32(np.asarray(dn[e]))).reshape(MTP_H, MTP_FF // 64, 18)
-            yield mtp_blob(g, d)
+        gu = np.memmap(self.src / gu_t["file"], dtype="<u2", mode="r",
+                       shape=(self.n_expert, 2 * self.ff, self.hidden))
+        dn = np.memmap(self.src / dn_t["file"], dtype="<u2", mode="r",
+                       shape=(self.n_expert, self.hidden, self.ff))
+        for e in range(self.n_expert):
+            g = q2_0(_bf16_to_f32(np.asarray(gu[e]))).reshape(2 * self.ff, self.hidden // 64, 18)
+            d = q2_0(_bf16_to_f32(np.asarray(dn[e]))).reshape(self.hidden, self.ff // 64, 18)
+            yield mtp_blob(g, d, self.hidden, self.ff)
 
 
 def draft_vocab_bytes(path, n_vocab: int | None = None) -> bytes:
