@@ -160,8 +160,8 @@ int main() {
     check(sparse.step({1, 3, 5, 7}, 8), "sparse slot IDs complete");
     check(generated_counts(sparse) == std::vector<int>({1, 1, 1, 1}), "the budget depends on active count, not slot IDs");
     Runtime ranked;
-    ranked.bs[7].acc = 2;
-    ranked.bs[5].acc = 3;
+    ranked.bs[7].since_draft = 20;
+    ranked.bs[5].since_draft = 40;
     check(ranked.step({0, 1, 3, 4, 5, 7}, 8), "ranked selection completes");
     check(ranked.mtp.generated == std::vector<std::pair<int, int>>({{5, 1}, {7, 1}}),
           "the best ranked slots receive the remaining draft rows");
