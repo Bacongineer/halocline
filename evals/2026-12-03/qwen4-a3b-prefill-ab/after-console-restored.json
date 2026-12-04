@@ -1,0 +1,45 @@
+{
+  "label": "A3B console 262K int8, restored after the KV experiments",
+  "url": "http://127.0.0.1:8099",
+  "model": "Halocline-Qwen4-35B-A3B",
+  "context": 262144,
+  "started": "2026-12-04T01:12:59",
+  "arms": [
+    {
+      "prompt_tokens": 16708,
+      "out_tokens": 1,
+      "ttft_s": 1.9734179749793839,
+      "decode_s": 0.0002753170265350491,
+      "finish": "length",
+      "pp_tps": 8466.52873939417,
+      "tg_tps": null,
+      "wall_s": 1.973867769993376,
+      "arm": "prefill-16K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 66651,
+      "out_tokens": 1,
+      "ttft_s": 5.498410580010386,
+      "decode_s": 0.00033735399483703077,
+      "finish": "length",
+      "pp_tps": 12121.866679493058,
+      "tg_tps": null,
+      "wall_s": 5.499121860979358,
+      "arm": "prefill-64K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 33355,
+      "out_tokens": 35,
+      "ttft_s": 2.744355833012378,
+      "decode_s": 0.17390473498380743,
+      "finish": "stop",
+      "pp_tps": 12154.036148944815,
+      "tg_tps": 195.50934023254626,
+      "arm": "decode-32k",
+      "repeat": 0
+    }
+  ],
+  "finished": "2026-12-04T01:13:09"
+}

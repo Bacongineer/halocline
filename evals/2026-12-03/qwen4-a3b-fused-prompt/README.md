@@ -40,3 +40,16 @@ a host-side H comparison per row with the slot order pinned, then a KLD gate on 
 fused path before both pass.
 
 The A3B prefill baseline (MMQ) for the before/after comparison is in `../qwen4-a3b-prefill-ab/before-a3b.json`.
+
+## Where the next pass starts (concrete)
+
+1. `prefill_fused_iq_test --no-ref --only=Q4_K` with the sentinel memset on `fb.ha` (the patch's test already has it):
+   the routing's slot order is nondeterministic by design (`group()`'s atomic fill), so H row k is the k-th *slot*,
+   not the k-th token. Pin it: dump `fb.slot` and compare each pair against a host H computed from that pair's token,
+   or sort both sides by slot before comparing. The earlier "4.1e-2 fused vs exact-from-H" number came from comparing
+   rows across two runs and is not trustworthy; the end-to-end number (4.367e-2 against MMQ's 1.469e-2) is.
+2. If H is right, the remaining suspect is the gate/up's int8 activation format at 2048 wide (`quantize_act_native`
+   per-32 max) against MMQ's q8_1. Compare the two paths' H for the same token and the same weights directly; the
+   fused GU should be within a code of MMQ's H, not a few percent.
+3. Only then enable the A3B gate (`fused_ring()` and `fused_ok`) and run the KLD/identity gate of ticket 27PNFRV
+   item 7 on the real pack. The prefill baseline to beat is `../qwen4-a3b-prefill-ab/before-a3b.json`.

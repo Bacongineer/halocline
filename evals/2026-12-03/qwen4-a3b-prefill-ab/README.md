@@ -23,3 +23,16 @@ directly on :8099 by the console; Flash-Next was swapped in through the console 
 
 Caveat: one session per model, two runs each, no ABBA interleave (the card holds one model at a time). Enough to place
 the two models; not enough to resolve a 5% change.
+
+## After the KV experiments (console restored, 2026-12-04 06:00)
+
+The console model was taken out and put back several times for the KV runs; one bench afterwards, same protocol:
+
+| arm | value |
+|---|---|
+| prefill 16K | 8,466 t/s |
+| prefill 64K | 12,122 t/s |
+| decode, 33K prompt | 195.5 t/s |
+
+Within last night's two-run spread (8,423-11,338 / 12,090-12,103 / 207-214), so the console is back to its baseline.
+`after-console-restored.json`.
