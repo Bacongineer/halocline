@@ -1,0 +1,80 @@
+{
+  "label": "Flash-Next release aa156951, same profile/context/KV",
+  "url": "http://127.0.0.1:8092",
+  "model": "Halocline-QFN-UD-IQ4_XS",
+  "context": 262144,
+  "started": "2026-12-03T22:38:36",
+  "arms": [
+    {
+      "prompt_tokens": 16696,
+      "out_tokens": 1,
+      "ttft_s": 3.487029398995219,
+      "decode_s": 0.00025163200916722417,
+      "finish": "length",
+      "pp_tps": 4788.029606177373,
+      "tg_tps": null,
+      "wall_s": 3.4875313140219077,
+      "arm": "prefill-16K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 66639,
+      "out_tokens": 1,
+      "ttft_s": 10.168764415982878,
+      "decode_s": 0.0006473140092566609,
+      "finish": "length",
+      "pp_tps": 6553.303555273574,
+      "tg_tps": null,
+      "wall_s": 10.169858860987006,
+      "arm": "prefill-64K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 33342,
+      "out_tokens": 32,
+      "ttft_s": 5.2065796989772934,
+      "decode_s": 0.42789499001810327,
+      "finish": "stop",
+      "pp_tps": 6403.820152133507,
+      "tg_tps": 72.44768161152918,
+      "arm": "decode-32k",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 16695,
+      "out_tokens": 1,
+      "ttft_s": 2.7321342380018905,
+      "decode_s": 0.0006059920124243945,
+      "finish": "length",
+      "pp_tps": 6110.607512539231,
+      "tg_tps": null,
+      "wall_s": 2.732925401011016,
+      "arm": "prefill-16K",
+      "repeat": 1
+    },
+    {
+      "prompt_tokens": 66637,
+      "out_tokens": 1,
+      "ttft_s": 9.973800725012552,
+      "decode_s": 0.0006298969965428114,
+      "finish": "length",
+      "pp_tps": 6681.2042707937835,
+      "tg_tps": null,
+      "wall_s": 9.974867006996647,
+      "arm": "prefill-64K",
+      "repeat": 1
+    },
+    {
+      "prompt_tokens": 33345,
+      "out_tokens": 32,
+      "ttft_s": 5.187885680003092,
+      "decode_s": 0.2532900669903029,
+      "finish": "stop",
+      "pp_tps": 6427.473937702523,
+      "tg_tps": 122.38932370445788,
+      "arm": "decode-32k",
+      "repeat": 1
+    }
+  ],
+  "finished": "2026-12-03T22:39:13"
+}

@@ -1,0 +1,5535 @@
+{
+ "label": "fp16",
+ "url": "http://127.0.0.1:8200",
+ "model": "kvtest",
+ "depth_copies": 3,
+ "wall_s": 6.693088531494141,
+ "usage": {
+  "prompt_tokens": 49996,
+  "completion_tokens": 64,
+  "total_tokens": 50060,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  }
+ },
+ "timings": {
+  "cache_n": 0,
+  "prompt_n": 49996,
+  "prompt_ms": 6305.9,
+  "prompt_per_token_ms": 0.126,
+  "prompt_per_second": 7928.4,
+  "predicted_n": 64,
+  "predicted_ms": 355.4,
+  "predicted_per_token_ms": 5.553,
+  "predicted_per_second": 180.1,
+  "draft_n": 39,
+  "draft_n_accepted": 34
+ },
+ "text": "This document is a Linux `/etc/services` file that maps well-known network service names to their assigned port numbers and transport protocols (TCP/UDP), sourced from IANA's official registry with additional Debian-specific entries.\n\nThe three main points are: (1) it provides a comprehensive reference of IANA-assigned port",
+ "tokens": [
+  {
+   "tok": "This",
+   "logp": -0.004285,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.004285
+    },
+    {
+     "tok": "The",
+     "logp": -5.744437
+    },
+    {
+     "tok": "It",
+     "logp": -7.974221
+    },
+    {
+     "tok": "#",
+     "logp": -8.562783
+    },
+    {
+     "tok": "Based",
+     "logp": -8.811851
+    },
+    {
+     "tok": "I",
+     "logp": -9.097999
+    },
+    {
+     "tok": "Looking",
+     "logp": -10.092529
+    },
+    {
+     "tok": "A",
+     "logp": -10.727849
+    },
+    {
+     "tok": "Its",
+     "logp": -10.98844
+    },
+    {
+     "tok": "One",
+     "logp": -11.133173
+    },
+    {
+     "tok": "##",
+     "logp": -11.454981
+    },
+    {
+     "tok": "There",
+     "logp": -11.505713
+    },
+    {
+     "tok": "Here",
+     "logp": -11.630816
+    },
+    {
+     "tok": ">This",
+     "logp": -11.718095
+    },
+    {
+     "tok": "That",
+     "logp": -11.840802
+    },
+    {
+     "tok": "Each",
+     "logp": -11.924505
+    },
+    {
+     "tok": "1",
+     "logp": -11.984262
+    },
+    {
+     "tok": "Yes",
+     "logp": -12.255452
+    },
+    {
+     "tok": "Although",
+     "logp": -12.320081
+    },
+    {
+     "tok": "{\"",
+     "logp": -12.436956
+    }
+   ]
+  },
+  {
+   "tok": " document",
+   "logp": -0.024868,
+   "top": [
+    {
+     "tok": " document",
+     "logp": -0.024868
+    },
+    {
+     "tok": " is",
+     "logp": -3.71946
+    },
+    {
+     "tok": " file",
+     "logp": -8.193232
+    },
+    {
+     "tok": " documents",
+     "logp": -12.301037
+    },
+    {
+     "tok": "document",
+     "logp": -13.069918
+    },
+    {
+     "tok": " doc",
+     "logp": -13.372869
+    },
+    {
+     "tok": " appears",
+     "logp": -13.397451
+    },
+    {
+     "tok": " documentation",
+     "logp": -13.466802
+    },
+    {
+     "tok": " are",
+     "logp": -13.95641
+    },
+    {
+     "tok": "\u6587\u6863",
+     "logp": -13.983374
+    },
+    {
+     "tok": " isn",
+     "logp": -14.106368
+    },
+    {
+     "tok": " repeated",
+     "logp": -14.134065
+    },
+    {
+     "tok": " documented",
+     "logp": -14.140735
+    },
+    {
+     "tok": " paper",
+     "logp": -14.162639
+    },
+    {
+     "tok": " Document",
+     "logp": -14.209911
+    },
+    {
+     "tok": " `/",
+     "logp": -14.315147
+    },
+    {
+     "tok": " was",
+     "logp": -14.480691
+    },
+    {
+     "tok": " repository",
+     "logp": -14.501925
+    },
+    {
+     "tok": "=document",
+     "logp": -14.732916
+    },
+    {
+     "tok": " dataset",
+     "logp": -14.759193
+    }
+   ]
+  },
+  {
+   "tok": " is",
+   "logp": -0.000327,
+   "top": [
+    {
+     "tok": " is",
+     "logp": -0.000327
+    },
+    {
+     "tok": " contains",
+     "logp": -9.011067
+    },
+    {
+     "tok": " (",
+     "logp": -9.872301
+    },
+    {
+     "tok": " appears",
+     "logp": -10.565242
+    },
+    {
+     "tok": ",",
+     "logp": -10.565347
+    },
+    {
+     "tok": " repeats",
+     "logp": -11.833469
+    },
+    {
+     "tok": " consists",
+     "logp": -11.982636
+    },
+    {
+     "tok": " provides",
+     "logp": -12.137971
+    },
+    {
+     "tok": " maps",
+     "logp": -12.148391
+    },
+    {
+     "tok": " presents",
+     "logp": -12.20762
+    },
+    {
+     "tok": " (`",
+     "logp": -12.225894
+    },
+    {
+     "tok": " has",
+     "logp": -12.327344
+    },
+    {
+     "tok": " represents",
+     "logp": -12.332194
+    },
+    {
+     "tok": " serves",
+     "logp": -12.345353
+    },
+    {
+     "tok": " defines",
+     "logp": -12.732918
+    },
+    {
+     "tok": " repeatedly",
+     "logp": -13.086631
+    },
+    {
+     "tok": " lists",
+     "logp": -13.089787
+    },
+    {
+     "tok": " from",
+     "logp": -13.09455
+    },
+    {
+     "tok": " describes",
+     "logp": -13.334516
+    },
+    {
+     "tok": " repeated",
+     "logp": -13.411941
+    }
+   ]
+  },
+  {
+   "tok": " a",
+   "logp": -0.044057,
+   "top": [
+    {
+     "tok": " a",
+     "logp": -0.044057
+    },
+    {
+     "tok": " the",
+     "logp": -3.341195
+    },
+    {
+     "tok": " an",
+     "logp": -4.941941
+    },
+    {
+     "tok": " Debian",
+     "logp": -9.15582
+    },
+    {
+     "tok": " Linux",
+     "logp": -9.289422
+    },
+    {
+     "tok": " `/",
+     "logp": -9.3555
+    },
+    {
+     "tok": " one",
+     "logp": -10.161447
+    },
+    {
+     "tok": " multiple",
+     "logp": -10.433795
+    },
+    {
+     "tok": " essentially",
+     "logp": -10.82224
+    },
+    {
+     "tok": " either",
+     "logp": -10.872343
+    },
+    {
+     "tok": " repeatedly",
+     "logp": -11.165786
+    },
+    {
+     "tok": " repeated",
+     "logp": -11.201495
+    },
+    {
+     "tok": " Unix",
+     "logp": -11.311727
+    },
+    {
+     "tok": " (",
+     "logp": -11.350492
+    },
+    {
+     "tok": " simply",
+     "logp": -11.532198
+    },
+    {
+     "tok": " from",
+     "logp": -11.682103
+    },
+    {
+     "tok": " commonly",
+     "logp": -11.96082
+    },
+    {
+     "tok": ",",
+     "logp": -12.276077
+    },
+    {
+     "tok": " what",
+     "logp": -12.575513
+    },
+    {
+     "tok": " identical",
+     "logp": -12.592514
+    }
+   ]
+  },
+  {
+   "tok": " Linux",
+   "logp": -0.660195,
+   "top": [
+    {
+     "tok": " Linux",
+     "logp": -0.660195
+    },
+    {
+     "tok": " `/",
+     "logp": -1.928754
+    },
+    {
+     "tok": " Debian",
+     "logp": -2.426936
+    },
+    {
+     "tok": " **",
+     "logp": -2.472226
+    },
+    {
+     "tok": " Unix",
+     "logp": -2.746335
+    },
+    {
+     "tok": " copy",
+     "logp": -3.799403
+    },
+    {
+     "tok": " standard",
+     "logp": -4.217345
+    },
+    {
+     "tok": " repeated",
+     "logp": -5.090572
+    },
+    {
+     "tok": " repetitive",
+     "logp": -5.115238
+    },
+    {
+     "tok": " service",
+     "logp": -5.191712
+    },
+    {
+     "tok": " system",
+     "logp": -5.384294
+    },
+    {
+     "tok": " repeatedly",
+     "logp": -5.838891
+    },
+    {
+     "tok": " network",
+     "logp": -5.891999
+    },
+    {
+     "tok": " UNIX",
+     "logp": -5.892362
+    },
+    {
+     "tok": " (",
+     "logp": -5.95332
+    },
+    {
+     "tok": " portion",
+     "logp": -5.964725
+    },
+    {
+     "tok": " repetition",
+     "logp": -6.274434
+    },
+    {
+     "tok": " `",
+     "logp": -6.369641
+    },
+    {
+     "tok": " services",
+     "logp": -6.43603
+    },
+    {
+     "tok": " reference",
+     "logp": -6.564662
+    }
+   ]
+  },
+  {
+   "tok": " `/",
+   "logp": -0.514787,
+   "top": [
+    {
+     "tok": " `/",
+     "logp": -0.514787
+    },
+    {
+     "tok": "/",
+     "logp": -1.699518
+    },
+    {
+     "tok": "-style",
+     "logp": -2.650104
+    },
+    {
+     "tok": " `",
+     "logp": -2.714759
+    },
+    {
+     "tok": " **",
+     "logp": -3.340847
+    },
+    {
+     "tok": " system",
+     "logp": -3.938854
+    },
+    {
+     "tok": " services",
+     "logp": -4.678215
+    },
+    {
+     "tok": " network",
+     "logp": -4.774023
+    },
+    {
+     "tok": " service",
+     "logp": -5.853702
+    },
+    {
+     "tok": "/etc",
+     "logp": -5.871891
+    },
+    {
+     "tok": "/Linux",
+     "logp": -7.07068
+    },
+    {
+     "tok": " (",
+     "logp": -7.211761
+    },
+    {
+     "tok": " \"",
+     "logp": -7.604576
+    },
+    {
+     "tok": " systems",
+     "logp": -7.825109
+    },
+    {
+     "tok": "/G",
+     "logp": -8.524104
+    },
+    {
+     "tok": "/B",
+     "logp": -8.889447
+    },
+    {
+     "tok": "/network",
+     "logp": -8.972932
+    },
+    {
+     "tok": " networking",
+     "logp": -9.174508
+    },
+    {
+     "tok": "-based",
+     "logp": -9.324001
+    },
+    {
+     "tok": " /",
+     "logp": -9.53456
+    }
+   ]
+  },
+  {
+   "tok": "etc",
+   "logp": -1.9e-05,
+   "top": [
+    {
+     "tok": "etc",
+     "logp": -1.9e-05
+    },
+    {
+     "tok": "services",
+     "logp": -10.89031
+    },
+    {
+     "tok": "eth",
+     "logp": -17.48937
+    },
+    {
+     "tok": "protocols",
+     "logp": -17.500776
+    },
+    {
+     "tok": "eters",
+     "logp": -17.601936
+    },
+    {
+     "tok": "dev",
+     "logp": -17.743181
+    },
+    {
+     "tok": "usr",
+     "logp": -17.744141
+    },
+    {
+     "tok": "-services",
+     "logp": -17.885374
+    },
+    {
+     "tok": "proc",
+     "logp": -17.891373
+    },
+    {
+     "tok": "ervices",
+     "logp": -18.222551
+    },
+    {
+     "tok": " etc",
+     "logp": -18.335247
+    },
+    {
+     "tok": "sbin",
+     "logp": -18.44046
+    },
+    {
+     "tok": " services",
+     "logp": -18.462317
+    },
+    {
+     "tok": "srv",
+     "logp": -18.531643
+    },
+    {
+     "tok": "de",
+     "logp": -18.576994
+    },
+    {
+     "tok": "inet",
+     "logp": -18.788816
+    },
+    {
+     "tok": "ets",
+     "logp": -18.861248
+    },
+    {
+     "tok": "tmp",
+     "logp": -19.090942
+    },
+    {
+     "tok": "Services",
+     "logp": -19.185884
+    },
+    {
+     "tok": "var",
+     "logp": -19.30175
+    }
+   ]
+  },
+  {
+   "tok": "/services",
+   "logp": -7e-06,
+   "top": [
+    {
+     "tok": "/services",
+     "logp": -7e-06
+    },
+    {
+     "tok": ".services",
+     "logp": -12.828662
+    },
+    {
+     "tok": "/",
+     "logp": -13.177989
+    },
+    {
+     "tok": "/network",
+     "logp": -13.544003
+    },
+    {
+     "tok": "/net",
+     "logp": -15.943068
+    },
+    {
+     "tok": "`",
+     "logp": -16.276445
+    },
+    {
+     "tok": "/service",
+     "logp": -16.319208
+    },
+    {
+     "tok": "/inet",
+     "logp": -16.4249
+    },
+    {
+     "tok": " services",
+     "logp": -16.564037
+    },
+    {
+     "tok": "/s",
+     "logp": -16.621086
+    },
+    {
+     "tok": "\\Services",
+     "logp": -16.649956
+    },
+    {
+     "tok": "-services",
+     "logp": -16.733608
+    },
+    {
+     "tok": ".Services",
+     "logp": -16.973991
+    },
+    {
+     "tok": "/init",
+     "logp": -17.31332
+    },
+    {
+     "tok": "services",
+     "logp": -17.363918
+    },
+    {
+     "tok": "/tcp",
+     "logp": -17.550196
+    },
+    {
+     "tok": "/sys",
+     "logp": -18.023592
+    },
+    {
+     "tok": "/system",
+     "logp": -18.108185
+    },
+    {
+     "tok": "/scripts",
+     "logp": -18.329762
+    },
+    {
+     "tok": "/sites",
+     "logp": -18.402681
+    }
+   ]
+  },
+  {
+   "tok": "`",
+   "logp": -2e-06,
+   "top": [
+    {
+     "tok": "`",
+     "logp": -2e-06
+    },
+    {
+     "tok": " file",
+     "logp": -13.942905
+    },
+    {
+     "tok": "`(",
+     "logp": -15.571037
+    },
+    {
+     "tok": "`,",
+     "logp": -16.29468
+    },
+    {
+     "tok": "file",
+     "logp": -16.664808
+    },
+    {
+     "tok": "(",
+     "logp": -17.411938
+    },
+    {
+     "tok": "'",
+     "logp": -17.527454
+    },
+    {
+     "tok": ".txt",
+     "logp": -17.566446
+    },
+    {
+     "tok": ".file",
+     "logp": -17.573385
+    },
+    {
+     "tok": ")`",
+     "logp": -17.673775
+    },
+    {
+     "tok": "\u6587\u4ef6",
+     "logp": -17.718321
+    },
+    {
+     "tok": "()`",
+     "logp": -17.727715
+    },
+    {
+     "tok": "-style",
+     "logp": -17.903439
+    },
+    {
+     "tok": " `",
+     "logp": -17.97674
+    },
+    {
+     "tok": "`)",
+     "logp": -18.193718
+    },
+    {
+     "tok": "*",
+     "logp": -18.283331
+    },
+    {
+     "tok": "``",
+     "logp": -18.577751
+    },
+    {
+     "tok": "-file",
+     "logp": -18.68545
+    },
+    {
+     "tok": "**",
+     "logp": -18.889999
+    },
+    {
+     "tok": "`;",
+     "logp": -19.061121
+    }
+   ]
+  },
+  {
+   "tok": " file",
+   "logp": -0.001099,
+   "top": [
+    {
+     "tok": " file",
+     "logp": -0.001099
+    },
+    {
+     "tok": " configuration",
+     "logp": -8.057151
+    },
+    {
+     "tok": " (",
+     "logp": -8.366641
+    },
+    {
+     "tok": "-",
+     "logp": -8.635093
+    },
+    {
+     "tok": " reference",
+     "logp": -8.840049
+    },
+    {
+     "tok": " mapping",
+     "logp": -9.485299
+    },
+    {
+     "tok": "-style",
+     "logp": -9.882724
+    },
+    {
+     "tok": " style",
+     "logp": -9.93644
+    },
+    {
+     "tok": " listing",
+     "logp": -11.200315
+    },
+    {
+     "tok": " port",
+     "logp": -11.902743
+    },
+    {
+     "tok": " files",
+     "logp": -12.219548
+    },
+    {
+     "tok": "\u2013",
+     "logp": -12.577975
+    },
+    {
+     "tok": " network",
+     "logp": -12.682717
+    },
+    {
+     "tok": " text",
+     "logp": -12.800572
+    },
+    {
+     "tok": " or",
+     "logp": -13.200847
+    },
+    {
+     "tok": " filename",
+     "logp": -13.35955
+    },
+    {
+     "tok": "file",
+     "logp": -13.377481
+    },
+    {
+     "tok": " map",
+     "logp": -13.568602
+    },
+    {
+     "tok": " \u2014",
+     "logp": -13.582679
+    },
+    {
+     "tok": " lookup",
+     "logp": -13.676583
+    }
+   ]
+  },
+  {
+   "tok": " that",
+   "logp": -0.363386,
+   "top": [
+    {
+     "tok": " that",
+     "logp": -0.363386
+    },
+    {
+     "tok": " (",
+     "logp": -1.430658
+    },
+    {
+     "tok": " \u2014",
+     "logp": -3.350399
+    },
+    {
+     "tok": ",",
+     "logp": -4.081942
+    },
+    {
+     "tok": " from",
+     "logp": -4.754814
+    },
+    {
+     "tok": " mapping",
+     "logp": -6.124027
+    },
+    {
+     "tok": " listing",
+     "logp": -6.168695
+    },
+    {
+     "tok": "\u2014a",
+     "logp": -8.099329
+    },
+    {
+     "tok": "\u2014",
+     "logp": -8.66527
+    },
+    {
+     "tok": " containing",
+     "logp": -10.188972
+    },
+    {
+     "tok": " used",
+     "logp": -10.960574
+    },
+    {
+     "tok": " variant",
+     "logp": -11.041203
+    },
+    {
+     "tok": "\u2014an",
+     "logp": -11.272926
+    },
+    {
+     "tok": " enumer",
+     "logp": -11.28047
+    },
+    {
+     "tok": " which",
+     "logp": -11.430685
+    },
+    {
+     "tok": " repeated",
+     "logp": -12.038607
+    },
+    {
+     "tok": " excerpt",
+     "logp": -12.076583
+    },
+    {
+     "tok": " catalog",
+     "logp": -12.078079
+    },
+    {
+     "tok": " maintained",
+     "logp": -12.165924
+    },
+    {
+     "tok": " for",
+     "logp": -12.405781
+    }
+   ]
+  },
+  {
+   "tok": " maps",
+   "logp": -0.001113,
+   "top": [
+    {
+     "tok": " maps",
+     "logp": -0.001113
+    },
+    {
+     "tok": " provides",
+     "logp": -7.210898
+    },
+    {
+     "tok": " catalogs",
+     "logp": -8.852931
+    },
+    {
+     "tok": " enumer",
+     "logp": -9.974284
+    },
+    {
+     "tok": " lists",
+     "logp": -10.15297
+    },
+    {
+     "tok": " catalog",
+     "logp": -10.661618
+    },
+    {
+     "tok": " statically",
+     "logp": -11.042445
+    },
+    {
+     "tok": "maps",
+     "logp": -11.046121
+    },
+    {
+     "tok": " assigns",
+     "logp": -11.30712
+    },
+    {
+     "tok": " mapping",
+     "logp": -11.463328
+    },
+    {
+     "tok": " is",
+     "logp": -11.617293
+    },
+    {
+     "tok": " repeatedly",
+     "logp": -12.076941
+    },
+    {
+     "tok": " contains",
+     "logp": -12.303019
+    },
+    {
+     "tok": " defines",
+     "logp": -12.352598
+    },
+    {
+     "tok": " Maps",
+     "logp": -12.420427
+    },
+    {
+     "tok": " mappings",
+     "logp": -12.50217
+    },
+    {
+     "tok": " serves",
+     "logp": -12.797073
+    },
+    {
+     "tok": " maintains",
+     "logp": -12.825418
+    },
+    {
+     "tok": "\u6620\u5c04",
+     "logp": -12.924147
+    },
+    {
+     "tok": " (",
+     "logp": -12.999402
+    }
+   ]
+  },
+  {
+   "tok": " well",
+   "logp": -0.467636,
+   "top": [
+    {
+     "tok": " well",
+     "logp": -0.467636
+    },
+    {
+     "tok": " network",
+     "logp": -1.502182
+    },
+    {
+     "tok": " human",
+     "logp": -2.156171
+    },
+    {
+     "tok": " service",
+     "logp": -4.347126
+    },
+    {
+     "tok": " numeric",
+     "logp": -4.461463
+    },
+    {
+     "tok": " known",
+     "logp": -6.145534
+    },
+    {
+     "tok": " the",
+     "logp": -6.154899
+    },
+    {
+     "tok": " textual",
+     "logp": -6.603916
+    },
+    {
+     "tok": " numerical",
+     "logp": -7.236896
+    },
+    {
+     "tok": " port",
+     "logp": -7.458313
+    },
+    {
+     "tok": " registered",
+     "logp": -7.704814
+    },
+    {
+     "tok": " hundreds",
+     "logp": -7.765449
+    },
+    {
+     "tok": " symbolic",
+     "logp": -7.768947
+    },
+    {
+     "tok": " named",
+     "logp": -8.184792
+    },
+    {
+     "tok": " standardized",
+     "logp": -8.461293
+    },
+    {
+     "tok": " names",
+     "logp": -8.482127
+    },
+    {
+     "tok": " I",
+     "logp": -8.520096
+    },
+    {
+     "tok": " text",
+     "logp": -8.701207
+    },
+    {
+     "tok": " standard",
+     "logp": -8.874497
+    },
+    {
+     "tok": " approximately",
+     "logp": -8.951499
+    }
+   ]
+  },
+  {
+   "tok": "-known",
+   "logp": -2.2e-05,
+   "top": [
+    {
+     "tok": "-known",
+     "logp": -2.2e-05
+    },
+    {
+     "tok": "-defined",
+     "logp": -11.086337
+    },
+    {
+     "tok": " known",
+     "logp": -13.555869
+    },
+    {
+     "tok": "Known",
+     "logp": -13.988818
+    },
+    {
+     "tok": "known",
+     "logp": -14.068686
+    },
+    {
+     "tok": "-established",
+     "logp": -14.638151
+    },
+    {
+     "tok": "-connected",
+     "logp": -14.952371
+    },
+    {
+     "tok": "-network",
+     "logp": -15.033092
+    },
+    {
+     "tok": "-know",
+     "logp": -15.190902
+    },
+    {
+     "tok": "\u2011",
+     "logp": -15.198098
+    },
+    {
+     "tok": "-readable",
+     "logp": -15.543637
+    },
+    {
+     "tok": "-formed",
+     "logp": -15.550133
+    },
+    {
+     "tok": " Known",
+     "logp": -15.594466
+    },
+    {
+     "tok": "_known",
+     "logp": -15.742115
+    },
+    {
+     "tok": "-to",
+     "logp": -15.875464
+    },
+    {
+     "tok": "-rounded",
+     "logp": -16.06514
+    },
+    {
+     "tok": "-separated",
+     "logp": -16.132381
+    },
+    {
+     "tok": "-",
+     "logp": -16.182285
+    },
+    {
+     "tok": "-used",
+     "logp": -16.267647
+    },
+    {
+     "tok": "-trained",
+     "logp": -16.491758
+    }
+   ]
+  },
+  {
+   "tok": " network",
+   "logp": -0.004996,
+   "top": [
+    {
+     "tok": " network",
+     "logp": -0.004996
+    },
+    {
+     "tok": " service",
+     "logp": -6.080867
+    },
+    {
+     "tok": " port",
+     "logp": -6.412499
+    },
+    {
+     "tok": " numeric",
+     "logp": -7.155471
+    },
+    {
+     "tok": " numerical",
+     "logp": -8.805411
+    },
+    {
+     "tok": " networking",
+     "logp": -10.597808
+    },
+    {
+     "tok": " human",
+     "logp": -10.771621
+    },
+    {
+     "tok": " TCP",
+     "logp": -11.085116
+    },
+    {
+     "tok": ",",
+     "logp": -11.665113
+    },
+    {
+     "tok": " internet",
+     "logp": -12.012591
+    },
+    {
+     "tok": " computer",
+     "logp": -12.090134
+    },
+    {
+     "tok": " networks",
+     "logp": -12.364387
+    },
+    {
+     "tok": " communication",
+     "logp": -12.466992
+    },
+    {
+     "tok": "network",
+     "logp": -12.505343
+    },
+    {
+     "tok": " numbered",
+     "logp": -12.971829
+    },
+    {
+     "tok": " Network",
+     "logp": -13.063118
+    },
+    {
+     "tok": " and",
+     "logp": -13.091512
+    },
+    {
+     "tok": " names",
+     "logp": -13.210956
+    },
+    {
+     "tok": " Internet",
+     "logp": -13.257751
+    },
+    {
+     "tok": " ports",
+     "logp": -13.288268
+    }
+   ]
+  },
+  {
+   "tok": " service",
+   "logp": -0.000844,
+   "top": [
+    {
+     "tok": " service",
+     "logp": -0.000844
+    },
+    {
+     "tok": " port",
+     "logp": -7.772824
+    },
+    {
+     "tok": " services",
+     "logp": -7.80544
+    },
+    {
+     "tok": " protocol",
+     "logp": -11.758527
+    },
+    {
+     "tok": "service",
+     "logp": -12.829495
+    },
+    {
+     "tok": "\u670d\u52a1",
+     "logp": -13.184087
+    },
+    {
+     "tok": " ports",
+     "logp": -13.955722
+    },
+    {
+     "tok": " network",
+     "logp": -14.749085
+    },
+    {
+     "tok": "-service",
+     "logp": -15.424279
+    },
+    {
+     "tok": " Service",
+     "logp": -15.579217
+    },
+    {
+     "tok": " socket",
+     "logp": -16.08497
+    },
+    {
+     "tok": "_service",
+     "logp": -16.238972
+    },
+    {
+     "tok": " protocols",
+     "logp": -16.275181
+    },
+    {
+     "tok": "/service",
+     "logp": -16.437473
+    },
+    {
+     "tok": "\u670d\u52a1\u534f\u8bae",
+     "logp": -16.706032
+    },
+    {
+     "tok": ".service",
+     "logp": -16.729185
+    },
+    {
+     "tok": "Service",
+     "logp": -16.761871
+    },
+    {
+     "tok": "\u670d\u52a1\u7684",
+     "logp": -17.115135
+    },
+    {
+     "tok": " transport",
+     "logp": -17.159313
+    },
+    {
+     "tok": " communication",
+     "logp": -17.344833
+    }
+   ]
+  },
+  {
+   "tok": " names",
+   "logp": -0.000131,
+   "top": [
+    {
+     "tok": " names",
+     "logp": -0.000131
+    },
+    {
+     "tok": " and",
+     "logp": -9.326133
+    },
+    {
+     "tok": " name",
+     "logp": -10.364141
+    },
+    {
+     "tok": " port",
+     "logp": -12.622245
+    },
+    {
+     "tok": " or",
+     "logp": -13.121642
+    },
+    {
+     "tok": "names",
+     "logp": -13.970698
+    },
+    {
+     "tok": " Names",
+     "logp": -13.978448
+    },
+    {
+     "tok": "/",
+     "logp": -14.926269
+    },
+    {
+     "tok": "/port",
+     "logp": -15.045042
+    },
+    {
+     "tok": " NAMES",
+     "logp": -15.106672
+    },
+    {
+     "tok": "\u540d\u79f0",
+     "logp": -15.220284
+    },
+    {
+     "tok": " ports",
+     "logp": -15.429734
+    },
+    {
+     "tok": "Names",
+     "logp": -15.58399
+    },
+    {
+     "tok": "\u540d\u5b57",
+     "logp": -15.705834
+    },
+    {
+     "tok": "\tnames",
+     "logp": -15.735658
+    },
+    {
+     "tok": " keywords",
+     "logp": -15.815152
+    },
+    {
+     "tok": "_names",
+     "logp": -15.876552
+    },
+    {
+     "tok": " identifiers",
+     "logp": -15.95773
+    },
+    {
+     "tok": "(names",
+     "logp": -16.344643
+    },
+    {
+     "tok": " named",
+     "logp": -16.61562
+    }
+   ]
+  },
+  {
+   "tok": " to",
+   "logp": -0.098662,
+   "top": [
+    {
+     "tok": " to",
+     "logp": -0.098662
+    },
+    {
+     "tok": " (",
+     "logp": -2.367813
+    },
+    {
+     "tok": " and",
+     "logp": -8.572529
+    },
+    {
+     "tok": " \u2014",
+     "logp": -10.658432
+    },
+    {
+     "tok": "\u2014",
+     "logp": -11.084401
+    },
+    {
+     "tok": ",",
+     "logp": -11.243649
+    },
+    {
+     "tok": "\u2014including",
+     "logp": -11.891748
+    },
+    {
+     "tok": " port",
+     "logp": -12.437539
+    },
+    {
+     "tok": " registered",
+     "logp": -13.178211
+    },
+    {
+     "tok": " assigned",
+     "logp": -13.576475
+    },
+    {
+     "tok": " (`",
+     "logp": -13.63851
+    },
+    {
+     "tok": " on",
+     "logp": -13.991069
+    },
+    {
+     "tok": " used",
+     "logp": -14.150305
+    },
+    {
+     "tok": " from",
+     "logp": -14.547683
+    },
+    {
+     "tok": " (\"",
+     "logp": -14.832018
+    },
+    {
+     "tok": " or",
+     "logp": -14.898432
+    },
+    {
+     "tok": "\u5230",
+     "logp": -14.899365
+    },
+    {
+     "tok": " in",
+     "logp": -14.952166
+    },
+    {
+     "tok": " associated",
+     "logp": -14.989347
+    },
+    {
+     "tok": "\uff08",
+     "logp": -15.090117
+    }
+   ]
+  },
+  {
+   "tok": " their",
+   "logp": -4.5e-05,
+   "top": [
+    {
+     "tok": " their",
+     "logp": -4.5e-05
+    },
+    {
+     "tok": " port",
+     "logp": -10.144653
+    },
+    {
+     "tok": " the",
+     "logp": -13.323334
+    },
+    {
+     "tok": "their",
+     "logp": -13.335434
+    },
+    {
+     "tok": " assigned",
+     "logp": -13.63435
+    },
+    {
+     "tok": " standardized",
+     "logp": -15.018999
+    },
+    {
+     "tok": " I",
+     "logp": -15.263134
+    },
+    {
+     "tok": " numeric",
+     "logp": -15.521553
+    },
+    {
+     "tok": " corresponding",
+     "logp": -15.743629
+    },
+    {
+     "tok": " Their",
+     "logp": -16.060329
+    },
+    {
+     "tok": "port",
+     "logp": -16.472256
+    },
+    {
+     "tok": " TCP",
+     "logp": -16.533035
+    },
+    {
+     "tok": " specific",
+     "logp": -16.728245
+    },
+    {
+     "tok": " transport",
+     "logp": -16.773239
+    },
+    {
+     "tok": " registered",
+     "logp": -16.900179
+    },
+    {
+     "tok": " numbered",
+     "logp": -17.099821
+    },
+    {
+     "tok": " its",
+     "logp": -17.127539
+    },
+    {
+     "tok": "Their",
+     "logp": -17.621161
+    },
+    {
+     "tok": "\u4ed6\u4eec\u7684",
+     "logp": -17.649878
+    },
+    {
+     "tok": " associated",
+     "logp": -17.663643
+    }
+   ]
+  },
+  {
+   "tok": " assigned",
+   "logp": -0.593827,
+   "top": [
+    {
+     "tok": " assigned",
+     "logp": -0.593827
+    },
+    {
+     "tok": " corresponding",
+     "logp": -0.901556
+    },
+    {
+     "tok": " associated",
+     "logp": -3.455559
+    },
+    {
+     "tok": " standardized",
+     "logp": -5.658244
+    },
+    {
+     "tok": " registered",
+     "logp": -5.802311
+    },
+    {
+     "tok": " port",
+     "logp": -6.359055
+    },
+    {
+     "tok": " standard",
+     "logp": -7.522828
+    },
+    {
+     "tok": " respective",
+     "logp": -7.570427
+    },
+    {
+     "tok": " I",
+     "logp": -8.003742
+    },
+    {
+     "tok": " designated",
+     "logp": -8.007349
+    },
+    {
+     "tok": " conventional",
+     "logp": -9.51182
+    },
+    {
+     "tok": "\u5bf9\u5e94\u7684",
+     "logp": -9.983887
+    },
+    {
+     "tok": " officially",
+     "logp": -10.363205
+    },
+    {
+     "tok": " reserved",
+     "logp": -10.375946
+    },
+    {
+     "tok": " canonical",
+     "logp": -10.755476
+    },
+    {
+     "tok": " numeric",
+     "logp": -10.823116
+    },
+    {
+     "tok": " official",
+     "logp": -10.845131
+    },
+    {
+     "tok": " allocated",
+     "logp": -11.332754
+    },
+    {
+     "tok": "assigned",
+     "logp": -11.672621
+    },
+    {
+     "tok": "port",
+     "logp": -11.889585
+    }
+   ]
+  },
+  {
+   "tok": " port",
+   "logp": -0.000907,
+   "top": [
+    {
+     "tok": " port",
+     "logp": -0.000907
+    },
+    {
+     "tok": " TCP",
+     "logp": -7.742351
+    },
+    {
+     "tok": " I",
+     "logp": -8.306155
+    },
+    {
+     "tok": "port",
+     "logp": -9.048739
+    },
+    {
+     "tok": " transport",
+     "logp": -10.132306
+    },
+    {
+     "tok": " protocol",
+     "logp": -10.49586
+    },
+    {
+     "tok": " ports",
+     "logp": -10.872476
+    },
+    {
+     "tok": " numeric",
+     "logp": -11.98681
+    },
+    {
+     "tok": " (",
+     "logp": -12.6097
+    },
+    {
+     "tok": " numerical",
+     "logp": -12.904284
+    },
+    {
+     "tok": "\u7aef\u53e3",
+     "logp": -12.989799
+    },
+    {
+     "tok": " IP",
+     "logp": -13.971357
+    },
+    {
+     "tok": "_port",
+     "logp": -14.078399
+    },
+    {
+     "tok": " Transport",
+     "logp": -14.085444
+    },
+    {
+     "tok": ".port",
+     "logp": -14.378367
+    },
+    {
+     "tok": " portable",
+     "logp": -14.459994
+    },
+    {
+     "tok": " UDP",
+     "logp": -14.877522
+    },
+    {
+     "tok": "(port",
+     "logp": -14.911702
+    },
+    {
+     "tok": " Port",
+     "logp": -15.377004
+    },
+    {
+     "tok": "TCP",
+     "logp": -15.385255
+    }
+   ]
+  },
+  {
+   "tok": " numbers",
+   "logp": -6e-06,
+   "top": [
+    {
+     "tok": " numbers",
+     "logp": -6e-06
+    },
+    {
+     "tok": " number",
+     "logp": -12.099799
+    },
+    {
+     "tok": "numbers",
+     "logp": -14.357501
+    },
+    {
+     "tok": " Numbers",
+     "logp": -16.02396
+    },
+    {
+     "tok": " and",
+     "logp": -17.45569
+    },
+    {
+     "tok": "_numbers",
+     "logp": -17.545397
+    },
+    {
+     "tok": "/",
+     "logp": -17.839203
+    },
+    {
+     "tok": "Numbers",
+     "logp": -18.12455
+    },
+    {
+     "tok": " addresses",
+     "logp": -18.124863
+    },
+    {
+     "tok": " identifiers",
+     "logp": -18.647522
+    },
+    {
+     "tok": "\u53f7\u7801",
+     "logp": -18.980949
+    },
+    {
+     "tok": " names",
+     "logp": -18.994083
+    },
+    {
+     "tok": "\u53f7\u548c",
+     "logp": -18.994179
+    },
+    {
+     "tok": " n\u00fameros",
+     "logp": -19.045038
+    },
+    {
+     "tok": "\u53f7",
+     "logp": -19.053425
+    },
+    {
+     "tok": " combinations",
+     "logp": -19.114576
+    },
+    {
+     "tok": " ranges",
+     "logp": -19.16296
+    },
+    {
+     "tok": " pairs",
+     "logp": -19.460396
+    },
+    {
+     "tok": "(numbers",
+     "logp": -19.65169
+    },
+    {
+     "tok": "-number",
+     "logp": -19.889858
+    }
+   ]
+  },
+  {
+   "tok": " and",
+   "logp": -0.000325,
+   "top": [
+    {
+     "tok": " and",
+     "logp": -0.000325
+    },
+    {
+     "tok": " (",
+     "logp": -8.792081
+    },
+    {
+     "tok": " for",
+     "logp": -9.744279
+    },
+    {
+     "tok": " across",
+     "logp": -9.916554
+    },
+    {
+     "tok": ",",
+     "logp": -10.01851
+    },
+    {
+     "tok": " on",
+     "logp": -11.692983
+    },
+    {
+     "tok": " along",
+     "logp": -12.748273
+    },
+    {
+     "tok": " over",
+     "logp": -13.433305
+    },
+    {
+     "tok": " alongside",
+     "logp": -13.58991
+    },
+    {
+     "tok": " using",
+     "logp": -13.743648
+    },
+    {
+     "tok": "and",
+     "logp": -13.827533
+    },
+    {
+     "tok": ".",
+     "logp": -14.045436
+    },
+    {
+     "tok": " under",
+     "logp": -14.416793
+    },
+    {
+     "tok": " by",
+     "logp": -14.57717
+    },
+    {
+     "tok": " in",
+     "logp": -15.261113
+    },
+    {
+     "tok": " used",
+     "logp": -15.449702
+    },
+    {
+     "tok": " per",
+     "logp": -15.628512
+    },
+    {
+     "tok": "\u548c",
+     "logp": -15.706872
+    },
+    {
+     "tok": " \u2014",
+     "logp": -15.862235
+    },
+    {
+     "tok": " according",
+     "logp": -15.9501
+    }
+   ]
+  },
+  {
+   "tok": " transport",
+   "logp": -0.046639,
+   "top": [
+    {
+     "tok": " transport",
+     "logp": -0.046639
+    },
+    {
+     "tok": " protocols",
+     "logp": -3.177224
+    },
+    {
+     "tok": " communication",
+     "logp": -6.311913
+    },
+    {
+     "tok": " associated",
+     "logp": -6.948794
+    },
+    {
+     "tok": " protocol",
+     "logp": -8.584216
+    },
+    {
+     "tok": "\u4f20\u8f93",
+     "logp": -8.629476
+    },
+    {
+     "tok": " underlying",
+     "logp": -8.878968
+    },
+    {
+     "tok": " transports",
+     "logp": -8.920041
+    },
+    {
+     "tok": " transfer",
+     "logp": -9.191693
+    },
+    {
+     "tok": " Transport",
+     "logp": -9.412999
+    },
+    {
+     "tok": "transport",
+     "logp": -9.776959
+    },
+    {
+     "tok": " transmission",
+     "logp": -10.116385
+    },
+    {
+     "tok": " transit",
+     "logp": -10.570796
+    },
+    {
+     "tok": " corresponding",
+     "logp": -10.634025
+    },
+    {
+     "tok": "protocols",
+     "logp": -10.786698
+    },
+    {
+     "tok": " transportation",
+     "logp": -10.851125
+    },
+    {
+     "tok": "Transport",
+     "logp": -11.048734
+    },
+    {
+     "tok": "_transport",
+     "logp": -11.501147
+    },
+    {
+     "tok": ".transport",
+     "logp": -11.53135
+    },
+    {
+     "tok": "\u901a\u4fe1",
+     "logp": -11.920293
+    }
+   ]
+  },
+  {
+   "tok": " protocols",
+   "logp": -2.7e-05,
+   "top": [
+    {
+     "tok": " protocols",
+     "logp": -2.7e-05
+    },
+    {
+     "tok": "protocols",
+     "logp": -10.737309
+    },
+    {
+     "tok": "-layer",
+     "logp": -13.007361
+    },
+    {
+     "tok": " protocol",
+     "logp": -13.700315
+    },
+    {
+     "tok": " Prot",
+     "logp": -13.872888
+    },
+    {
+     "tok": "\u534f\u8bae\u7684",
+     "logp": -14.421557
+    },
+    {
+     "tok": "\u534f\u8bae",
+     "logp": -14.751306
+    },
+    {
+     "tok": "Prot",
+     "logp": -15.889306
+    },
+    {
+     "tok": " prot",
+     "logp": -16.120338
+    },
+    {
+     "tok": " prototypes",
+     "logp": -16.701283
+    },
+    {
+     "tok": " protoc",
+     "logp": -16.780184
+    },
+    {
+     "tok": ".prot",
+     "logp": -16.991802
+    },
+    {
+     "tok": "-level",
+     "logp": -17.485241
+    },
+    {
+     "tok": " protocolos",
+     "logp": -17.505287
+    },
+    {
+     "tok": "_prot",
+     "logp": -18.069374
+    },
+    {
+     "tok": " (",
+     "logp": -18.07548
+    },
+    {
+     "tok": "prot",
+     "logp": -18.443119
+    },
+    {
+     "tok": " layer",
+     "logp": -18.686256
+    },
+    {
+     "tok": "_PROTOCOL",
+     "logp": -18.69635
+    },
+    {
+     "tok": " \u043f\u0440\u043e\u0442\u043e",
+     "logp": -18.783913
+    }
+   ]
+  },
+  {
+   "tok": " (",
+   "logp": -0.00078,
+   "top": [
+    {
+     "tok": " (",
+     "logp": -0.00078
+    },
+    {
+     "tok": ",",
+     "logp": -7.585265
+    },
+    {
+     "tok": ".",
+     "logp": -8.390627
+    },
+    {
+     "tok": " for",
+     "logp": -10.714029
+    },
+    {
+     "tok": " \u2014",
+     "logp": -11.437248
+    },
+    {
+     "tok": " based",
+     "logp": -13.271321
+    },
+    {
+     "tok": " (`",
+     "logp": -13.561558
+    },
+    {
+     "tok": " on",
+     "logp": -13.582845
+    },
+    {
+     "tok": " in",
+     "logp": -13.725617
+    },
+    {
+     "tok": " according",
+     "logp": -14.107196
+    },
+    {
+     "tok": " as",
+     "logp": -14.229759
+    },
+    {
+     "tok": " from",
+     "logp": -14.470603
+    },
+    {
+     "tok": " TCP",
+     "logp": -14.477662
+    },
+    {
+     "tok": " by",
+     "logp": -14.62293
+    },
+    {
+     "tok": ";",
+     "logp": -15.164468
+    },
+    {
+     "tok": " such",
+     "logp": -15.239979
+    },
+    {
+     "tok": "\u2014",
+     "logp": -15.311859
+    },
+    {
+     "tok": " using",
+     "logp": -15.488562
+    },
+    {
+     "tok": " across",
+     "logp": -15.566105
+    },
+    {
+     "tok": " to",
+     "logp": -15.566748
+    }
+   ]
+  },
+  {
+   "tok": "TCP",
+   "logp": -0.000132,
+   "top": [
+    {
+     "tok": "TCP",
+     "logp": -0.000132
+    },
+    {
+     "tok": "such",
+     "logp": -10.143615
+    },
+    {
+     "tok": "e",
+     "logp": -10.795558
+    },
+    {
+     "tok": "tcp",
+     "logp": -10.880046
+    },
+    {
+     "tok": " TCP",
+     "logp": -10.962117
+    },
+    {
+     "tok": "prim",
+     "logp": -11.11728
+    },
+    {
+     "tok": "UDP",
+     "logp": -12.078662
+    },
+    {
+     "tok": "both",
+     "logp": -12.538331
+    },
+    {
+     "tok": "_tcp",
+     "logp": -13.121272
+    },
+    {
+     "tok": "mostly",
+     "logp": -13.130542
+    },
+    {
+     "tok": "_TCP",
+     "logp": -13.29127
+    },
+    {
+     "tok": "/tcp",
+     "logp": -13.372592
+    },
+    {
+     "tok": "typically",
+     "logp": -13.659217
+    },
+    {
+     "tok": "the",
+     "logp": -14.51715
+    },
+    {
+     "tok": "TC",
+     "logp": -14.564319
+    },
+    {
+     "tok": "either",
+     "logp": -15.152246
+    },
+    {
+     "tok": "most",
+     "logp": -15.207416
+    },
+    {
+     "tok": "for",
+     "logp": -15.33105
+    },
+    {
+     "tok": ".tcp",
+     "logp": -15.47594
+    },
+    {
+     "tok": "IANA",
+     "logp": -15.839688
+    }
+   ]
+  },
+  {
+   "tok": "/",
+   "logp": -0.579381,
+   "top": [
+    {
+     "tok": "/",
+     "logp": -0.579381
+    },
+    {
+     "tok": ",",
+     "logp": -0.861367
+    },
+    {
+     "tok": " or",
+     "logp": -4.136666
+    },
+    {
+     "tok": " and",
+     "logp": -6.741153
+    },
+    {
+     "tok": " vs",
+     "logp": -12.035254
+    },
+    {
+     "tok": " UDP",
+     "logp": -12.374976
+    },
+    {
+     "tok": "/,",
+     "logp": -14.606798
+    },
+    {
+     "tok": "UDP",
+     "logp": -14.70176
+    },
+    {
+     "tok": "\u6216",
+     "logp": -14.781615
+    },
+    {
+     "tok": "/IP",
+     "logp": -15.166368
+    },
+    {
+     "tok": "),",
+     "logp": -15.306241
+    },
+    {
+     "tok": "/U",
+     "logp": -15.347636
+    },
+    {
+     "tok": " versus",
+     "logp": -15.990821
+    },
+    {
+     "tok": "/S",
+     "logp": -16.078026
+    },
+    {
+     "tok": "\u3001",
+     "logp": -16.17202
+    },
+    {
+     "tok": " /",
+     "logp": -16.193186
+    },
+    {
+     "tok": " \u0438\u043b\u0438",
+     "logp": -16.494953
+    },
+    {
+     "tok": " port",
+     "logp": -16.965622
+    },
+    {
+     "tok": "/User",
+     "logp": -17.096964
+    },
+    {
+     "tok": "/**",
+     "logp": -17.169666
+    }
+   ]
+  },
+  {
+   "tok": "UDP",
+   "logp": -1.7e-05,
+   "top": [
+    {
+     "tok": "UDP",
+     "logp": -1.7e-05
+    },
+    {
+     "tok": "udp",
+     "logp": -11.701265
+    },
+    {
+     "tok": " UDP",
+     "logp": -12.433435
+    },
+    {
+     "tok": "UD",
+     "logp": -13.014538
+    },
+    {
+     "tok": "_UDP",
+     "logp": -13.39403
+    },
+    {
+     "tok": "_udp",
+     "logp": -14.782038
+    },
+    {
+     "tok": "UP",
+     "logp": -15.131945
+    },
+    {
+     "tok": "UTC",
+     "logp": -15.635418
+    },
+    {
+     "tok": "UTF",
+     "logp": -16.27767
+    },
+    {
+     "tok": "UUID",
+     "logp": -16.55937
+    },
+    {
+     "tok": "USD",
+     "logp": -16.776506
+    },
+    {
+     "tok": "UID",
+     "logp": -17.663126
+    },
+    {
+     "tok": "URI",
+     "logp": -17.815029
+    },
+    {
+     "tok": "USB",
+     "logp": -18.689693
+    },
+    {
+     "tok": "UT",
+     "logp": -18.801878
+    },
+    {
+     "tok": "USER",
+     "logp": -19.029011
+    },
+    {
+     "tok": "HTTP",
+     "logp": -19.054802
+    },
+    {
+     "tok": "UNIX",
+     "logp": -19.110004
+    },
+    {
+     "tok": "TCP",
+     "logp": -19.169895
+    },
+    {
+     "tok": "UL",
+     "logp": -19.415678
+    }
+   ]
+  },
+  {
+   "tok": "),",
+   "logp": -0.280301,
+   "top": [
+    {
+     "tok": "),",
+     "logp": -0.280301
+    },
+    {
+     "tok": ").",
+     "logp": -1.616906
+    },
+    {
+     "tok": "/S",
+     "logp": -3.190076
+    },
+    {
+     "tok": "/etc",
+     "logp": -6.591134
+    },
+    {
+     "tok": "/",
+     "logp": -6.971047
+    },
+    {
+     "tok": ")",
+     "logp": -7.073468
+    },
+    {
+     "tok": "/DD",
+     "logp": -7.310709
+    },
+    {
+     "tok": "/D",
+     "logp": -7.826248
+    },
+    {
+     "tok": ",",
+     "logp": -8.646626
+    },
+    {
+     "tok": " or",
+     "logp": -9.825944
+    },
+    {
+     "tok": ");",
+     "logp": -10.553113
+    },
+    {
+     "tok": " and",
+     "logp": -10.638389
+    },
+    {
+     "tok": "/IP",
+     "logp": -10.725471
+    },
+    {
+     "tok": "/T",
+     "logp": -10.918689
+    },
+    {
+     "tok": ").\"",
+     "logp": -11.018466
+    },
+    {
+     "tok": ").**",
+     "logp": -11.207078
+    },
+    {
+     "tok": "/s",
+     "logp": -11.650977
+    },
+    {
+     "tok": " port",
+     "logp": -12.126801
+    },
+    {
+     "tok": ").</",
+     "logp": -12.144116
+    },
+    {
+     "tok": ").*",
+     "logp": -12.174668
+    }
+   ]
+  },
+  {
+   "tok": " sourced",
+   "logp": -0.257198,
+   "top": [
+    {
+     "tok": " sourced",
+     "logp": -0.257198
+    },
+    {
+     "tok": " as",
+     "logp": -3.12305
+    },
+    {
+     "tok": " based",
+     "logp": -3.156101
+    },
+    {
+     "tok": " used",
+     "logp": -3.61724
+    },
+    {
+     "tok": " originally",
+     "logp": -3.940504
+    },
+    {
+     "tok": " updated",
+     "logp": -4.252635
+    },
+    {
+     "tok": " with",
+     "logp": -4.328598
+    },
+    {
+     "tok": " primarily",
+     "logp": -4.599544
+    },
+    {
+     "tok": " listing",
+     "logp": -4.725166
+    },
+    {
+     "tok": " maintained",
+     "logp": -4.784751
+    },
+    {
+     "tok": " derived",
+     "logp": -4.826845
+    },
+    {
+     "tok": " repeated",
+     "logp": -4.938552
+    },
+    {
+     "tok": " drawn",
+     "logp": -5.302387
+    },
+    {
+     "tok": " sourcing",
+     "logp": -5.59
+    },
+    {
+     "tok": " largely",
+     "logp": -5.879093
+    },
+    {
+     "tok": " drawing",
+     "logp": -6.493217
+    },
+    {
+     "tok": " serving",
+     "logp": -6.616174
+    },
+    {
+     "tok": " compiled",
+     "logp": -6.660343
+    },
+    {
+     "tok": " duplicated",
+     "logp": -7.16572
+    },
+    {
+     "tok": " organized",
+     "logp": -7.455293
+    }
+   ]
+  },
+  {
+   "tok": " from",
+   "logp": -0.471862,
+   "top": [
+    {
+     "tok": " from",
+     "logp": -0.471862
+    },
+    {
+     "tok": " primarily",
+     "logp": -0.982215
+    },
+    {
+     "tok": " originally",
+     "logp": -7.455158
+    },
+    {
+     "tok": " and",
+     "logp": -7.663909
+    },
+    {
+     "tok": " largely",
+     "logp": -8.448417
+    },
+    {
+     "tok": " periodically",
+     "logp": -8.976275
+    },
+    {
+     "tok": " repeatedly",
+     "logp": -9.314282
+    },
+    {
+     "tok": " predominantly",
+     "logp": -10.289741
+    },
+    {
+     "tok": " (",
+     "logp": -10.445916
+    },
+    {
+     "tok": " in",
+     "logp": -10.888737
+    },
+    {
+     "tok": " principally",
+     "logp": -11.180871
+    },
+    {
+     "tok": " initially",
+     "logp": -11.310371
+    },
+    {
+     "tok": " ultimately",
+     "logp": -11.776454
+    },
+    {
+     "tok": " partially",
+     "logp": -11.79549
+    },
+    {
+     "tok": " mainly",
+     "logp": -11.800821
+    },
+    {
+     "tok": " chiefly",
+     "logp": -11.908277
+    },
+    {
+     "tok": " directly",
+     "logp": -11.918025
+    },
+    {
+     "tok": " partly",
+     "logp": -11.949009
+    },
+    {
+     "tok": " \u2014",
+     "logp": -12.42624
+    },
+    {
+     "tok": " historically",
+     "logp": -12.834517
+    }
+   ]
+  },
+  {
+   "tok": " I",
+   "logp": -0.04025,
+   "top": [
+    {
+     "tok": " I",
+     "logp": -0.04025
+    },
+    {
+     "tok": " the",
+     "logp": -3.287462
+    },
+    {
+     "tok": " and",
+     "logp": -6.286327
+    },
+    {
+     "tok": " an",
+     "logp": -9.123019
+    },
+    {
+     "tok": "IANA",
+     "logp": -10.10428
+    },
+    {
+     "tok": " official",
+     "logp": -10.616383
+    },
+    {
+     "tok": " or",
+     "logp": -10.941692
+    },
+    {
+     "tok": " (",
+     "logp": -11.210372
+    },
+    {
+     "tok": " IEEE",
+     "logp": -11.93525
+    },
+    {
+     "tok": " Internet",
+     "logp": -12.438624
+    },
+    {
+     "tok": " but",
+     "logp": -12.702018
+    },
+    {
+     "tok": " i",
+     "logp": -13.004306
+    },
+    {
+     "tok": " both",
+     "logp": -13.692285
+    },
+    {
+     "tok": " updated",
+     "logp": -13.822115
+    },
+    {
+     "tok": "iana",
+     "logp": -13.889431
+    },
+    {
+     "tok": "I",
+     "logp": -13.940575
+    },
+    {
+     "tok": "(I",
+     "logp": -14.154809
+    },
+    {
+     "tok": "\u2014I",
+     "logp": -14.335311
+    },
+    {
+     "tok": ",",
+     "logp": -14.342681
+    },
+    {
+     "tok": " \u2014",
+     "logp": -14.454402
+    }
+   ]
+  },
+  {
+   "tok": "ANA",
+   "logp": -8.8e-05,
+   "top": [
+    {
+     "tok": "ANA",
+     "logp": -8.8e-05
+    },
+    {
+     "tok": "IANA",
+     "logp": -9.430109
+    },
+    {
+     "tok": "AN",
+     "logp": -13.226624
+    },
+    {
+     "tok": "AMA",
+     "logp": -13.870007
+    },
+    {
+     "tok": "ANI",
+     "logp": -13.881456
+    },
+    {
+     "tok": "ana",
+     "logp": -14.426456
+    },
+    {
+     "tok": "ANC",
+     "logp": -14.8252
+    },
+    {
+     "tok": "INA",
+     "logp": -14.868424
+    },
+    {
+     "tok": "ENA",
+     "logp": -14.992783
+    },
+    {
+     "tok": "AEA",
+     "logp": -15.201193
+    },
+    {
+     "tok": "ARA",
+     "logp": -15.484475
+    },
+    {
+     "tok": "ANO",
+     "logp": -15.652901
+    },
+    {
+     "tok": "ANS",
+     "logp": -16.080429
+    },
+    {
+     "tok": "AA",
+     "logp": -16.16132
+    },
+    {
+     "tok": "ANK",
+     "logp": -16.333372
+    },
+    {
+     "tok": "Ana",
+     "logp": -16.567701
+    },
+    {
+     "tok": "iana",
+     "logp": -16.570107
+    },
+    {
+     "tok": "AAA",
+     "logp": -16.612358
+    },
+    {
+     "tok": "ANG",
+     "logp": -16.701782
+    },
+    {
+     "tok": "ANDA",
+     "logp": -16.857611
+    }
+   ]
+  },
+  {
+   "tok": "'s",
+   "logp": -0.029664,
+   "top": [
+    {
+     "tok": "'s",
+     "logp": -0.029664
+    },
+    {
+     "tok": " and",
+     "logp": -4.356328
+    },
+    {
+     "tok": " assignments",
+     "logp": -4.5953
+    },
+    {
+     "tok": " with",
+     "logp": -5.402677
+    },
+    {
+     "tok": ".",
+     "logp": -7.261382
+    },
+    {
+     "tok": " allocations",
+     "logp": -7.439591
+    },
+    {
+     "tok": " registrations",
+     "logp": -8.800252
+    },
+    {
+     "tok": ",",
+     "logp": -8.889468
+    },
+    {
+     "tok": " regist",
+     "logp": -9.50619
+    },
+    {
+     "tok": " port",
+     "logp": -10.080291
+    },
+    {
+     "tok": " registry",
+     "logp": -10.413003
+    },
+    {
+     "tok": " but",
+     "logp": -11.125253
+    },
+    {
+     "tok": " (",
+     "logp": -11.501834
+    },
+    {
+     "tok": " \u2014",
+     "logp": -12.201579
+    },
+    {
+     "tok": " for",
+     "logp": -12.225965
+    },
+    {
+     "tok": " records",
+     "logp": -12.342778
+    },
+    {
+     "tok": " official",
+     "logp": -12.704783
+    },
+    {
+     "tok": " registers",
+     "logp": -12.732568
+    },
+    {
+     "tok": "assignments",
+     "logp": -12.77918
+    },
+    {
+     "tok": " listings",
+     "logp": -13.254152
+    }
+   ]
+  },
+  {
+   "tok": " official",
+   "logp": -0.024921,
+   "top": [
+    {
+     "tok": " official",
+     "logp": -0.024921
+    },
+    {
+     "tok": " registry",
+     "logp": -4.030382
+    },
+    {
+     "tok": " service",
+     "logp": -5.152765
+    },
+    {
+     "tok": " Service",
+     "logp": -7.914775
+    },
+    {
+     "tok": " port",
+     "logp": -8.000628
+    },
+    {
+     "tok": "official",
+     "logp": -9.539384
+    },
+    {
+     "tok": " registered",
+     "logp": -9.938952
+    },
+    {
+     "tok": " officially",
+     "logp": -10.058946
+    },
+    {
+     "tok": " Official",
+     "logp": -10.334197
+    },
+    {
+     "tok": "\u5b98\u65b9",
+     "logp": -10.477897
+    },
+    {
+     "tok": " Registry",
+     "logp": -10.490397
+    },
+    {
+     "tok": " regist",
+     "logp": -10.662553
+    },
+    {
+     "tok": " assignments",
+     "logp": -11.104274
+    },
+    {
+     "tok": " registration",
+     "logp": -11.158324
+    },
+    {
+     "tok": " register",
+     "logp": -11.71971
+    },
+    {
+     "tok": " authoritative",
+     "logp": -11.749675
+    },
+    {
+     "tok": " registrations",
+     "logp": -11.816173
+    },
+    {
+     "tok": " assignment",
+     "logp": -11.945987
+    },
+    {
+     "tok": " list",
+     "logp": -12.837989
+    },
+    {
+     "tok": " allocations",
+     "logp": -12.909431
+    }
+   ]
+  },
+  {
+   "tok": " registry",
+   "logp": -0.137572,
+   "top": [
+    {
+     "tok": " registry",
+     "logp": -0.137572
+    },
+    {
+     "tok": " service",
+     "logp": -2.755837
+    },
+    {
+     "tok": " port",
+     "logp": -2.868741
+    },
+    {
+     "tok": " assignments",
+     "logp": -5.750035
+    },
+    {
+     "tok": " regist",
+     "logp": -5.896092
+    },
+    {
+     "tok": " Service",
+     "logp": -7.308122
+    },
+    {
+     "tok": " register",
+     "logp": -7.45815
+    },
+    {
+     "tok": " registrations",
+     "logp": -7.842999
+    },
+    {
+     "tok": " allocations",
+     "logp": -8.864671
+    },
+    {
+     "tok": " registration",
+     "logp": -9.164693
+    },
+    {
+     "tok": " assignment",
+     "logp": -9.268039
+    },
+    {
+     "tok": " Registry",
+     "logp": -9.571519
+    },
+    {
+     "tok": " list",
+     "logp": -9.80935
+    },
+    {
+     "tok": " I",
+     "logp": -10.370416
+    },
+    {
+     "tok": " registers",
+     "logp": -10.861621
+    },
+    {
+     "tok": " allocation",
+     "logp": -11.06704
+    },
+    {
+     "tok": " registr",
+     "logp": -11.120694
+    },
+    {
+     "tok": "registry",
+     "logp": -11.460318
+    },
+    {
+     "tok": " registered",
+     "logp": -11.990711
+    },
+    {
+     "tok": " assign",
+     "logp": -12.084221
+    }
+   ]
+  },
+  {
+   "tok": " with",
+   "logp": -0.873064,
+   "top": [
+    {
+     "tok": " with",
+     "logp": -0.873064
+    },
+    {
+     "tok": " and",
+     "logp": -0.956016
+    },
+    {
+     "tok": ".",
+     "logp": -1.638451
+    },
+    {
+     "tok": " of",
+     "logp": -6.09306
+    },
+    {
+     "tok": ",",
+     "logp": -7.30949
+    },
+    {
+     "tok": " but",
+     "logp": -8.663363
+    },
+    {
+     "tok": " as",
+     "logp": -9.71479
+    },
+    {
+     "tok": " supplemented",
+     "logp": -9.745628
+    },
+    {
+     "tok": " for",
+     "logp": -9.985023
+    },
+    {
+     "tok": " along",
+     "logp": -9.994925
+    },
+    {
+     "tok": " (",
+     "logp": -10.003592
+    },
+    {
+     "tok": " plus",
+     "logp": -10.055569
+    },
+    {
+     "tok": " extended",
+     "logp": -10.126902
+    },
+    {
+     "tok": " augmented",
+     "logp": -10.559845
+    },
+    {
+     "tok": " \u2014",
+     "logp": -10.602285
+    },
+    {
+     "tok": " alongside",
+     "logp": -10.84026
+    },
+    {
+     "tok": ".[",
+     "logp": -11.292235
+    },
+    {
+     "tok": ".**",
+     "logp": -11.378895
+    },
+    {
+     "tok": " supplement",
+     "logp": -11.573318
+    },
+    {
+     "tok": ".\"",
+     "logp": -11.688772
+    }
+   ]
+  },
+  {
+   "tok": " additional",
+   "logp": -0.134534,
+   "top": [
+    {
+     "tok": " additional",
+     "logp": -0.134534
+    },
+    {
+     "tok": " additions",
+     "logp": -2.636218
+    },
+    {
+     "tok": " some",
+     "logp": -3.870938
+    },
+    {
+     "tok": " Debian",
+     "logp": -4.245713
+    },
+    {
+     "tok": " supplementary",
+     "logp": -4.283673
+    },
+    {
+     "tok": " supplemental",
+     "logp": -5.665574
+    },
+    {
+     "tok": " extensions",
+     "logp": -7.270856
+    },
+    {
+     "tok": " supplements",
+     "logp": -8.343072
+    },
+    {
+     "tok": " local",
+     "logp": -8.571147
+    },
+    {
+     "tok": " common",
+     "logp": -9.479613
+    },
+    {
+     "tok": " community",
+     "logp": -9.607718
+    },
+    {
+     "tok": " several",
+     "logp": -10.021749
+    },
+    {
+     "tok": " a",
+     "logp": -10.14907
+    },
+    {
+     "tok": " optional",
+     "logp": -10.149551
+    },
+    {
+     "tok": " extras",
+     "logp": -10.272086
+    },
+    {
+     "tok": " entries",
+     "logp": -10.368449
+    },
+    {
+     "tok": " notable",
+     "logp": -10.48097
+    },
+    {
+     "tok": "\u8865\u5145",
+     "logp": -10.49127
+    },
+    {
+     "tok": " added",
+     "logp": -10.624645
+    },
+    {
+     "tok": " supplement",
+     "logp": -10.636414
+    }
+   ]
+  },
+  {
+   "tok": " Debian",
+   "logp": -0.488153,
+   "top": [
+    {
+     "tok": " Debian",
+     "logp": -0.488153
+    },
+    {
+     "tok": " entries",
+     "logp": -0.98435
+    },
+    {
+     "tok": " community",
+     "logp": -4.806707
+    },
+    {
+     "tok": " locally",
+     "logp": -6.275585
+    },
+    {
+     "tok": " additions",
+     "logp": -6.919286
+    },
+    {
+     "tok": " ports",
+     "logp": -7.844659
+    },
+    {
+     "tok": " local",
+     "logp": -8.700844
+    },
+    {
+     "tok": " services",
+     "logp": -8.973447
+    },
+    {
+     "tok": " service",
+     "logp": -9.121018
+    },
+    {
+     "tok": " Linux",
+     "logp": -9.358597
+    },
+    {
+     "tok": " De",
+     "logp": -9.489722
+    },
+    {
+     "tok": " entry",
+     "logp": -9.535016
+    },
+    {
+     "tok": " non",
+     "logp": -9.581955
+    },
+    {
+     "tok": " locale",
+     "logp": -9.941253
+    },
+    {
+     "tok": " custom",
+     "logp": -9.949574
+    },
+    {
+     "tok": " extensions",
+     "logp": -10.299907
+    },
+    {
+     "tok": " supplementary",
+     "logp": -10.739464
+    },
+    {
+     "tok": " port",
+     "logp": -10.828399
+    },
+    {
+     "tok": ".debian",
+     "logp": -10.890868
+    },
+    {
+     "tok": " common",
+     "logp": -11.100661
+    }
+   ]
+  },
+  {
+   "tok": "-specific",
+   "logp": -0.01128,
+   "top": [
+    {
+     "tok": "-specific",
+     "logp": -0.01128
+    },
+    {
+     "tok": " GNU",
+     "logp": -4.896416
+    },
+    {
+     "tok": "-",
+     "logp": -6.890499
+    },
+    {
+     "tok": "-added",
+     "logp": -7.335976
+    },
+    {
+     "tok": " and",
+     "logp": -7.372759
+    },
+    {
+     "tok": " Linux",
+     "logp": -7.655445
+    },
+    {
+     "tok": "-local",
+     "logp": -8.554937
+    },
+    {
+     "tok": "-man",
+     "logp": -9.158882
+    },
+    {
+     "tok": "-m",
+     "logp": -9.339348
+    },
+    {
+     "tok": "-pack",
+     "logp": -9.349729
+    },
+    {
+     "tok": "-defined",
+     "logp": -9.50379
+    },
+    {
+     "tok": "-sup",
+     "logp": -9.596647
+    },
+    {
+     "tok": " package",
+     "logp": -10.140263
+    },
+    {
+     "tok": "GNU",
+     "logp": -10.39327
+    },
+    {
+     "tok": "/G",
+     "logp": -10.51022
+    },
+    {
+     "tok": "-p",
+     "logp": -10.747457
+    },
+    {
+     "tok": " additions",
+     "logp": -10.750435
+    },
+    {
+     "tok": "\u2013",
+     "logp": -10.832194
+    },
+    {
+     "tok": "/Linux",
+     "logp": -10.931117
+    },
+    {
+     "tok": "-ass",
+     "logp": -10.957499
+    }
+   ]
+  },
+  {
+   "tok": " entries",
+   "logp": -0.556528,
+   "top": [
+    {
+     "tok": " entries",
+     "logp": -0.556528
+    },
+    {
+     "tok": " additions",
+     "logp": -1.320131
+    },
+    {
+     "tok": " and",
+     "logp": -1.841543
+    },
+    {
+     "tok": " service",
+     "logp": -7.745996
+    },
+    {
+     "tok": ",",
+     "logp": -8.513824
+    },
+    {
+     "tok": " extensions",
+     "logp": -9.136682
+    },
+    {
+     "tok": " assignments",
+     "logp": -9.679925
+    },
+    {
+     "tok": " allocations",
+     "logp": -10.148189
+    },
+    {
+     "tok": " extras",
+     "logp": -10.177407
+    },
+    {
+     "tok": " add",
+     "logp": -10.411181
+    },
+    {
+     "tok": " ports",
+     "logp": -10.711931
+    },
+    {
+     "tok": " defaults",
+     "logp": -10.755149
+    },
+    {
+     "tok": " services",
+     "logp": -10.788083
+    },
+    {
+     "tok": " aliases",
+     "logp": -10.885749
+    },
+    {
+     "tok": " custom",
+     "logp": -10.92913
+    },
+    {
+     "tok": " community",
+     "logp": -11.023841
+    },
+    {
+     "tok": " conventions",
+     "logp": -11.145019
+    },
+    {
+     "tok": " or",
+     "logp": -11.246579
+    },
+    {
+     "tok": " entry",
+     "logp": -11.407256
+    },
+    {
+     "tok": " port",
+     "logp": -11.717408
+    }
+   ]
+  },
+  {
+   "tok": ".",
+   "logp": -0.020705,
+   "top": [
+    {
+     "tok": ".",
+     "logp": -0.020705
+    },
+    {
+     "tok": " appended",
+     "logp": -3.979804
+    },
+    {
+     "tok": " added",
+     "logp": -7.292441
+    },
+    {
+     "tok": " and",
+     "logp": -7.764302
+    },
+    {
+     "tok": ",",
+     "logp": -8.353669
+    },
+    {
+     "tok": ".**",
+     "logp": -8.816958
+    },
+    {
+     "tok": " \u2014",
+     "logp": -9.71729
+    },
+    {
+     "tok": ";",
+     "logp": -10.063539
+    },
+    {
+     "tok": " (",
+     "logp": -10.699125
+    },
+    {
+     "tok": ".\"",
+     "logp": -11.019758
+    },
+    {
+     "tok": " such",
+     "logp": -11.084446
+    },
+    {
+     "tok": ".`",
+     "logp": -11.089581
+    },
+    {
+     "tok": ".)",
+     "logp": -11.728004
+    },
+    {
+     "tok": " in",
+     "logp": -11.809566
+    },
+    {
+     "tok": " for",
+     "logp": -11.928711
+    },
+    {
+     "tok": " included",
+     "logp": -11.93682
+    },
+    {
+     "tok": ".\u2014",
+     "logp": -11.971941
+    },
+    {
+     "tok": "\u2014",
+     "logp": -12.158047
+    },
+    {
+     "tok": ".The",
+     "logp": -12.213338
+    },
+    {
+     "tok": " noted",
+     "logp": -12.242326
+    }
+   ]
+  },
+  {
+   "tok": "\n\n",
+   "logp": -0.000489,
+   "top": [
+    {
+     "tok": "\n\n",
+     "logp": -0.000489
+    },
+    {
+     "tok": "\n",
+     "logp": -8.675334
+    },
+    {
+     "tok": " Its",
+     "logp": -9.698817
+    },
+    {
+     "tok": " Note",
+     "logp": -10.088129
+    },
+    {
+     "tok": " **",
+     "logp": -10.160247
+    },
+    {
+     "tok": " The",
+     "logp": -10.244313
+    },
+    {
+     "tok": " (",
+     "logp": -10.346276
+    },
+    {
+     "tok": " However",
+     "logp": -10.952633
+    },
+    {
+     "tok": " It",
+     "logp": -11.281804
+    },
+    {
+     "tok": " \n\n",
+     "logp": -11.532527
+    },
+    {
+     "tok": "**",
+     "logp": -12.121205
+    },
+    {
+     "tok": "<|im_end|>",
+     "logp": -12.574494
+    },
+    {
+     "tok": " I",
+     "logp": -12.708837
+    },
+    {
+     "tok": " Three",
+     "logp": -12.823276
+    },
+    {
+     "tok": "<tool_call>",
+     "logp": -12.942976
+    },
+    {
+     "tok": " In",
+     "logp": -13.376496
+    },
+    {
+     "tok": "\n\n\n",
+     "logp": -13.531331
+    },
+    {
+     "tok": "</think>",
+     "logp": -13.537538
+    },
+    {
+     "tok": " #",
+     "logp": -13.564643
+    },
+    {
+     "tok": " ",
+     "logp": -13.576574
+    }
+   ]
+  },
+  {
+   "tok": "The",
+   "logp": -0.008578,
+   "top": [
+    {
+     "tok": "The",
+     "logp": -0.008578
+    },
+    {
+     "tok": "**",
+     "logp": -5.054093
+    },
+    {
+     "tok": "Three",
+     "logp": -6.75828
+    },
+    {
+     "tok": "Its",
+     "logp": -7.525126
+    },
+    {
+     "tok": "This",
+     "logp": -8.754931
+    },
+    {
+     "tok": "It",
+     "logp": -8.834598
+    },
+    {
+     "tok": "1",
+     "logp": -10.671344
+    },
+    {
+     "tok": "#",
+     "logp": -11.12392
+    },
+    {
+     "tok": "```",
+     "logp": -11.615731
+    },
+    {
+     "tok": "In",
+     "logp": -11.627569
+    },
+    {
+     "tok": "While",
+     "logp": -11.659282
+    },
+    {
+     "tok": "That",
+     "logp": -12.168269
+    },
+    {
+     "tok": "However",
+     "logp": -12.194047
+    },
+    {
+     "tok": "---",
+     "logp": -12.251614
+    },
+    {
+     "tok": "##",
+     "logp": -12.288822
+    },
+    {
+     "tok": "There",
+     "logp": -12.476865
+    },
+    {
+     "tok": "A",
+     "logp": -12.583783
+    },
+    {
+     "tok": "**(",
+     "logp": -12.715536
+    },
+    {
+     "tok": "-",
+     "logp": -12.760653
+    },
+    {
+     "tok": "First",
+     "logp": -12.95913
+    }
+   ]
+  },
+  {
+   "tok": " three",
+   "logp": -0.023244,
+   "top": [
+    {
+     "tok": " three",
+     "logp": -0.023244
+    },
+    {
+     "tok": " document",
+     "logp": -3.829623
+    },
+    {
+     "tok": " file",
+     "logp": -6.80819
+    },
+    {
+     "tok": " first",
+     "logp": -10.347526
+    },
+    {
+     "tok": " content",
+     "logp": -10.807728
+    },
+    {
+     "tok": " **",
+     "logp": -11.179594
+    },
+    {
+     "tok": " main",
+     "logp": -11.425341
+    },
+    {
+     "tok": " two",
+     "logp": -11.43784
+    },
+    {
+     "tok": " key",
+     "logp": -11.460888
+    },
+    {
+     "tok": " Three",
+     "logp": -11.919644
+    },
+    {
+     "tok": " text",
+     "logp": -12.169559
+    },
+    {
+     "tok": " service",
+     "logp": -12.46827
+    },
+    {
+     "tok": " port",
+     "logp": -13.028525
+    },
+    {
+     "tok": " `",
+     "logp": -13.357672
+    },
+    {
+     "tok": "three",
+     "logp": -13.40801
+    },
+    {
+     "tok": "\u4e09\u70b9",
+     "logp": -13.423921
+    },
+    {
+     "tok": " source",
+     "logp": -13.672931
+    },
+    {
+     "tok": " five",
+     "logp": -13.774494
+    },
+    {
+     "tok": " following",
+     "logp": -13.853073
+    },
+    {
+     "tok": " user",
+     "logp": -13.853709
+    }
+   ]
+  },
+  {
+   "tok": " main",
+   "logp": -3.5e-05,
+   "top": [
+    {
+     "tok": " main",
+     "logp": -3.5e-05
+    },
+    {
+     "tok": " key",
+     "logp": -10.758574
+    },
+    {
+     "tok": " central",
+     "logp": -12.580835
+    },
+    {
+     "tok": " principal",
+     "logp": -12.627935
+    },
+    {
+     "tok": " primary",
+     "logp": -13.397017
+    },
+    {
+     "tok": "main",
+     "logp": -13.709579
+    },
+    {
+     "tok": " core",
+     "logp": -14.076254
+    },
+    {
+     "tok": " most",
+     "logp": -14.406621
+    },
+    {
+     "tok": " **",
+     "logp": -14.520446
+    },
+    {
+     "tok": " three",
+     "logp": -15.154578
+    },
+    {
+     "tok": " points",
+     "logp": -15.387656
+    },
+    {
+     "tok": " mains",
+     "logp": -15.524762
+    },
+    {
+     "tok": "<main",
+     "logp": -15.961905
+    },
+    {
+     "tok": "(main",
+     "logp": -16.030764
+    },
+    {
+     "tok": " essential",
+     "logp": -16.04961
+    },
+    {
+     "tok": "\tmain",
+     "logp": -16.052073
+    },
+    {
+     "tok": "/main",
+     "logp": -16.153656
+    },
+    {
+     "tok": " general",
+     "logp": -16.18445
+    },
+    {
+     "tok": " Main",
+     "logp": -16.650417
+    },
+    {
+     "tok": ".main",
+     "logp": -16.780756
+    }
+   ]
+  },
+  {
+   "tok": " points",
+   "logp": -0.000139,
+   "top": [
+    {
+     "tok": " points",
+     "logp": -0.000139
+    },
+    {
+     "tok": " content",
+     "logp": -10.822354
+    },
+    {
+     "tok": " document",
+     "logp": -10.938566
+    },
+    {
+     "tok": " Points",
+     "logp": -11.77798
+    },
+    {
+     "tok": " key",
+     "logp": -11.809663
+    },
+    {
+     "tok": " structural",
+     "logp": -11.863276
+    },
+    {
+     "tok": " point",
+     "logp": -11.980173
+    },
+    {
+     "tok": " purposes",
+     "logp": -12.15435
+    },
+    {
+     "tok": "_points",
+     "logp": -12.354854
+    },
+    {
+     "tok": " main",
+     "logp": -13.089456
+    },
+    {
+     "tok": " take",
+     "logp": -13.120038
+    },
+    {
+     "tok": "Points",
+     "logp": -13.171321
+    },
+    {
+     "tok": "points",
+     "logp": -13.174108
+    },
+    {
+     "tok": " three",
+     "logp": -13.309831
+    },
+    {
+     "tok": " documents",
+     "logp": -13.355821
+    },
+    {
+     "tok": " sections",
+     "logp": -13.445088
+    },
+    {
+     "tok": " pointers",
+     "logp": -13.697644
+    },
+    {
+     "tok": " central",
+     "logp": -13.75558
+    },
+    {
+     "tok": " practical",
+     "logp": -13.842715
+    },
+    {
+     "tok": " principles",
+     "logp": -13.847061
+    }
+   ]
+  },
+  {
+   "tok": " are",
+   "logp": -0.069698,
+   "top": [
+    {
+     "tok": " are",
+     "logp": -0.069698
+    },
+    {
+     "tok": " of",
+     "logp": -2.701096
+    },
+    {
+     "tok": " it",
+     "logp": -9.272211
+    },
+    {
+     "tok": ":",
+     "logp": -9.860088
+    },
+    {
+     "tok": " the",
+     "logp": -11.581936
+    },
+    {
+     "tok": " this",
+     "logp": -11.656182
+    },
+    {
+     "tok": " conveyed",
+     "logp": -12.227217
+    },
+    {
+     "tok": " were",
+     "logp": -12.682244
+    },
+    {
+     "tok": " here",
+     "logp": -12.877432
+    },
+    {
+     "tok": ",",
+     "logp": -13.144141
+    },
+    {
+     "tok": "are",
+     "logp": -13.522934
+    },
+    {
+     "tok": " (",
+     "logp": -13.663948
+    },
+    {
+     "tok": " documented",
+     "logp": -13.806921
+    },
+    {
+     "tok": " in",
+     "logp": -13.819713
+    },
+    {
+     "tok": " is",
+     "logp": -13.92241
+    },
+    {
+     "tok": " established",
+     "logp": -13.950303
+    },
+    {
+     "tok": " covered",
+     "logp": -14.009632
+    },
+    {
+     "tok": " would",
+     "logp": -14.716463
+    },
+    {
+     "tok": " summarized",
+     "logp": -14.910043
+    },
+    {
+     "tok": " document",
+     "logp": -14.993172
+    }
+   ]
+  },
+  {
+   "tok": ":",
+   "logp": -4.3e-05,
+   "top": [
+    {
+     "tok": ":",
+     "logp": -4.3e-05
+    },
+    {
+     "tok": ":**",
+     "logp": -10.544381
+    },
+    {
+     "tok": ":(",
+     "logp": -12.203361
+    },
+    {
+     "tok": " that",
+     "logp": -12.299106
+    },
+    {
+     "tok": "\uff1a",
+     "logp": -13.540917
+    },
+    {
+     "tok": "\uff1a**",
+     "logp": -14.523599
+    },
+    {
+     "tok": ":\")",
+     "logp": -15.271173
+    },
+    {
+     "tok": ":\\",
+     "logp": -15.693015
+    },
+    {
+     "tok": "**:",
+     "logp": -15.70766
+    },
+    {
+     "tok": ":)",
+     "logp": -15.80377
+    },
+    {
+     "tok": "://",
+     "logp": -15.820593
+    },
+    {
+     "tok": " essentially",
+     "logp": -15.820988
+    },
+    {
+     "tok": ":I",
+     "logp": -15.876918
+    },
+    {
+     "tok": " simply",
+     "logp": -15.96477
+    },
+    {
+     "tok": ":')",
+     "logp": -15.966878
+    },
+    {
+     "tok": ":\",",
+     "logp": -16.074286
+    },
+    {
+     "tok": ":*",
+     "logp": -16.131132
+    },
+    {
+     "tok": ",",
+     "logp": -16.263767
+    },
+    {
+     "tok": ":</",
+     "logp": -16.311081
+    },
+    {
+     "tok": ":',",
+     "logp": -16.560781
+    }
+   ]
+  },
+  {
+   "tok": " (",
+   "logp": -0.120851,
+   "top": [
+    {
+     "tok": " (",
+     "logp": -0.120851
+    },
+    {
+     "tok": " **(",
+     "logp": -2.586297
+    },
+    {
+     "tok": "\n\n",
+     "logp": -4.265763
+    },
+    {
+     "tok": " First",
+     "logp": -4.333579
+    },
+    {
+     "tok": " **",
+     "logp": -5.193868
+    },
+    {
+     "tok": " first",
+     "logp": -5.238393
+    },
+    {
+     "tok": "\n",
+     "logp": -8.700719
+    },
+    {
+     "tok": " ",
+     "logp": -8.702519
+    },
+    {
+     "tok": " it",
+     "logp": -9.735209
+    },
+    {
+     "tok": "First",
+     "logp": -10.29433
+    },
+    {
+     "tok": " (**",
+     "logp": -10.934773
+    },
+    {
+     "tok": " I",
+     "logp": -11.457938
+    },
+    {
+     "tok": " the",
+     "logp": -11.993337
+    },
+    {
+     "tok": " \n\n",
+     "logp": -12.017591
+    },
+    {
+     "tok": " *(",
+     "logp": -12.064284
+    },
+    {
+     "tok": "\u9996\u5148",
+     "logp": -12.328136
+    },
+    {
+     "tok": "_first",
+     "logp": -12.509505
+    },
+    {
+     "tok": "**(",
+     "logp": -12.610399
+    },
+    {
+     "tok": " The",
+     "logp": -13.104804
+    },
+    {
+     "tok": " _(",
+     "logp": -13.225142
+    }
+   ]
+  },
+  {
+   "tok": "1",
+   "logp": -9e-06,
+   "top": [
+    {
+     "tok": "1",
+     "logp": -9e-06
+    },
+    {
+     "tok": "I",
+     "logp": -12.174759
+    },
+    {
+     "tok": "i",
+     "logp": -13.263519
+    },
+    {
+     "tok": "a",
+     "logp": -13.767941
+    },
+    {
+     "tok": "A",
+     "logp": -13.969814
+    },
+    {
+     "tok": "First",
+     "logp": -16.771164
+    },
+    {
+     "tok": "0",
+     "logp": -17.134218
+    },
+    {
+     "tok": "F",
+     "logp": -17.545412
+    },
+    {
+     "tok": "\u4e00",
+     "logp": -17.615587
+    },
+    {
+     "tok": "B",
+     "logp": -17.955175
+    },
+    {
+     "tok": "P",
+     "logp": -18.078835
+    },
+    {
+     "tok": "2",
+     "logp": -18.162922
+    },
+    {
+     "tok": "f",
+     "logp": -18.189453
+    },
+    {
+     "tok": "\u2081",
+     "logp": -18.216301
+    },
+    {
+     "tok": "c",
+     "logp": -18.275496
+    },
+    {
+     "tok": "e",
+     "logp": -18.375788
+    },
+    {
+     "tok": "9",
+     "logp": -18.395597
+    },
+    {
+     "tok": "The",
+     "logp": -18.39983
+    },
+    {
+     "tok": "C",
+     "logp": -18.451326
+    },
+    {
+     "tok": "d",
+     "logp": -18.467348
+    }
+   ]
+  },
+  {
+   "tok": ")",
+   "logp": -2e-05,
+   "top": [
+    {
+     "tok": ")",
+     "logp": -2e-05
+    },
+    {
+     "tok": ")**",
+     "logp": -11.258302
+    },
+    {
+     "tok": "),",
+     "logp": -12.982345
+    },
+    {
+     "tok": "\uff09",
+     "logp": -13.498729
+    },
+    {
+     "tok": "**",
+     "logp": -13.694846
+    },
+    {
+     "tok": ").",
+     "logp": -14.503997
+    },
+    {
+     "tok": "):",
+     "logp": -15.017057
+    },
+    {
+     "tok": "):**",
+     "logp": -15.388149
+    },
+    {
+     "tok": "It",
+     "logp": -15.476817
+    },
+    {
+     "tok": " it",
+     "logp": -15.700467
+    },
+    {
+     "tok": " It",
+     "logp": -15.87127
+    },
+    {
+     "tok": ");",
+     "logp": -16.02578
+    },
+    {
+     "tok": ",",
+     "logp": -16.432913
+    },
+    {
+     "tok": "))",
+     "logp": -16.56328
+    },
+    {
+     "tok": ")`",
+     "logp": -16.599846
+    },
+    {
+     "tok": ".",
+     "logp": -16.676922
+    },
+    {
+     "tok": ")(",
+     "logp": -16.682671
+    },
+    {
+     "tok": ".)",
+     "logp": -16.743124
+    },
+    {
+     "tok": ")...",
+     "logp": -16.931286
+    },
+    {
+     "tok": ")\"",
+     "logp": -17.014915
+    }
+   ]
+  },
+  {
+   "tok": " it",
+   "logp": -0.777318,
+   "top": [
+    {
+     "tok": " it",
+     "logp": -0.777318
+    },
+    {
+     "tok": " It",
+     "logp": -0.900996
+    },
+    {
+     "tok": " I",
+     "logp": -3.315059
+    },
+    {
+     "tok": " **",
+     "logp": -3.366374
+    },
+    {
+     "tok": " The",
+     "logp": -3.958955
+    },
+    {
+     "tok": " Well",
+     "logp": -4.010324
+    },
+    {
+     "tok": " Standard",
+     "logp": -4.945422
+    },
+    {
+     "tok": " the",
+     "logp": -5.682483
+    },
+    {
+     "tok": " Official",
+     "logp": -5.709823
+    },
+    {
+     "tok": " officially",
+     "logp": -6.10205
+    },
+    {
+     "tok": " well",
+     "logp": -6.191586
+    },
+    {
+     "tok": " standard",
+     "logp": -6.467401
+    },
+    {
+     "tok": " Each",
+     "logp": -6.530444
+    },
+    {
+     "tok": " Ports",
+     "logp": -6.82105
+    },
+    {
+     "tok": " Every",
+     "logp": -7.482259
+    },
+    {
+     "tok": " Port",
+     "logp": -7.700042
+    },
+    {
+     "tok": " Services",
+     "logp": -7.875056
+    },
+    {
+     "tok": " each",
+     "logp": -7.998194
+    },
+    {
+     "tok": " ports",
+     "logp": -8.041008
+    },
+    {
+     "tok": " Core",
+     "logp": -8.555403
+    }
+   ]
+  },
+  {
+   "tok": " provides",
+   "logp": -0.716883,
+   "top": [
+    {
+     "tok": " provides",
+     "logp": -0.716883
+    },
+    {
+     "tok": " catalogs",
+     "logp": -1.130056
+    },
+    {
+     "tok": " catalog",
+     "logp": -2.37409
+    },
+    {
+     "tok": " serves",
+     "logp": -3.159731
+    },
+    {
+     "tok": " defines",
+     "logp": -3.504541
+    },
+    {
+     "tok": " lists",
+     "logp": -4.737156
+    },
+    {
+     "tok": " assigns",
+     "logp": -4.788177
+    },
+    {
+     "tok": " enumer",
+     "logp": -6.075218
+    },
+    {
+     "tok": " categor",
+     "logp": -6.782837
+    },
+    {
+     "tok": " establishes",
+     "logp": -7.557364
+    },
+    {
+     "tok": " associates",
+     "logp": -7.946127
+    },
+    {
+     "tok": " standard",
+     "logp": -8.236258
+    },
+    {
+     "tok": " registers",
+     "logp": -8.668024
+    },
+    {
+     "tok": " formally",
+     "logp": -8.799143
+    },
+    {
+     "tok": " author",
+     "logp": -8.85022
+    },
+    {
+     "tok": " identifies",
+     "logp": -8.941153
+    },
+    {
+     "tok": " officially",
+     "logp": -9.179136
+    },
+    {
+     "tok": " maintains",
+     "logp": -9.385412
+    },
+    {
+     "tok": " systematically",
+     "logp": -9.474794
+    },
+    {
+     "tok": " documents",
+     "logp": -9.558801
+    }
+   ]
+  },
+  {
+   "tok": " a",
+   "logp": -0.083388,
+   "top": [
+    {
+     "tok": " a",
+     "logp": -0.083388
+    },
+    {
+     "tok": " an",
+     "logp": -2.579112
+    },
+    {
+     "tok": " the",
+     "logp": -5.688718
+    },
+    {
+     "tok": " authoritative",
+     "logp": -7.998862
+    },
+    {
+     "tok": " I",
+     "logp": -8.319383
+    },
+    {
+     "tok": " standardized",
+     "logp": -9.420016
+    },
+    {
+     "tok": " canonical",
+     "logp": -10.506269
+    },
+    {
+     "tok": " reference",
+     "logp": -11.455116
+    },
+    {
+     "tok": " official",
+     "logp": -11.579915
+    },
+    {
+     "tok": "IANA",
+     "logp": -11.695983
+    },
+    {
+     "tok": " comprehensive",
+     "logp": -12.253331
+    },
+    {
+     "tok": " IP",
+     "logp": -12.67578
+    },
+    {
+     "tok": " exhaustive",
+     "logp": -12.937222
+    },
+    {
+     "tok": " hostname",
+     "logp": -13.011456
+    },
+    {
+     "tok": " port",
+     "logp": -13.096877
+    },
+    {
+     "tok": " system",
+     "logp": -13.260027
+    },
+    {
+     "tok": " references",
+     "logp": -13.338831
+    },
+    {
+     "tok": " human",
+     "logp": -13.389409
+    },
+    {
+     "tok": " centralized",
+     "logp": -13.419351
+    },
+    {
+     "tok": " lookup",
+     "logp": -13.461327
+    }
+   ]
+  },
+  {
+   "tok": " comprehensive",
+   "logp": -0.754791,
+   "top": [
+    {
+     "tok": " comprehensive",
+     "logp": -0.754791
+    },
+    {
+     "tok": " canonical",
+     "logp": -1.380136
+    },
+    {
+     "tok": " standardized",
+     "logp": -1.613865
+    },
+    {
+     "tok": " reference",
+     "logp": -2.917209
+    },
+    {
+     "tok": " authoritative",
+     "logp": -4.982479
+    },
+    {
+     "tok": " definitive",
+     "logp": -5.022933
+    },
+    {
+     "tok": " lookup",
+     "logp": -5.113737
+    },
+    {
+     "tok": " systematic",
+     "logp": -6.865362
+    },
+    {
+     "tok": " standard",
+     "logp": -7.110599
+    },
+    {
+     "tok": " complete",
+     "logp": -7.295372
+    },
+    {
+     "tok": " centralized",
+     "logp": -7.406066
+    },
+    {
+     "tok": " human",
+     "logp": -7.472358
+    },
+    {
+     "tok": " catalog",
+     "logp": -7.771892
+    },
+    {
+     "tok": " structured",
+     "logp": -7.974658
+    },
+    {
+     "tok": " system",
+     "logp": -8.443012
+    },
+    {
+     "tok": " mapping",
+     "logp": -8.685566
+    },
+    {
+     "tok": " static",
+     "logp": -8.758507
+    },
+    {
+     "tok": " master",
+     "logp": -9.173471
+    },
+    {
+     "tok": " directory",
+     "logp": -10.01268
+    },
+    {
+     "tok": " curated",
+     "logp": -10.059877
+    }
+   ]
+  },
+  {
+   "tok": " reference",
+   "logp": -0.621772,
+   "top": [
+    {
+     "tok": " reference",
+     "logp": -0.621772
+    },
+    {
+     "tok": " lookup",
+     "logp": -1.111126
+    },
+    {
+     "tok": " mapping",
+     "logp": -3.142488
+    },
+    {
+     "tok": ",",
+     "logp": -3.216171
+    },
+    {
+     "tok": " catalog",
+     "logp": -3.241264
+    },
+    {
+     "tok": " directory",
+     "logp": -5.547821
+    },
+    {
+     "tok": " look",
+     "logp": -6.608928
+    },
+    {
+     "tok": " registry",
+     "logp": -6.702636
+    },
+    {
+     "tok": " listing",
+     "logp": -6.807052
+    },
+    {
+     "tok": " cross",
+     "logp": -7.097442
+    },
+    {
+     "tok": " catalogue",
+     "logp": -7.224113
+    },
+    {
+     "tok": " dictionary",
+     "logp": -7.564952
+    },
+    {
+     "tok": " authoritative",
+     "logp": -7.776294
+    },
+    {
+     "tok": " list",
+     "logp": -8.241417
+    },
+    {
+     "tok": " canonical",
+     "logp": -8.404131
+    },
+    {
+     "tok": " index",
+     "logp": -8.968983
+    },
+    {
+     "tok": " static",
+     "logp": -9.250566
+    },
+    {
+     "tok": " port",
+     "logp": -9.648522
+    },
+    {
+     "tok": " enumeration",
+     "logp": -9.815252
+    },
+    {
+     "tok": " table",
+     "logp": -10.04743
+    }
+   ]
+  },
+  {
+   "tok": " of",
+   "logp": -0.402828,
+   "top": [
+    {
+     "tok": " of",
+     "logp": -0.402828
+    },
+    {
+     "tok": " table",
+     "logp": -1.396889
+    },
+    {
+     "tok": " mapping",
+     "logp": -3.69616
+    },
+    {
+     "tok": " for",
+     "logp": -3.696545
+    },
+    {
+     "tok": " listing",
+     "logp": -4.6987
+    },
+    {
+     "tok": " catalog",
+     "logp": -4.724754
+    },
+    {
+     "tok": " list",
+     "logp": -4.907978
+    },
+    {
+     "tok": " dictionary",
+     "logp": -5.523941
+    },
+    {
+     "tok": " lookup",
+     "logp": -6.38592
+    },
+    {
+     "tok": " linking",
+     "logp": -6.636837
+    },
+    {
+     "tok": " directory",
+     "logp": -6.942719
+    },
+    {
+     "tok": " database",
+     "logp": -7.751469
+    },
+    {
+     "tok": " catalogue",
+     "logp": -8.818605
+    },
+    {
+     "tok": " registry",
+     "logp": -9.030799
+    },
+    {
+     "tok": " associ",
+     "logp": -9.547955
+    },
+    {
+     "tok": " assigning",
+     "logp": -9.578233
+    },
+    {
+     "tok": " translating",
+     "logp": -9.816977
+    },
+    {
+     "tok": " connecting",
+     "logp": -10.315253
+    },
+    {
+     "tok": " tying",
+     "logp": -10.37311
+    },
+    {
+     "tok": " file",
+     "logp": -10.431899
+    }
+   ]
+  },
+  {
+   "tok": " I",
+   "logp": -0.687586,
+   "top": [
+    {
+     "tok": " I",
+     "logp": -0.687586
+    },
+    {
+     "tok": " officially",
+     "logp": -1.907652
+    },
+    {
+     "tok": " standardized",
+     "logp": -2.47146
+    },
+    {
+     "tok": " standard",
+     "logp": -2.598428
+    },
+    {
+     "tok": " service",
+     "logp": -2.636844
+    },
+    {
+     "tok": " port",
+     "logp": -2.817095
+    },
+    {
+     "tok": " official",
+     "logp": -3.946405
+    },
+    {
+     "tok": " registered",
+     "logp": -4.156419
+    },
+    {
+     "tok": " network",
+     "logp": -4.752231
+    },
+    {
+     "tok": " well",
+     "logp": -6.072097
+    },
+    {
+     "tok": "IANA",
+     "logp": -6.160402
+    },
+    {
+     "tok": " Internet",
+     "logp": -6.893211
+    },
+    {
+     "tok": " recognized",
+     "logp": -6.982152
+    },
+    {
+     "tok": " how",
+     "logp": -7.038852
+    },
+    {
+     "tok": " all",
+     "logp": -7.333417
+    },
+    {
+     "tok": " numbered",
+     "logp": -7.342483
+    },
+    {
+     "tok": " internet",
+     "logp": -7.354201
+    },
+    {
+     "tok": " networking",
+     "logp": -7.481265
+    },
+    {
+     "tok": " which",
+     "logp": -7.649414
+    },
+    {
+     "tok": " formally",
+     "logp": -7.93831
+    }
+   ]
+  },
+  {
+   "tok": "ANA",
+   "logp": -1.5e-05,
+   "top": [
+    {
+     "tok": "ANA",
+     "logp": -1.5e-05
+    },
+    {
+     "tok": "IANA",
+     "logp": -12.420867
+    },
+    {
+     "tok": "AN",
+     "logp": -12.727486
+    },
+    {
+     "tok": "ASS",
+     "logp": -12.884878
+    },
+    {
+     "tok": "ana",
+     "logp": -13.12139
+    },
+    {
+     "tok": "ETF",
+     "logp": -14.394561
+    },
+    {
+     "tok": "ANO",
+     "logp": -15.108429
+    },
+    {
+     "tok": "ANC",
+     "logp": -15.260108
+    },
+    {
+     "tok": " officially",
+     "logp": -15.995883
+    },
+    {
+     "tok": "ALA",
+     "logp": -16.249287
+    },
+    {
+     "tok": "INA",
+     "logp": -16.278887
+    },
+    {
+     "tok": "AAA",
+     "logp": -16.647696
+    },
+    {
+     "tok": "ANS",
+     "logp": -16.762178
+    },
+    {
+     "tok": "ASA",
+     "logp": -16.834858
+    },
+    {
+     "tok": "AA",
+     "logp": -16.983765
+    },
+    {
+     "tok": "ANI",
+     "logp": -17.099915
+    },
+    {
+     "tok": "ANDA",
+     "logp": -17.148226
+    },
+    {
+     "tok": "wana",
+     "logp": -17.197563
+    },
+    {
+     "tok": "ANG",
+     "logp": -17.219307
+    },
+    {
+     "tok": "\u0430\u043d\u0430",
+     "logp": -17.298679
+    }
+   ]
+  },
+  {
+   "tok": "-ass",
+   "logp": -0.442848,
+   "top": [
+    {
+     "tok": "-ass",
+     "logp": -0.442848
+    },
+    {
+     "tok": "-",
+     "logp": -1.030975
+    },
+    {
+     "tok": " officially",
+     "logp": -8.113784
+    },
+    {
+     "tok": "-standard",
+     "logp": -8.391435
+    },
+    {
+     "tok": "-off",
+     "logp": -8.415895
+    },
+    {
+     "tok": "-approved",
+     "logp": -8.749242
+    },
+    {
+     "tok": "-design",
+     "logp": -9.141242
+    },
+    {
+     "tok": "-defined",
+     "logp": -11.237905
+    },
+    {
+     "tok": "-author",
+     "logp": -11.543756
+    },
+    {
+     "tok": "-aligned",
+     "logp": -11.597388
+    },
+    {
+     "tok": "-auth",
+     "logp": -11.67823
+    },
+    {
+     "tok": "-cert",
+     "logp": -11.829078
+    },
+    {
+     "tok": "-reg",
+     "logp": -11.849456
+    },
+    {
+     "tok": "-Ass",
+     "logp": -11.864568
+    },
+    {
+     "tok": "-list",
+     "logp": -11.899482
+    },
+    {
+     "tok": "\u2013",
+     "logp": -12.131251
+    },
+    {
+     "tok": " official",
+     "logp": -12.666379
+    },
+    {
+     "tok": " and",
+     "logp": -12.736944
+    },
+    {
+     "tok": "-man",
+     "logp": -12.870458
+    },
+    {
+     "tok": "-owned",
+     "logp": -12.965404
+    }
+   ]
+  },
+  {
+   "tok": "igned",
+   "logp": -1.3e-05,
+   "top": [
+    {
+     "tok": "igned",
+     "logp": -1.3e-05
+    },
+    {
+     "tok": "IGNED",
+     "logp": -12.284893
+    },
+    {
+     "tok": "isted",
+     "logp": -12.470215
+    },
+    {
+     "tok": "ointed",
+     "logp": -14.383224
+    },
+    {
+     "tok": "ired",
+     "logp": -14.507767
+    },
+    {
+     "tok": "cribed",
+     "logp": -14.835563
+    },
+    {
+     "tok": "orted",
+     "logp": -14.967749
+    },
+    {
+     "tok": "essed",
+     "logp": -15.198513
+    },
+    {
+     "tok": "alled",
+     "logp": -15.281536
+    },
+    {
+     "tok": "sembled",
+     "logp": -15.495574
+    },
+    {
+     "tok": "assigned",
+     "logp": -15.798442
+    },
+    {
+     "tok": "ured",
+     "logp": -15.819807
+    },
+    {
+     "tok": "ported",
+     "logp": -16.198223
+    },
+    {
+     "tok": "umed",
+     "logp": -16.204277
+    },
+    {
+     "tok": "itted",
+     "logp": -16.206553
+    },
+    {
+     "tok": "ixed",
+     "logp": -16.296949
+    },
+    {
+     "tok": "atted",
+     "logp": -16.596516
+    },
+    {
+     "tok": "ioned",
+     "logp": -16.699411
+    },
+    {
+     "tok": "licted",
+     "logp": -17.031487
+    },
+    {
+     "tok": "istant",
+     "logp": -17.144699
+    }
+   ]
+  },
+  {
+   "tok": " port",
+   "logp": -0.543286,
+   "top": [
+    {
+     "tok": " port",
+     "logp": -0.543286
+    },
+    {
+     "tok": " service",
+     "logp": -0.917452
+    },
+    {
+     "tok": " ports",
+     "logp": -4.515479
+    },
+    {
+     "tok": " and",
+     "logp": -5.531447
+    },
+    {
+     "tok": " network",
+     "logp": -5.987734
+    },
+    {
+     "tok": " well",
+     "logp": -6.5985
+    },
+    {
+     "tok": " TCP",
+     "logp": -8.543532
+    },
+    {
+     "tok": ",",
+     "logp": -8.781131
+    },
+    {
+     "tok": " standard",
+     "logp": -9.105084
+    },
+    {
+     "tok": "port",
+     "logp": -9.560674
+    },
+    {
+     "tok": " official",
+     "logp": -9.592366
+    },
+    {
+     "tok": " protocol",
+     "logp": -9.853393
+    },
+    {
+     "tok": "\u7aef\u53e3",
+     "logp": -10.297228
+    },
+    {
+     "tok": " services",
+     "logp": -10.581895
+    },
+    {
+     "tok": " I",
+     "logp": -10.635737
+    },
+    {
+     "tok": " internet",
+     "logp": -10.987737
+    },
+    {
+     "tok": " (",
+     "logp": -11.221116
+    },
+    {
+     "tok": " portable",
+     "logp": -11.741091
+    },
+    {
+     "tok": " networking",
+     "logp": -12.054078
+    },
+    {
+     "tok": " Internet",
+     "logp": -12.15367
+    }
+   ]
+  }
+ ]
+}

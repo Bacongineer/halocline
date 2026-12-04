@@ -105,3 +105,26 @@ first measurement of the next pass. Ticket `27PNFRV` on the lab board tracks the
 
 Multi-GPU, the peer expert tier, NVFP4 packs and the sm_120 kernels were removed with the sm_89 scope. The full
 Qwen4-27B is the next target; its shape is not public yet.
+
+## KV cache and 500K context, 2026-12-04
+
+Measured on the 4090, release 99b7cc8c, `qwen4exp-40x256.prof` (10,000 slots), `--spec 8`, one run per cell.
+Raw data: `evals/2026-12-04/qwen4-a3b-kv/`.
+
+| KV | at 500,000 cells (KV + drafter) | vs int8 | experts in VRAM at 500K | 500K decode | 500K cache hit | quality (KL from fp16 at 250K) |
+|---|---|---|---|---|---|---|
+| fp16 | 11.7 + 0.6 GiB | 2.0x | does not fit | - | - | reference |
+| int8 | 5.71 + 0.55 GiB | 1.00x | 14.0 GiB (86%) | 119.0 t/s | 95.1% | 0.097 |
+| k8v4 | 4.59 + 0.55 GiB | 0.80x | 15.1 GiB (93%) | 124.6 t/s | 97.7% | 0.132 (12/12 argmax) |
+| q4_0 | 3.47 + 0.34 GiB | 0.61x | 15.9 GiB (98%) | 135.6 t/s | 99.5% | 0.289 |
+
+- At 262K all three keep all 10,000 slots and decode in one band (143-158 t/s on a 250K prompt); the format only
+  decides past ~300K, where int8's KV pushes experts into RAM.
+- Quality here is the next-token distribution's shift from the fp16 cache over 12 probes on one document, not a
+  llama.cpp KLD (no depth base exists for this pack). The engine is deterministic, so the shift is the cache's.
+- K is the sensitive half, as elsewhere: k8v4 (4-bit V, int8 K) matches or beats int8 while q4_0 (4-bit K) is what
+  costs. `q4_0` is this engine's name for rotated 4-bit K and V.
+- A cold 500,000-token prompt prefills in ~60 s (8.0-9.2k t/s) and then decodes at 119-136 t/s; vision
+  (`--vision dynamic`) reads a screenshot at 500K in 0.2 s TTFT.
+- 500K needs `--max-context 500000`; the cache auto-sizes to the remaining VRAM, so the KV format is what decides how
+  many experts stay on the card.

@@ -1,0 +1,27 @@
+{
+ "label": "k8v4@500000",
+ "copies": 30,
+ "wall_s": 62.68215560913086,
+ "usage": {
+  "prompt_tokens": 499446,
+  "completion_tokens": 52,
+  "total_tokens": 499498,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  }
+ },
+ "timings": {
+  "cache_n": 0,
+  "prompt_n": 499446,
+  "prompt_ms": 62065.8,
+  "prompt_per_token_ms": 0.124,
+  "prompt_per_second": 8047.0,
+  "predicted_n": 52,
+  "predicted_ms": 417.3,
+  "predicted_per_token_ms": 8.025,
+  "predicted_per_second": 124.6,
+  "draft_n": 32,
+  "draft_n_accepted": 24
+ },
+ "finish": "stop"
+}

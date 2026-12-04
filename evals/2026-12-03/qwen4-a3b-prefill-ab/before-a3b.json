@@ -1,0 +1,80 @@
+{
+  "label": "A3B release 99b7cc8c, MMQ prompt experts",
+  "url": "http://127.0.0.1:8099",
+  "model": "Halocline-Qwen4-35B-A3B",
+  "context": 262144,
+  "started": "2026-12-03T22:27:49",
+  "arms": [
+    {
+      "prompt_tokens": 16706,
+      "out_tokens": 1,
+      "ttft_s": 1.9834845990117174,
+      "decode_s": 0.0003214209864381701,
+      "finish": "length",
+      "pp_tps": 8422.550902751582,
+      "tg_tps": null,
+      "wall_s": 1.9839790439873468,
+      "arm": "prefill-16K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 66650,
+      "out_tokens": 1,
+      "ttft_s": 5.513004807988182,
+      "decode_s": 0.0003989970136899501,
+      "finish": "length",
+      "pp_tps": 12089.59584135064,
+      "tg_tps": null,
+      "wall_s": 5.51378078199923,
+      "arm": "prefill-64K",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 33354,
+      "out_tokens": 54,
+      "ttft_s": 2.741040523018455,
+      "decode_s": 0.24780087900580838,
+      "finish": "stop",
+      "pp_tps": 12168.371725956942,
+      "tg_tps": 213.88140434626018,
+      "arm": "decode-32k",
+      "repeat": 0
+    },
+    {
+      "prompt_tokens": 16709,
+      "out_tokens": 1,
+      "ttft_s": 1.4737524370139,
+      "decode_s": 0.0004354319826234132,
+      "finish": "length",
+      "pp_tps": 11337.725102497936,
+      "tg_tps": null,
+      "wall_s": 1.4745366610004567,
+      "arm": "prefill-16K",
+      "repeat": 1
+    },
+    {
+      "prompt_tokens": 66648,
+      "out_tokens": 1,
+      "ttft_s": 5.506925438996404,
+      "decode_s": 0.00035171600757166743,
+      "finish": "length",
+      "pp_tps": 12102.578968664246,
+      "tg_tps": null,
+      "wall_s": 5.5076597220031545,
+      "arm": "prefill-64K",
+      "repeat": 1
+    },
+    {
+      "prompt_tokens": 33354,
+      "out_tokens": 47,
+      "ttft_s": 2.7423711890005507,
+      "decode_s": 0.22205807399586774,
+      "finish": "stop",
+      "pp_tps": 12162.467332569873,
+      "tg_tps": 207.15301710153537,
+      "arm": "decode-32k",
+      "repeat": 1
+    }
+  ],
+  "finished": "2026-12-03T22:28:10"
+}
