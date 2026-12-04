@@ -51,7 +51,7 @@ bool MtpDrafter::plan_bytes(const MtpFiles& files, const ModelGeometry& g, uint6
         }
         dense = kept;
     }
-    out = dense + (uint64_t) g.n_expert * halo::kernels::cpu::BLOB;
+    out = dense + (uint64_t) g.n_expert * mtp_blob_bytes(g);
     return true;
 }
 

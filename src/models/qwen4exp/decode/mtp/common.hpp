@@ -77,6 +77,10 @@ constexpr int64_t kDraftCtxPickRows = 64;
 
 double ms_since(Clock::time_point t);
 halo::kernels::QsaShapes shapes_of(const ModelGeometry& g);
+/// The draft layer's per-expert blob at this pack's widths (geometry.hpp's `mtp_blob_bytes`).
+inline uint64_t mtp_blob_bytes(const ModelGeometry& g) {
+    return halo::kernels::cpu::mtp_blob_bytes(g.n_embd, g.n_ff);
+}
 bool read_file(const FileRange& r, std::vector<uint8_t>& out);
 
 }
