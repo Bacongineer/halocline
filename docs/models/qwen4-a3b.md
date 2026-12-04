@@ -18,9 +18,11 @@ Attention layers, and the release's own MTP drafter inside the quant.
 ## Pack
 
 The Unsloth GGUF is two files: the model and its embedded MTP head in the first, the IQ4_NL engram table in the
-second (`per_layer_token_embd.weight`, 11.5 GB). The MTP head is layer 40 (`blk.40.*`); the converter splits the
+second (`per_layer_token_embd.weight`, 11.5 GB). The quant's own MTP head is Q5_K (about 0.59 GB); this pack uses the
+base checkpoint's BF16 `mtp.*` tensors instead (1.72 GB on disk, 262 MiB in the pack after its q8_0/bf16 storage), so
+the drafter is more precise than the quant's. The MTP head is layer 40 (`blk.40.*`); the converter splits the
 release's three fused tensors (`attn_qkv_gate`, `hc_*_down_inject`, `ssm_beta_alpha`) by byte range and drops that
-layer, then takes the drafter from the BF16 `mtp.*` tensors of the base checkpoint.
+layer, then takes the drafter from the BF16 tensors.
 
 ```sh
 .venv/bin/python tools/convert/mtp_fetch.py fetch --local-dir Qwen4-35B-A3B --out qwen4-mtp-bf16
