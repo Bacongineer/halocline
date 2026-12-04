@@ -3,6 +3,7 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "halo/platform/file.hpp"
 #include "context.hpp"
+#include "../meta.hpp"
 #include "../../../program/generate/run.hpp"
 #include "models/qwen4exp/adapter.hpp"
 
@@ -108,7 +109,13 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // Where the experts live.  The model keeps every quantized tensor in its GGUF form, so its experts run in verify
     // windows only (--spec) and its dense projections, head and embedding come from the source tensors.
     {
-        const halo::core::ModelGeometry g0;
+        // The pack's own geometry: its expert widths, layer and expert counts, not the compiled defaults.
+        halo::core::ModelGeometry g0;
+        {
+            halo::GgufFile meta_shard(o.model);   // register_gguf_view answers with meta.gguf_kv
+            const std::string ge = read_geometry(meta_shard, g0);
+            if (!ge.empty()) return fatal_start_error(ge);
+        }
         std::vector<uint8_t> text;
         bool layout_ok = halo::core::read_range(srcs.experts_layout, text, err) &&
                          halo::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), g0.n_layers,
