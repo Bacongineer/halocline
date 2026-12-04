@@ -29,6 +29,13 @@ The pack copies the quantized tensors byte for byte. The draft layer adds 0.77 G
 `mtp/experts`); the 31 BF16 source tensors are 4.9 GiB and are hash-checked per tensor. The 195 `hc_*` tensors are cast
 from Q8_0 to BF16 at conversion (`--compat-bf16`), an interim step the KLD numbers include.
 
+### Optional draft64 pack
+
+The [two-slot UD-IQ3_XXS evaluation](../../evals/2026-12-03/qwen38-flash-next-draft64/README.md)
+shows how to add the shipped draft64 ID list to a copy of an existing Flash-Next MTP pack.
+For a new GGUF conversion, use `--draft-vocab tools/draft_vocab/data/qwen38-27b-wikitext103-src-n65536.bin` with `--mtp-source`.
+Do not combine `--draft-vocab` with `--sections-from`. Only the drafter uses the subset. The verifier still scores the full vocabulary.
+
 ## Run
 
 ```sh
