@@ -26,6 +26,32 @@ class TemplateRequestError(jinja2.exceptions.TemplateError, ValueError):
     """The template refused the messages; a ValueError so the client gets a 400 with its message."""
 
 
+# Hugging Face marks the assistant span of a chat template with `{% generation %}` / `{% endgeneration %}`. The tags
+# render nothing, but Jinja rejects them as unknown. They carry the same whitespace control as any block tag.
+GENERATION_TAG = re.compile(r"\{%(-?)\s*(?:end)?generation\s*(-?)%\}")
+
+
+def strip_generation_tags(source: str) -> str:
+    """Drop Hugging Face's generation markers, applying the whitespace control each tag carries.
+
+    Deleting a marker before Jinja sees the template would leave behind the whitespace its `-` asks to trim, so the
+    trim is done here: `rstrip` for a left marker, skipping leading whitespace for a right one.
+    """
+    parts = []
+    pos = 0
+    for m in GENERATION_TAG.finditer(source):
+        before = source[pos:m.start()]
+        if m.group(1):
+            before = before.rstrip()
+        parts.append(before)
+        pos = m.end()
+        if m.group(2):
+            while pos < len(source) and source[pos].isspace():
+                pos += 1
+    parts.append(source[pos:])
+    return "".join(parts)
+
+
 class ChatTemplate:
     """The model's chat template, rendered with the Jinja settings of transformers' apply_chat_template."""
 
@@ -44,7 +70,7 @@ class ChatTemplate:
         env.filters["tojson"] = tojson
         env.globals["raise_exception"] = raise_exception
         self.source = source
-        self.template = env.from_string(self.source)
+        self.template = env.from_string(strip_generation_tags(source))
 
     def render(self, messages: list[dict], tools: list[dict] | None = None, add_generation_prompt: bool = True,
                **kwargs) -> str:

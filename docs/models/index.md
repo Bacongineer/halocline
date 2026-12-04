@@ -3,22 +3,22 @@
 A model is one `.halo` pack, mixture-of-experts or dense. The server reads the architecture from the pack and picks
 the chat format, tool syntax and thinking switch.
 
-Halocline runs the Qwen4 family only. Two paths exist:
+Halocline runs the Qwen4 family only. Three packs on two paths:
 
-|  | Qwen3.8-Flash-Next | Qwen3.8-27B |
-|---|---|---|
-| Architecture id | `qwen4exp` | `qwen35` |
-| Shape | 48 layers (36 Gated DeltaNet, 12 Qwen Sparse Attention); 512 experts, 10 routed plus 1 shared | 64 layers (48 Gated DeltaNet, 16 gated attention); dense FFN |
-| Context | 262,144 | 262,144 |
-| Weights | Unsloth UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, converted losslessly (`.halo`) |
-| Drafting | MTP drafter, `--spec 8` | the GGUF's MTP layer, `--spec 8` |
-| `--kv` | int8 (measured best), fp16, k8v4, q4_0 | `q4_0` (served, `--long-context`), fp16, int8, k8v4 |
-| Status | runs, gated, served through llama-swap | runs, gated, served at 262,144 tokens |
-| Guide | [Flash-Next](qwen38-flash-next.md) | [Qwen3.8-27B](qwen38-27b.md) |
-| Precision | [Flash-Next](../precision/qwen38-flash-next.md) | [Qwen3.8-27B](../precision/qwen38-27b.md) |
+|  | Qwen3.8-Flash-Next | Qwen4-35B-A3B | Qwen3.8-27B |
+|---|---|---|---|
+| Architecture id | `qwen4exp` | `qwen4exp` | `qwen35` |
+| Shape | 48 layers (36 Gated DeltaNet, 12 Qwen Sparse Attention); 512 experts, 10 routed plus 1 shared | 40 layers (30 Gated DeltaNet, 10 Qwen Sparse Attention); 256 experts, 8 routed plus 1 shared | 64 layers (48 Gated DeltaNet, 16 gated attention); dense FFN |
+| Context | 262,144 | 1,048,576 native; served at 262,144 | 262,144 |
+| Weights | Unsloth UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, converted losslessly (`.halo`) |
+| Drafting | MTP drafter, `--spec 8` | MTP head inside the quant, `--spec 8` | the GGUF's MTP layer, `--spec 8` |
+| `--kv` | int8 (measured best), fp16, k8v4, q4_0 | int8 at 262,144; k8v4/q4_0 for 1M | `q4_0` (served, `--long-context`), fp16, int8, k8v4 |
+| Status | runs, gated, served through llama-swap | runs, first light; main branch | runs, gated, served at 262,144 tokens |
+| Guide | [Flash-Next](qwen38-flash-next.md) | [Qwen4-35B-A3B](qwen4-a3b.md) | [Qwen3.8-27B](qwen38-27b.md) |
+| Precision | [Flash-Next](../precision/qwen38-flash-next.md) | pending | [Qwen3.8-27B](../precision/qwen38-27b.md) |
 
-Both paths run. The dense path is the plan of record for Qwen4-27B. The ordered work, with accept criteria, is in
-[`docs/roadmap.md`](../roadmap.md).
+All three paths run. The dense path is the plan of record for Qwen4-27B. The ordered work, with accept criteria, is
+in [`docs/roadmap.md`](../roadmap.md).
 
 DeepSeek-V4.1-Flash and the multi-GPU paths were removed with the sm_89 scope; their pages are gone. Basalt's changelog
 still records them.

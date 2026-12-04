@@ -1,0 +1,81 @@
+# Qwen4-35B-A3B (sparse)
+
+The second sparse path, and the first of the Qwen4 family after Flash-Next. Qwen4-35B-A3B is a 35B
+mixture-of-experts model with about 3B activated per token, 30 Gated DeltaNet layers and 10 Qwen Sparse
+Attention layers, and the release's own MTP drafter inside the quant.
+
+| Property | Value |
+|---|---|
+| Architecture id | `qwen4exp` |
+| Layers | 40: 30 Gated DeltaNet, 10 Qwen Sparse Attention |
+| Experts | 256 per layer, 8 routed plus 1 shared, intermediate dimension 512 |
+| Hidden size | 2,048 |
+| Context | 1,048,576 native; served at 262,144 on the 24 GB card |
+| Vocabulary | 248,320 |
+| Drafting | MTP layer, `--spec 8` (16 of 22 drafts accepted in the first run) |
+| Quant | Unsloth Dynamic v3.1 `UD-IQ4_XS` (IQ4_XS gate/up, Q4_K down, IQ4_NL engram in the second file) |
+
+## Pack
+
+The Unsloth GGUF is two files: the model and its embedded MTP head in the first, the IQ4_NL engram table in the
+second (`per_layer_token_embd.weight`, 11.5 GB). The MTP head is layer 40 (`blk.40.*`); the converter splits the
+release's three fused tensors (`attn_qkv_gate`, `hc_*_down_inject`, `ssm_beta_alpha`) by byte range and drops that
+layer, then takes the drafter from the BF16 `mtp.*` tensors of the base checkpoint.
+
+```sh
+.venv/bin/python tools/convert/mtp_fetch.py fetch --local-dir Qwen4-35B-A3B --out qwen4-mtp-bf16
+.venv/bin/python tools/convert/convert.py \
+    --gguf Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    --no-vision --compat-bf16 --mtp-source qwen4-mtp-bf16 \
+    --name Qwen4-35B-A3B --out Qwen4-35B-A3B-UD-IQ4_XS.halo
+```
+
+`--mtp-source` is the BF16 head from the base checkpoint. Without a drafter, `--drop-nextn` builds the same pack
+with no `mtp/*` sections; the engine then runs one-token windows (`--spec 0` in serve, `--spec 2` on the CLI).
+The `hc_*` matrices are widened from Q8_0 to BF16 (`--compat-bf16`), the same interim step the Flash-Next pack
+uses, and the `hc8` section carries their 8-bit copies.
+
+## Run
+
+```sh
+bin/halocline serve Qwen4-35B-A3B-UD-IQ4_XS.halo --host 127.0.0.1 --port 8099 \
+    --spec 8 --prefill auto --max-context 262144 --kv int8 \
+    --expert-profile-save /var/tmp/halocline/a3b-learned.prof
+```
+
+Placement target on the reference machine: 10,000 of the 10,240 layer/expert slots in VRAM (15.9 GiB, 98%),
+0.4 GiB in RAM, 0 on SSD. The 10,000-slot profile is `data/profiles/qwen4exp-40x256.prof`; the start finds it by
+the pack's `40x256` key. `--expert-profile-save` replaces it with a learned placement after real traffic.
+
+Context: 262,144 tokens at int8 KV. The QSA layers store 1,056 B per cell layer (10.3 KiB/token over the ten
+layers) plus the pooled indexer keys, about 3.6 GiB in all. 1M needs `--kv q4_0` or `k8v4`, fewer expert slots
+or `--kv-resident`, and is not measured yet.
+
+## What is measured
+
+First light, 2026-12-03, on the RTX 4090, greedy:
+
+| Run | Prefill | Decode |
+|---|---|---|
+| 3,000-slot profile, 1,024 cells, no drafter | 73.7 tok/s | 39.5 tok/s |
+| 10,000-slot profile, 1,024 cells, no drafter | 114.6 tok/s | 91.2 tok/s |
+| 10,000-slot profile, 8,192 cells, no drafter | 118.1 tok/s | 102.6 tok/s |
+| 10,000-slot profile, 8,192 cells, `--spec 8` | 111.2 tok/s | 155.0 tok/s |
+
+The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
+no-drafter run: `<think>The user is asking a simple factual question: "What is the capital of France?" The answer is
+Paris. I should give a direct, concise answer.` The numbers are one run each, not a benchmark; the full commands and
+gates are in `evals/2026-12-03/qwen4-a3b-first-light/`.
+
+## What is not measured
+
+- KLD and greedy identity against llama.cpp. The model runs and answers correctly; the reference gates come next.
+- 262K and 1M generation. The 262K path is the serving target and is being load-tested; 1M is a memory question.
+- Vision. The Unsloth `mmproj-BF16.gguf` exists; the pack above is `--no-vision`. The vision projector can be added
+  from the same GGUF when the image path is wanted.
+- A Q6 pack, a learned profile, and MTP depth tuning (`--spec 1..6`; depth 2 is Unsloth's default).
+
+## Not in use
+
+Multi-GPU, the peer expert tier, NVFP4 packs and the sm_120 kernels were removed with the sm_89 scope. The full
+Qwen4-27B is the next target; its shape is not public yet.

@@ -17,10 +17,17 @@ namespace {
 constexpr const char* kPrefix = "qwen4exp.";
 
 class Adapter final : public model::ModelAdapter {
+    mutable std::string name_{"Qwen3.8-Flash-Next"};
+
 public:
     const char* arch() const override { return "qwen4exp"; }
 
-    std::string validate(const GgufFile& g) const override { return validate_meta(g); }
+    std::string validate(const GgufFile& g) const override {
+        core::ModelGeometry geom;
+        if (read_geometry(g, geom).empty())
+            name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : "Qwen3.8-Flash-Next";
+        return validate_meta(g);
+    }
 
     model::ModelDesc describe(const GgufFile& g) const override { return describe_meta(g); }
 
@@ -36,7 +43,7 @@ public:
     const char* quality_flags() const override { return "--spec 5 --adapt-swaps 0 --resident-experts"; }
     int quality_window() const override { return 0; }
 
-    const char* model_name() const override { return "Qwen3.8-Flash-Next"; }
+    const char* model_name() const override { return name_.c_str(); }
 
     std::vector<model::SideTableSpec> side_tables(const model::ModelDesc&) const override {
         return {{model::SideTableSpec::Kind::Ple, "per_layer_token_embd.weight", 0, 0}};
