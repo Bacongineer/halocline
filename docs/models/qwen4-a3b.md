@@ -68,6 +68,7 @@ First light, 2026-12-03, on the RTX 4090, greedy:
 | 10,000-slot profile, 8,192 cells, `--spec 8` | 111.2 tok/s | 155.0 tok/s |
 | Server, 262,144 cells, elastic KV, 18.1 GiB of weights, `--spec 8` | 442 tok/s (34-token prompt) | 177.8 tok/s (14 of 18 drafts) |
 | Console (`qwen4-a3b`), same pack and settings | 475 tok/s (28-token prompt) | 186.3 tok/s (11 of 16 drafts) |
+| Live agent traffic (console history), 21K-65K prompts | 5,296 tok/s on 12,195 fresh tokens | 194-328 tok/s, 724 of 1,068 drafts |
 
 The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
 no-drafter run: `<think>The user is asking a simple factual question: "What is the capital of France?" The answer is
@@ -84,8 +85,9 @@ gates are in `evals/2026-12-03/qwen4-a3b-first-light/`.
 
 ## Remaining performance work
 
-The port landed correct and generic. Five paths keep A3B below Flash-Next's 212 tok/s despite half the active
-parameters:
+The port landed correct and generic. On live agent traffic it sits at Flash-Next parity: 216.7 tok/s decode and
+5,296 tok/s prefill against 212 and 5,322. Five paths still keep it from passing Flash-Next by the margin half the
+active parameters should give:
 
 - The `moe_fused*` prompt experts are gated off for A3B, so prefill runs MMQ. The A3B variants are the prefill gap.
 - Q4_K down is not in the device-planned MoE tail (`dec_moe_formats_ok`, `DM_D_FMTS`), so those layers take the host

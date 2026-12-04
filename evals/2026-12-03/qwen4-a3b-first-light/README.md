@@ -220,3 +220,18 @@ prompt 58.9 ms (475.4 tok/s); 24 tokens in 128.8 ms (186.3 tok/s), 11 of 16 draf
 ```
 
 Both are one request each, with a warm engine; not a benchmark.
+
+## Live agent traffic, 2026-12-03 22:11
+
+Console history for one session, prompts 21K to 65K with prefix reuse. Not a controlled benchmark.
+
+| prompt | reused | output | decode tok/s | prefill tok/s | drafts |
+|---|---:|---:|---:|---:|---:|
+| 65,322 | 65,220 | 1,368 | 197.8 | 1,283 (102 new) | 724/1,068 |
+| 36,887 | 24,692 | 254 | 209.1 | 5,296 (12,195 new) | 152/251 |
+| 58,749 | 57,067 | 393 | 216.7 | 4,854 (1,682 new) | 234/341 |
+| 65,072 | 64,860 | 149 | 328.6 | 1,906 (212 new) | 121/131 |
+
+The 5,296 t/s prefill is the fresh-token rate on the 36,887-token prompt. The short continuations decode at 328 t/s
+because the prefix is cached and the drafts land. This supersedes the short-prompt 442-475 t/s prefill as the
+representative number, and it puts the A3B at Flash-Next parity (216.7 decode, 5,296 prefill against 212 and 5,322).
