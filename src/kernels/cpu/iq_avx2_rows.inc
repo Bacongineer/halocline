@@ -86,7 +86,7 @@ inline float hsum8(__m256 v) {
 // or the single AVX-VNNI instruction that is exactly that (no saturation in either).
 inline __m256i iq_acc(__m256i acc, __m256i prod16, __m256i scale16) {
 #if HALO_IQ_VNNI
-    return _mm256_dpwssd_avx_epi32(acc, prod16, scale16);
+    return HALO_IQ_DPWSSD(acc, prod16, scale16);
 #else
     return _mm256_add_epi32(acc, _mm256_madd_epi16(prod16, scale16));
 #endif
@@ -96,7 +96,7 @@ inline __m256i iq_acc(__m256i acc, __m256i prod16, __m256i scale16) {
 // the operands used here).
 inline __m256i iq_dot4(__m256i u8, __m256i s8) {
 #if HALO_IQ_VNNI
-    return _mm256_dpbusd_avx_epi32(_mm256_setzero_si256(), u8, s8);
+    return HALO_IQ_DPBUSD(_mm256_setzero_si256(), u8, s8);
 #else
     return _mm256_madd_epi16(_mm256_maddubs_epi16(u8, s8), _mm256_set1_epi16(1));
 #endif
@@ -629,7 +629,7 @@ inline void iq4nl_pass(const uint8_t* row0, size_t row_bytes, int nb, const bloc
             const __m256 dx = _mm256_broadcastss_ps(_mm_cvtph_ps(_mm_loadl_epi64((const __m128i*) blk)));
 #if HALO_IQ_VNNI
             for (int t = 0; t < NT; ++t) {
-                const __m256i p = _mm256_dpbusd_avx_epi32(seed[t * iq4nl_max_blocks + ib], q4, q8[t]);
+                const __m256i p = HALO_IQ_DPBUSD(seed[t * iq4nl_max_blocks + ib], q4, q8[t]);
                 acc[i][t] = _mm256_fmadd_ps(_mm256_mul_ps(dx, dyv[t]), _mm256_cvtepi32_ps(p), acc[i][t]);
             }
 #else
@@ -663,7 +663,7 @@ void iq4nl_rows(const uint8_t* w, size_t row_bytes, int n, const block_q8_0* con
 #if HALO_IQ_VNNI
             const __m256i q8 = _mm256_loadu_si256((const __m256i*) y[t][ib].qs);
             seed[t * iq4nl_max_blocks + ib] =
-                _mm256_sub_epi32(_mm256_setzero_si256(), _mm256_dpbusd_avx_epi32(_mm256_setzero_si256(), bias, q8));
+                _mm256_sub_epi32(_mm256_setzero_si256(), HALO_IQ_DPBUSD(_mm256_setzero_si256(), bias, q8));
 #endif
         }
     const uint8_t* pf = (const uint8_t*) ((uintptr_t) (w + (size_t) r0 * row_bytes + prefetch_ahead) & ~(uintptr_t) 63);
@@ -674,6 +674,7 @@ void iq4nl_rows(const uint8_t* w, size_t row_bytes, int n, const block_q8_0* con
 
 }  // namespace
 
+#ifndef HALO_IQ_DOWN_ONLY
 void HALO_IQ_EXPORT(iq256_gu_rows)(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
                    float* const* ff, int r0, int r1) {
     HALO_IQ_EXPORT(iq256_gu_rows_mode)(rows_mode(), type, blob, gu_row, up_off, n, act, nt, ff, r0, r1);
@@ -717,6 +718,8 @@ void HALO_IQ_EXPORT(iq256_rows_mode)(int mode, int type, const uint8_t* w, size_
         default: break;
     }
 }
+
+#endif
 
 void HALO_IQ_EXPORT(iq4nl256_down_rows)(const uint8_t* w, size_t row_bytes, int n, const void* const* hq, int nt, float* const* out,
                         int r0, int r1) {

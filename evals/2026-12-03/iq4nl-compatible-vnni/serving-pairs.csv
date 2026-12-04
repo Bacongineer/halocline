@@ -1,0 +1,17 @@
+launch,depth,repeat,combined_http_tokens_per_second
+control-a,typical,1,177.96431176965035
+control-a,typical,2,176.17075092642628
+control-a,near-limit,1,119.8321738948869
+control-a,near-limit,2,122.8073426549034
+candidate-a,typical,1,177.93778629545193
+candidate-a,typical,2,175.54693943773245
+candidate-a,near-limit,1,126.54733312718832
+candidate-a,near-limit,2,124.70639911373938
+candidate-b,typical,1,176.02938630376656
+candidate-b,typical,2,173.27098747940886
+candidate-b,near-limit,1,121.53069777690654
+candidate-b,near-limit,2,121.73710626585623
+control-b,typical,1,177.2101538203066
+control-b,typical,2,180.02678370520155
+control-b,near-limit,1,119.83192100406876
+control-b,near-limit,2,117.38368222348497

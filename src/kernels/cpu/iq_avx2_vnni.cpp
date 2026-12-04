@@ -16,6 +16,8 @@
 #include <cstring>
 
 #define HALO_IQ_VNNI 1
+#define HALO_IQ_DPBUSD _mm256_dpbusd_avx_epi32
+#define HALO_IQ_DPWSSD _mm256_dpwssd_avx_epi32
 #define HALO_IQ_BMI2 1
 #define HALO_IQ_EXPORT(name) name##_vnni
 #include "iq_avx2_rows.inc"
