@@ -215,24 +215,20 @@ private:
     std::vector<double> heat{};
     Clock::time_point profile_saved_at{};
     cudaStream_t adapt_stream{};
-    // swaps in flight - (residency index, slot) admitted when adapt_ev has completed
-    std::vector<std::pair<int32_t, int32_t>> pending{};
     cudaEvent_t adapt_ev{};
-    std::vector<std::pair<int32_t, int32_t>> pending_spare{};   // the RAM places the incoming experts free once resident
     // the VRAM tier follows the conversation
     // the count at which a CPU-tier expert routed about once lately takes a slot the round leaves unused
     static constexpr float once_bar = 1.0f;
     // at most this many of them a round: more copies cost the CPU tier host memory bandwidth on routing that rarely
     // comes back (JSON output)
     static constexpr size_t kOnceSwaps = 16;
-    // the round's swaps, best first: the most-routed missing experts against the least-routed resident ones, per
-    // layer, or over all layers (`across`: the incoming expert takes a slot of the outgoing one's layer `lout`)
+    // The round's swaps, best first, across layers with equal expert blob sizes.
+    // Keep Swap and the ranking declarations in sync with tests/program/placement_rank_test.cpp.
+    // That CPU-only test cannot include this header because this header includes CUDA headers.
     struct Swap { float gain; int32_t layer, in, out, lout; };
     std::vector<int32_t> prof_rank{};
-    bool adapt_fast{};
     float fast_decay{};
     struct XSwap { int32_t layer, in, out, lout, slot; uint64_t off; bool xchg; };
-    bool xq_across{};
     std::vector<XSwap> xq{};
     int xq_stage{};
     bool xq_saturated{};
@@ -317,10 +313,8 @@ private:
     bool checkpoint_at(int64_t L, bool defer = false,
                        ConvCheckpoint::Source source = ConvCheckpoint::kPeriodic);
     void res_upload();
-    void apply_pending(bool wait, bool exchanges = true);
-    void rank_swaps(std::vector<Swap>& swaps, bool across);
+    void rank_swaps(std::vector<Swap>& swaps);
     void rank_once(std::vector<Swap>& swaps, size_t room);
-    bool adapt();
     void xq_settle();
     bool xq_round(std::vector<Swap>* ranked = nullptr);
     bool xq_advance(bool wait);

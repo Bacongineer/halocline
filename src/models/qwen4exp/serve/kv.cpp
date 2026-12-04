@@ -124,7 +124,6 @@ bool QfnRuntime::move_routed_below(int64_t first, const char* why, std::string& 
 
 bool QfnRuntime::kv_drain(std::string& e) {
     if (!ver.wait_commit(e)) return false;
-    apply_pending(true);
     if (!xq_drain()) { e = "elastic KV: an adaptive swap failed"; return false; }
     for (const PfPart& p : pf_parts)
         if (!p.lent.empty()) { e = "elastic KV: a prompt's loan is still out"; return false; }

@@ -83,7 +83,7 @@ public:
     void mark_loop_end() { halo::core::decode_gaps().mark(17); }
     void shed_low() { runtime_.shed_if_low(); }
     void stamp_loop_end() { halo::core::decode_events().stamp(2); }
-    void decode_end();
+    void decode_end() {}
 
 private:
     QfnRuntime& runtime_;
@@ -148,12 +148,7 @@ private:
     uint64_t file_bytes0{};
     int64_t decode_look0{};
     int64_t offload0{};
-    int adapt_age{};
-    bool applied_early{};
-    JobRunner apply_thr{};
     JobRunner adapt_thr{};
-    bool copy_live{};
-    bool copy_done{};
     struct TkStep { int n = 0; int32_t id[4] = {}; float p[4] = {}; };
     TkStep tk_prev[16]{};
     bool tk_valid{};

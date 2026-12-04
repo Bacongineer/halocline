@@ -75,11 +75,6 @@ void QfnRequest::decode_stats_begin() {
     file_bytes0 = runtime_.src.file_read_bytes();
     decode_look0 = runtime_.drive.d.cache_hits + runtime_.drive.d.cache_admitted + runtime_.drive.d.cache_refused;
     offload0 = runtime_.drive.d.offload_entries;
-    adapt_age = 2;   // loop tops since the last adaptive round
-    applied_early = false;
-
-    copy_live = false;
-    copy_done = false;   // exchanges applied early whose RAM copies are under way
     draft_log = draft_log_file();
     if (draft_log != nullptr) {
         std::fprintf(draft_log, "R temp=%g S=%d\n", (double) req_temperature, runtime_.S_mtp);
@@ -115,26 +110,10 @@ inline int QfnRequest::before_window(int T, int64_t) {
         runtime_.drive.d.layers = 0;
         runtime_.drive.d.experts = 0;
         runtime_.drive.d.failed = false;
-        // the previous adapt round's copies land first: with a non-blocking query, whether a swapped-in expert
-        // ran on the GPU or the CPU (they round differently) would depend on the copy's timing
         halo::core::decode_gaps().mark(17);
-        // an adaptive round's swaps land before the second window after it (a fixed window, so reproducible),
-        // applied beside the draft before it (apply_thr) when their copies are done
-        if (apply_thr.joinable()) apply_thr.join();
-        if (copy_live && copy_done) {   // the RAM copies are done: their bookkeeping, between windows
-            halo::core::decode_events().tag(1u << 3);
-            runtime_.src.commit_exchanges();
-            copy_live = false;
-        }
-        ++adapt_age;
-        if (adapt_age >= 2 && !(applied_early && adapt_age == 2)) {
-            if (!runtime_.pending.empty()) halo::core::decode_events().tag(1u << 1);
-            runtime_.apply_pending(true);
-        }
         // the elastic KV: the next window's cells backed before it runs (between windows, rare)
         if (runtime_.kv_floor > 0 && p + T + 64 > halo::core::session_kv_cells(*runtime_.rsp)) {
             if (adapt_thr.joinable()) adapt_thr.join();
-            if (copy_live) { runtime_.src.commit_exchanges(); copy_live = false; }   // as at the request's end
             if (!runtime_.kv_fit(*runtime_.rsp, p + runtime_.kKvGrowCells, runtime_.err, true, p + runtime_.kKvWindowCells)) {
                 if (runtime_.kv_short) {
                     kv_stop = runtime_.err;
@@ -148,85 +127,49 @@ inline int QfnRequest::before_window(int T, int64_t) {
 }
 
 inline void QfnRequest::spawn_adapt(bool early) {
-        
-            if (runtime_.adapt_fast) {   // a round, or the next step of the one in flight, beside the draft
-                if (!do_adapt && runtime_.xq_stage == 0) return;
-                if (do_adapt) adapt_age = 0;
-                halo::core::decode_events().tag(1u << 0);
-                halo::core::decode_events().tag(1u << (6 + runtime_.xq_stage));
-                adapt_early = early;
-                adapt_thr.run([&, early] {
-                    auto ms = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
-                    const auto ta = Clock::now();
-                    halo::core::decode_events().stamp(8);
-                    std::vector<QfnRuntime::Swap> ranked;
-                    const bool pre = early && runtime_.xq_stage == 0;
-                    if (pre) runtime_.rank_swaps(ranked, runtime_.xq_across);
-                    const double ms_pre = ms(ta);
-                    halo::core::SpinWait spin;
-                    while (early && adapt_go.load(std::memory_order_acquire) == 0) spin();
-                    if (early && adapt_go.load(std::memory_order_acquire) != 1) return;
-                    const auto tb = Clock::now();
-                    adapt_ok = runtime_.xq_stage != 0 ? runtime_.xq_advance(false) : runtime_.xq_round(pre ? &ranked : nullptr);
-                    halo::core::decode_events().stamp(6);
-                    std::string perr;
-                    if (adapt_ok && !runtime_.ver.dm_presync(perr)) halo::log::warn("halo serve", "%s", perr.c_str());
-                    halo::core::decode_events().stamp(7);
-                    halo::core::decode_gaps().hms[20] += ms_pre + ms(tb);
-                });
-                return;
-            }
-            if (!do_adapt) return;
-            adapt_age = 0;
-            adapt_thr.run([&] {
-                const auto ta = Clock::now();
-                adapt_ok = runtime_.adapt();
-                if (adapt_ok) {   // the evictions' residency, uploaded beside the draft
-                    std::string perr;
-                    if (!runtime_.ver.dm_presync(perr)) halo::log::warn("halo serve", "%s", perr.c_str());
-                }
-                halo::core::decode_gaps().hms[20] += std::chrono::duration<double, std::milli>(Clock::now() - ta).count();
-            });
-        }
+    // A round, or its next copy step, runs beside the draft.
+    if (!do_adapt && runtime_.xq_stage == 0) return;
+    halo::core::decode_events().tag(1u << 0);
+    halo::core::decode_events().tag(1u << (6 + runtime_.xq_stage));
+    adapt_early = early;
+    adapt_thr.run([&, early] {
+        auto ms = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+        const auto ta = Clock::now();
+        halo::core::decode_events().stamp(8);
+        std::vector<QfnRuntime::Swap> ranked;
+        const bool pre = early && runtime_.xq_stage == 0;
+        if (pre) runtime_.rank_swaps(ranked);
+        const double ms_pre = ms(ta);
+        halo::core::SpinWait spin;
+        while (early && adapt_go.load(std::memory_order_acquire) == 0) spin();
+        if (early && adapt_go.load(std::memory_order_acquire) != 1) return;
+        const auto tb = Clock::now();
+        adapt_ok = runtime_.xq_stage != 0 ? runtime_.xq_advance(false) : runtime_.xq_round(pre ? &ranked : nullptr);
+        halo::core::decode_events().stamp(6);
+        std::string perr;
+        if (adapt_ok && !runtime_.ver.dm_presync(perr)) halo::log::warn("halo serve", "%s", perr.c_str());
+        halo::core::decode_events().stamp(7);
+        halo::core::decode_gaps().hms[20] += ms_pre + ms(tb);
+    });
+}
 
 inline void QfnRequest::tier_before(int T, int e0, bool from_sfx) {
-        // the window's adaptive step, decided before it runs (the window changes none of its inputs)
-        adapt_ok = true;
-        do_adapt = !runtime_.drive.d.usage.empty() && ((runtime_.rounds + 1) % runtime_.o.adapt_every) == 0 &&
-                              (runtime_.adapt_fast ? runtime_.xq_stage == 0
-                                          : (runtime_.pending.empty() && !copy_live && !runtime_.src.exchanges_staged()));
+    // Decide the adaptive step before the window changes its routing counts.
+    adapt_ok = true;
+    do_adapt = !runtime_.drive.d.usage.empty() && ((runtime_.rounds + 1) % runtime_.o.adapt_every) == 0 &&
+               runtime_.xq_stage == 0;
     adapt_early = false;
     adapt_go.store(0, std::memory_order_relaxed);   // 1 go, 2 dropped (the window failed)
     (void) T;
     (void) e0;
     (void) from_sfx;
-        // the plain rounds copy into the slots at once, so they start after the window
-        if (runtime_.adapt_fast) cv->set_served_hook([this] { spawn_adapt(true); });
+    cv->set_served_hook([this] { spawn_adapt(true); });
 }
 
 inline void QfnRequest::tier_after_commit() {
-        
-            if (adapt_early) adapt_go.store(1, std::memory_order_release);
-            else spawn_adapt(false);
-            // the swaps' residency at the next window, then their RAM copies a share per draft
-            applied_early = adapt_age == 1 && !do_adapt && !runtime_.pending.empty();
-            if (applied_early || copy_live) {
-                const bool boundary = applied_early, copies = applied_early || copy_live;
-                if (copies) {
-                    copy_live = true;
-                    copy_done = false;
-                }
-                halo::core::decode_events().tag(1u << 2);
-                apply_thr.run([&, boundary, copies] {
-                    if (boundary) {
-                        runtime_.apply_pending(true, false);
-                        std::string perr;
-                        if (!runtime_.ver.dm_presync(perr)) halo::log::warn("halo serve", "%s", perr.c_str());
-                    }
-                    if (copies) copy_done = !runtime_.src.exchanges_staged() || runtime_.src.copy_exchanges(8ull << 20);
-                });
-            }
-        }
+    if (adapt_early) adapt_go.store(1, std::memory_order_release);
+    else spawn_adapt(false);
+}
 
 inline void QfnRequest::tier_finish() {
     int wait = 0;
@@ -366,12 +309,6 @@ inline void QfnRequest::window_timing(int T, int a, bool from_sfx, Clock::time_p
                 std::fputc('\n', draft_log);
             }
         }
-}
-
-void QfnRequest::decode_end() {
-    if (apply_thr.joinable()) apply_thr.join();
-    if (copy_live) runtime_.src.commit_exchanges();   // swaps applied early: the rest of their copies
-    copy_live = false;
 }
 
 Flow QfnRequest::decode() { return decode_loop(*this); }

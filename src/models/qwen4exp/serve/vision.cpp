@@ -140,7 +140,6 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     std::string e;
     if (ba_job) { ba_thr.join(); ba_job = false; }
     if (!ver.wait_commit(e)) { reply_err(e); return; }
-    apply_pending(true);
     if (!xq_drain()) { reply_err("an adaptive swap failed"); return; }
     if (cudaDeviceSynchronize() != cudaSuccess) { reply_err(std::string("device: ") + cudaGetErrorString(cudaGetLastError())); return; }
     PfPart& p = pf_parts[0];

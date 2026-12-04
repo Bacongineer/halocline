@@ -10,7 +10,6 @@ void QfnRuntime::save_profile(const char* why) {
     if (heat.empty()) return;
     std::vector<uint8_t> resident(host_res.size(), 0);
     for (size_t i = 0; i < host_res.size(); ++i) resident[i] = host_res[i] >= 0;
-    for (const auto& p : pending) resident[(size_t) p.first] = 1;
     std::string e;
     const auto ranked = halo::core::rank_learned_profile(g.n_layers, g.n_expert, resident, heat,
                                                            profile_loaded);
@@ -29,7 +28,7 @@ void QfnRuntime::save_profile(const char* why) {
 // are copied, in rounds of as many as the RAM copy has free places for.
 bool QfnRuntime::probe_adapt(const std::string& cmd, std::string& e) {
     const auto t0 = Clock::now();
-    if (drive.d.usage.empty() || !adapt_fast || host_res.empty()) {
+    if (drive.d.usage.empty() || host_res.empty()) {
         e = "PROBE adapt: needs the adaptive tier on the main card (--adapt-every and --adapt-swaps above 0, "
             "no layer split)";
         return false;
@@ -94,7 +93,6 @@ bool QfnRuntime::probe_adapt(const std::string& cmd, std::string& e) {
         }
     }
     if (!ver.wait_commit(e)) return false;
-    apply_pending(true);
     if (!xq_drain()) { e = "PROBE adapt: an adaptive swap failed"; return false; }
     if (cudaDeviceSynchronize() != cudaSuccess) {
         e = std::string("PROBE adapt: ") + cudaGetErrorString(cudaGetLastError());

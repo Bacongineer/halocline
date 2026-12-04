@@ -96,7 +96,7 @@ void QfnRequest::report_request(const DoneCounts& dc) {
     report_expert_counts(dc);
     // the adaptive swaps this request queued: the resident RAM line's exchanges count only swaps through the
     // exchange buffers, not those whose evicted expert takes a free place in the RAM copy
-    if (runtime_.adapt_fast && !runtime_.drive.d.usage.empty())
+    if (!runtime_.drive.d.usage.empty())
         halo::log::info("halo serve", "adaptive swaps: %lld into the VRAM tier this request, %lld deferred "
                           "(no free RAM place)", (long long) (runtime_.xq_swapped - swapped0),
                           (long long) (runtime_.xq_noplace - noplace0));

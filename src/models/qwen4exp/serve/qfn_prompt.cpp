@@ -10,7 +10,6 @@ bool QfnRequest::prompt_begin() {
     batch_fatal = false;
     il_parts = 0;   // the slots' windows run between this prompt's chunks
     il_ms = 0;
-    runtime_.apply_pending(true);
     return runtime_.xq_drain();
 }
 
