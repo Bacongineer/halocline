@@ -185,7 +185,6 @@ bool QfnRuntime::batch_step() {
     drive.d.layers = 0;
     drive.d.experts = 0;
     drive.d.failed = false;
-    if (!ov_active) apply_pending(false);
     if (batch_adapt && !ov_active) {
         // the tier follows what all the slots' rows route: a round every --adapt-every windows.  Its steps
         // are taken once their copies are done; the copies out of the RAM tier (which may read the experts
@@ -462,7 +461,7 @@ int QfnRuntime::init_batch() {
     logit_hash = halo::core::exp_flag("concur9_logit_hash", 0) != 0;
 
     // adaptive tier rounds in the batch windows (routing counts from every row of every slot)
-    batch_adapt = adapt_fast && !drive.d.usage.empty();
+    batch_adapt = !drive.d.usage.empty();
     ba_win = 0;
     ba_swaps = 0;
     ba_rounds = 0;

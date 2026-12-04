@@ -26,7 +26,7 @@ struct QfnRuntime {
     struct Swap { float gain; int32_t layer, in, out, lout; };
     std::vector<int32_t> host_res, prof_rank;
     float once_bar = 0.5f;
-    void rank_swaps(std::vector<Swap>& swaps, bool across);
+    void rank_swaps(std::vector<Swap>& swaps);
     void rank_once(std::vector<Swap>& swaps, size_t room);
 };
 #include "rank_swaps.inc"
@@ -61,7 +61,7 @@ int main() {
     runtime.prof_rank = {0, 1, 2, 3, 4, 5, 6, 7};
     runtime.drive.d.usage = {0.1f, 1.6f, 0.2f, 9.f, 8.f, 5.f, 6.f, 2.f};
     std::vector<Runtime::Swap> swaps;
-    runtime.rank_swaps(swaps, true);
+    runtime.rank_swaps(swaps);
     if (!valid(runtime, swaps, 1.5f)) return 1;
     if (std::none_of(swaps.begin(), swaps.end(), [](const auto& swap) {
             return swap.layer == 2 && swap.lout == 0;
@@ -100,10 +100,10 @@ int main() {
             runtime.drive.d.usage[i] = static_cast<float>(random() % 100) / 4.f;
         }
         swaps.clear();
-        runtime.rank_swaps(swaps, true);
+        runtime.rank_swaps(swaps);
         if (!valid(runtime, swaps, 1.5f)) return 1;
         const auto first = swaps;
-        runtime.rank_swaps(swaps, true);
+        runtime.rank_swaps(swaps);
         if (swaps.size() != first.size()) return 1;
         for (size_t i = 0; i < swaps.size(); ++i) {
             const auto& a = swaps[i];
@@ -115,9 +115,6 @@ int main() {
         const size_t primary = swaps.size();
         runtime.rank_once(swaps, room);
         if (swaps.size() > primary + room || !valid(runtime, swaps, runtime.once_bar)) return 1;
-        runtime.rank_swaps(swaps, false);
-        if (!valid(runtime, swaps, 1.5f)) return 1;
-        for (const auto& swap : swaps) if (swap.layer != swap.lout) return 1;
     }
     std::printf("placement_rank_test: mixed sizes, shared budget, zero room, determinism, 160 layouts passed\n");
     return 0;

@@ -30,105 +30,12 @@ void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_
     for (size_t i = 0; i < hist.size(); ++i) usage[i] = usage[i] * kSeedKeep + (allow[i] ? scale * (float) hist[i] : 0.0f);
 }
 
-// The same with free places of the RAM copy instead of exchange buffers (see FileExpertSource::set_spares): each
-// evicted expert's slot is copied into a free place, which becomes its home once the copies have landed.  A swap with
-// no free place waits for a later round.  `released` gets the (layer, in) pairs whose places are free once the incoming
-// experts are resident on the GPU.
-template <class Swap, class CopyBack, class Wait>
-bool resident_spare_swaps(halo::core::FileExpertSource& src, const std::vector<int32_t>& host_res, int64_t n_expert,
-                          std::vector<Swap>& swaps, CopyBack&& copy_back, Wait&& wait,
-                          std::vector<std::pair<int32_t, int32_t>>& released) {
-    if (!src.complement_ready() || swaps.empty()) return true;
-    struct Home { int32_t layer, out; uint64_t off; };
-    std::vector<Home> homes;
-    std::vector<Swap> kept;
-    kept.reserve(swaps.size());
-    for (const Swap& s : swaps) {
-        if (!src.has_resident(s.layer, s.in) || src.has_resident(s.layer, s.out)) { kept.push_back(s); continue; }
-        const int32_t slot = host_res[(size_t) s.layer * (size_t) n_expert + (size_t) s.out];
-        if (slot < 0) continue;
-        uint64_t off = 0;
-        uint8_t* dst = src.spare_take(s.layer, off);
-        if (dst == nullptr) continue;
-        if (!copy_back(s.layer, slot, dst)) {
-            src.spare_return(s.layer, off);
-            return false;
-        }
-        homes.push_back({s.layer, s.out, off});
-        released.emplace_back(s.layer, s.in);
-        kept.push_back(s);
-    }
-    if (!homes.empty()) {
-        if (!wait()) return false;
-        for (const Home& h : homes)
-            if (!src.spare_land(h.layer, h.out, h.off)) return false;
-    }
-    swaps.swap(kept);
-    return true;
-}
-
 void QfnRuntime::res_upload() {
     if (d_res != nullptr)
         res_put(d_res);
 }
 
-void QfnRuntime::apply_pending(bool wait, bool exchanges) {
-    if (pending.empty()) return;
-    if (wait) cudaEventSynchronize(adapt_ev);
-    else if (cudaEventQuery(adapt_ev) != cudaSuccess) return;
-    if (exchanges) src.commit_exchanges();   // the resident RAM mode: the evicted experts take their places in RAM
-    for (const auto& [i, slot] : pending) {
-        host_res[(size_t) i] = slot;
-        srcp->release((int64_t) i / g.n_expert, (int64_t) i % g.n_expert);   // in VRAM now: RAM not needed
-    }
-    for (const auto& [l, e] : pending_spare) src.spare_release(l, e);
-    pending_spare.clear();
-    pending.clear();
-    res_upload();
-}
-
 #include "rank_swaps.inc"
-
-bool QfnRuntime::adapt() {
-    if (!pending.empty()) return true;   // the previous swaps are still in flight
-    std::vector<Swap> swaps;
-    rank_swaps(swaps, false);
-    if ((int) swaps.size() > o.adapt_swaps) swaps.resize((size_t) o.adapt_swaps);
-    bool staged = false;   // the adapt stream holds copies back
-    const auto copy_back = [&](int32_t layer, int32_t slot, uint8_t* dst) -> bool {
-        staged = true;
-        return cudaMemcpyAsync(dst, xcache.device_slot(slot), (size_t) halo::kernels::cpu::expert_layout().blob_bytes(layer),
-                               cudaMemcpyDeviceToHost, adapt_stream) == cudaSuccess;
-    };
-    const auto wait_copies = [&]() -> bool {
-        return !staged || cudaStreamSynchronize(adapt_stream) == cudaSuccess;
-    };
-    if (!resident_spare_swaps(src, host_res, g.n_expert, swaps, copy_back, wait_copies, pending_spare)) return false;
-    bool main_live = false;
-    for (const Swap& s : swaps) {
-        const size_t in = (size_t) s.layer * g.n_expert + s.in, out = (size_t) s.layer * g.n_expert + s.out;
-        const int32_t slot = host_res[out];
-        const uint8_t* b = srcp->blob(s.layer, s.in);
-        if (slot < 0 || b == nullptr ||
-            cudaMemcpyAsync(xcache.device_slot(slot), b, (size_t) halo::kernels::cpu::expert_layout().blob_bytes(s.layer),
-                            cudaMemcpyHostToDevice, adapt_stream) != cudaSuccess) {
-            halo::log::error("halo serve", "adaptive swap copy failed (layer %d, slot %d): %s",
-                         (int) s.layer, (int) slot, cudaGetErrorString(cudaGetLastError()));
-            return false;
-        }
-        main_live = true;
-        host_res[out] = halo::core::kNotResident;   // evicted now: the CPU computes it meanwhile
-        srcp->prefetch(s.layer, s.out);   // a file-backed arena released its pages: read them back ahead
-        pending.emplace_back((int32_t) in, slot);      // resident once the copy has landed
-    }
-    if (!swaps.empty()) cudaEventRecord(adapt_ev, adapt_stream);
-    (void) main_live;
-    // the routing counted since the start (each count adds up to 1 / (1 - --adapt-decay) over its decays: the
-    // sum is proportional to the routing itself) - only with --expert-profile-save, else `heat` is empty
-    for (size_t i = 0; i < heat.size(); ++i) heat[i] += (double) drive.d.usage[i];
-    for (float& v : drive.d.usage) v *= o.adapt_decay;
-    return true;
-}
 
 void QfnRuntime::xq_settle() {
     if (!xq_unsettled) return;
@@ -144,7 +51,7 @@ bool QfnRuntime::xq_round(std::vector<Swap>* ranked) {
     xq_settle();
     std::vector<Swap> swaps;
     if (ranked != nullptr) swaps.swap(*ranked);
-    else rank_swaps(swaps, xq_across);
+    else rank_swaps(swaps);
     const size_t n_ranked = swaps.size();
     // the base share goes first, then a saturated pipeline's extra swaps
     const size_t base = (size_t) o.adapt_swaps;
@@ -152,7 +59,7 @@ bool QfnRuntime::xq_round(std::vector<Swap>* ranked) {
     xq_saturated = n_ranked >= base * (size_t) kSatRatio;
     if (swaps.size() > cap) swaps.resize(cap);
     // a round with base share to spare spends it on experts routed about once lately
-    if (xq_across && swaps.size() < base) rank_once(swaps, std::min(base - swaps.size(), kOnceSwaps));
+    if (swaps.size() < base) rank_once(swaps, std::min(base - swaps.size(), kOnceSwaps));
     xq.clear();
     size_t n_noplace = 0;
     const auto& lay = halo::kernels::cpu::expert_layout();
@@ -330,14 +237,9 @@ int QfnRuntime::init_tiers() {
     // theirs, the CPU computes them, and the incoming experts are copied into the slots.  (3) The incoming experts
     // are resident and their RAM places free.  Step (2) waits for the eviction copies; at step (3) the next
     // window's gate/up launches wait for their own layer's incoming copies (the landed words below), so the loop
-    // does not, and where an expert runs depends only on the window count, as with the plain rounds.
-    adapt_fast = true;
-    // Its rounds come every --adapt-every windows, so the counts decay less per round than the plain default
-    // (--adapt-decay when given, else 0.85): the routing counts stay large enough for the thresholds.
+    // does not, and where an expert runs depends only on the window count.
+    // Rounds come every --adapt-every windows. The default decay keeps counts large enough for the ranking thresholds.
     fast_decay = o.adapt_decay_set ? o.adapt_decay : 0.85f;   // PROBE adapt sets it
-
-    // Rank across layers only within groups whose expert blobs fit the same slots.
-    xq_across = true;
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots
     xq_saturated = false;   // the last round had at least kSatRatio times --adapt-swaps misses to swap

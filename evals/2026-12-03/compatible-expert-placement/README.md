@@ -32,6 +32,13 @@ Timed intervals reported zero direct reclaim and zero memory-limit events.
 Both implementations had equal post-prime cache capacities, but adaptive expert tables could differ.
 The result does not establish broad language-quality equivalence.
 
+### Quality-gate limitation (2026-12-03)
+
+The pinned greedy-identity gate is unavailable for this mixed-format pack.
+`PROBE adapt profile=...` refuses mixed blob sizes with `PROBE adapt: profile= needs one blob size`.
+The 32 timed replies and 16 seeded functional checks above are the practical output checks for this run.
+They do not replace a pinned identity gate or a KLD comparison.
+
 ## Reproduce
 
 Use the same pack, routing profile, CPU allocation, power limit, and server options for both builds.
