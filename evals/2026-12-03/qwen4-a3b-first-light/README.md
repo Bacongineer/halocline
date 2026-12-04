@@ -133,3 +133,59 @@ run; the point is that the model's speed on this card is a placement question, n
   run the host plan and the CPU/MMVQ path.
 - The 40x256 expert profile is generated (the first 3,000 pairs in layer-major order), not a shipped placement.
 - No vision, no Q6 pack, no 262K/1M run.
+
+## MTP drafter and 262K (the integrated tree)
+
+The drafter port (`qwen4exp: the Q2_0 grouped expert built per shape`, `the drafter routes top-K`, `the draft layer
+loads at the pack's geometry`) and the serving fixes were merged and built (277 targets). Same real pack, 10,000-slot
+profile, greedy.
+
+```
+bin/halocline --model q4-a3b-real.halo \
+  --tokens 248045,846,198,3710,369,279,6511,314,9338,30,248046,198,248045,74455,198 \
+  --max-new 32 --max-context 8192 --spec 8 --prefill 16 \
+  --expert-profile qwen4exp-40x256-10k.prof
+```
+
+```
+speculation              16 rounds of 8, drafts accepted 16 of 22 (0.727), 2.00 tokens per round
+mtp                      1.889 ms/round drafting (15 rounds), MTP prompt 6.3 ms, 281 MiB of VRAM
+output  : 248068 760 1156 369 9859 264 4145 57879 3296 25 328 3710 369 279 6511 314 9338 7285 561 4087 369 11751 13 353 1220 2873 264 2050 11 61446 4087 13
+decode                   32 tokens in 211.8 ms  ->  151.09 tok/s
+prefill                  14 tokens in 131.0 ms  ->  106.90 tok/s  (time to first token 1008.1 ms)
+```
+
+The 32 tokens are identical to the no-drafter run above, so the drafter changes the speed and not the greedy output.
+
+At 262,144 tokens the same pack and profile:
+
+```
+halo load: kv cuda0 5848600576 262144 5848600576
+halo load: kv draft cuda0 570690976 262144 570690976
+halo generate: experts live in VRAM 14.2 GiB (88%), RAM 2.0 GiB (12%), file (SSD) 0.0 GiB (0%); 16.2 GiB in all
+speculation              7 rounds of 8, drafts accepted 9 of 12 (0.750), 2.29 tokens per round
+mtp                      2.285 ms/round drafting (6 rounds), MTP prompt 5.0 ms, 815 MiB of VRAM
+decode                   16 tokens in 129.2 ms  ->  123.86 tok/s
+prefill                  14 tokens in 128.9 ms  ->  108.60 tok/s  (time to first token 4464.2 ms)
+```
+
+The 262,144-token KV takes 5.45 GiB (int8) plus 0.54 GiB for the drafter, so the start gives 1.7 GiB of the expert
+cache back to page-locked RAM: 88% of the experts stay in VRAM instead of 98% at 8K. No OOM. This is one run, not a
+depth benchmark.
+
+## Gates on the integrated tree
+
+```
+placement_rank_test            160 layouts passed
+iq4nl_evex_test                540 exact comparisons
+pool_native_test               603 runs, 0 mismatches; 378 scheduling cases passed
+s2_expert_grouped_parity       0 failures
+native_router_topk_parity      0 failures
+prefill_hc_up_mix_test         PASSED, hash equal (Flash-Next)
+gdn_chunk_parity               0 failures
+qsa_decode_attn_groups_parity  all passed
+adapter_registry_test          A3B geometry cases ok
+prefill_layout_test            448 cases, 0 failed
+serve.tests.test_generation_tags  3 tests OK
+tools/convert unittest         133 tests OK (skipped=1)
+```

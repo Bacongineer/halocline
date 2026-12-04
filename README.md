@@ -4,8 +4,8 @@
 
 <p align="center">
   <b>Halocline: the engine that hides nothing.</b><br>
-  <b>One engine, two paths: sparse and dense.</b> Qwen mixture-of-experts and dense models on one NVIDIA Ada GPU
-  (sm_89), a 24 GB RTX 4090. Each result names the run directory that produced it.
+  <b>One engine, two paths, three models: sparse and dense.</b> Qwen mixture-of-experts and dense models on one NVIDIA Ada GPU
+  (sm_89), a 24 GB RTX 4090. Qwen4-35B-A3B, Qwen3.8-Flash-Next and Qwen3.8-27B. Each result names the run directory that produced it.
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@ listed in that folder's README.
 
 | Branch | What it runs | Weights | Status |
 |---|---|---|---|
-| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Both paths, sparse and dense, gated on KLD against BF16 | Unsloth UD-IQ4_XS (sparse); UD-Q4_K_XL and UD-IQ4_XS (dense), tensors copied byte for byte | supported, the default |
+| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, both paths, sparse and dense | Qwen4-35B-A3B and Flash-Next: Unsloth UD-IQ4_XS; dense: UD-Q4_K_XL and UD-IQ4_XS, tensors copied byte for byte | supported, the default |
 | [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | The sparse path on ISTA-DASLab's per-tensor bit allocation, a smaller expert pool for Ada cards with less VRAM | ISTA-DASLab GSQ-RCO IQ3_S, and SC117's abliterated build of it | experimental, untested |
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's OrcaSAQ-2 Cyber 27B Uncensored, byte-identical, at its native 262,144 tokens | bring your own copy; the repository hosts none | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini (Thinking Machines' looped MoE, 26B with 3.4B active) on its own forward: greedy identical to llama.cpp, KLD 0.0032 against the released precision | Unsloth UD-Q4_K_XL, tensors copied byte for byte | experimental |
@@ -41,19 +41,19 @@ Each branch builds from its own clone and serves on its own ports (`main` 8092 a
 
 ## Two paths
 
-| | **Sparse** | **Dense** |
-|---|---|---|
-| Model | Qwen3.8-Flash-Next: 125B, 6B active, 512 experts | Qwen3.8-27B: 64 layers, no experts (stands in for Qwen4-27B) |
-| How it fits 24 GB | experts that miss the card live in page-locked RAM | every layer on the card; the token embedding in page-locked RAM |
-| Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
-| Mean KLD to BF16, top-1 | 0.08195, 90.45% | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
-| Against llama.cpp, same GGUF | | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
-| Prefill | 5,322 t/s at 16K, 5,070 at 64K | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
-| Decode, MTP drafter | 212 t/s over three fixtures | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
-| Context | 262,144, int8 KV | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
-| Vision | `--vision dynamic`: the encoder on the card, 1.2 s median to the first token on an image ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)) | `--vision dynamic`: the encoder borrows the prompt workspace, 0.53 s median to the first token on an image against 14.4 s on the CPU ([`halocline-vision-lend`](evals/2026-11-21/halocline-vision-lend/)) |
-| Status | **runs**, served through llama-swap | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
-| Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
+| | **Sparse: Qwen3.8-Flash-Next** | **Sparse: Qwen4-35B-A3B** | **Dense: Qwen3.8-27B** |
+|---|---|---|---|
+| Model | Qwen3.8-Flash-Next: 125B, 6B active, 512 experts | Qwen4-35B-A3B: 35B, 3B active, 256 experts (8 routed + 1 shared) | Qwen3.8-27B: 64 layers, no experts (stands in for Qwen4-27B) |
+| How it fits 24 GB | experts that miss the card live in page-locked RAM | all 10,240 layer/expert slots in VRAM (15.9 GiB), 0.4 GiB in page-locked RAM; 262,144 tokens of int8 KV take about 5.5 GiB, so the start trades a few slots back to RAM (14.2 GiB VRAM, 88%) | every layer on the card; the token embedding in page-locked RAM |
+| Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-IQ4_XS v3.1, repacked; the MTP head from the base checkpoint's BF16 `mtp.*` tensors | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
+| Mean KLD to BF16, top-1 | 0.08195, 90.45% | pending (Unsloth's own UD-IQ4_XS row: 0.0532 mean KLD, 91.83% top-1) | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
+| Against llama.cpp, same GGUF | | pending | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
+| Prefill | 5,322 t/s at 16K, 5,070 at 64K | 111 t/s at 8K, 108 t/s at 262,144 (one run) | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
+| Decode, MTP drafter | 212 t/s over three fixtures | 155 t/s at 8K with the drafter (72.7% of drafts kept), 124 t/s at 262,144 (75%; one run, [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
+| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
+| Vision | `--vision dynamic`: the encoder on the card, 1.2 s median to the first token on an image ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)) | the Unsloth `mmproj-BF16.gguf` exists; today's pack is `--no-vision` | `--vision dynamic`: the encoder borrows the prompt workspace, 0.53 s median to the first token on an image against 14.4 s on the CPU ([`halocline-vision-lend`](evals/2026-11-21/halocline-vision-lend/)) |
+| Status | **runs**, served through llama-swap | **runs**, first light on main | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
+| Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
 
 ## Dense against NInfer
 
@@ -131,8 +131,8 @@ from 4-bit weights, an int8 KV cache and a draft layer, on a single 24 GB card.
 | **Card** | One NVIDIA Ada GPU, compute capability 8.9: an RTX 4090, 24 GB, at 350 W. No other architecture is compiled, now or later. |
 | **Host** | The machine in [SPECS.md](SPECS.md): i9-14900K (AVX2, AVX-VNNI), 64 GB RAM, Arch Linux, CUDA 13.4. |
 | **Models** | The Qwen4 family only. Another architecture belongs in its own fork (`halocline-<family>`). |
-| **Paths** | Sparse (Qwen3.8-Flash-Next: 512 experts, 10 routed plus 1 shared, expert offload) and dense (Qwen3.8-27B: 64 layers, no experts, no router). Both run. |
-| **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** |
+| **Paths** | Sparse (Qwen3.8-Flash-Next: 512 experts, 10 routed plus 1 shared, expert offload; and Qwen4-35B-A3B: 256 experts, 8 plus 1) and dense (Qwen3.8-27B: 64 layers, no experts, no router). All three run. |
+| **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** Qwen4-35B-A3B: 40 layers, 30 Gated DeltaNet and 10 QSA, 256 experts (8 plus 1), hidden 2,048, the MTP head inside the quant. **Runs, first light on main.** |
 | **Dense** | Qwen3.8-27B (`qwen35`), standing in for Qwen4-27B until its weights exist: Gated DeltaNet and gated attention (3 to 1), SwiGLU, MTP drafter. Unsloth's v3.1 UD GGUFs repacked with every tensor as stored; the matrices run on llama.cpp's MMQ and MMVQ kernels in their stored types. **Runs, at 262,144 tokens by default** ([two profiles](docs/models/qwen38-27b.md#two-profiles)). |
 | **Weights** | Unsloth GGUFs, converted to a pack that copies the quantized tensors byte for byte. One interim exception: the 195 `hc_*` tensors (Q8_0 in the GGUF) are cast to BF16. |
 | **API** | OpenAI chat completions and Responses, Anthropic Messages, streaming and tool calls, and a stats page, all from one standalone server (`halocline serve`). One request at a time is the supported mode. Run it alone, or add it to [llama-swap](https://github.com/mostlygeek/llama-swap) as one entry ([Ada user?](#ada-user) step 6). No chat UI. Several models, from any branch: [the console](docs/console.md), one page and one port that loads, swaps and watches them. |
