@@ -76,8 +76,9 @@ inline bool is_a3b_shape(const core::ModelGeometry& g) {
     return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert == 256 && g.n_expert_used == 8;
 }
 
-/// Whether every path runs the A3B shape (the port in docs/qwen4-a3b.md).  Until then an A3B pack is refused at open.
-inline constexpr bool kA3BKernelsReady = false;
+/// Whether every path runs the A3B shape (the port in docs/qwen4-a3b.md).  The main decode and prompt paths do; the
+/// A3B drafter's blob layout is still to come, so a pack that carries an MTP layer is refused when the drafter loads.
+inline constexpr bool kA3BKernelsReady = true;
 
 // Every dimension of `g` that differs from the shape `k`; a pruned pack may carry fewer experts than `k` holds.
 inline std::string geometry_diff(const core::ModelGeometry& g, const core::ModelGeometry& k) {

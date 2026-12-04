@@ -16,6 +16,7 @@
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
 #include "halo/models/qwen4exp/kernels/dec_moe.hpp"
 #include "halo/models/qwen4exp/kernels/hc_fused.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "halo/kernels/native_mmvq.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
@@ -151,8 +152,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
         return false;
     }
-    if (!halo::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != 10 || g.ssm_state_size != 128 ||
-        g.ssm_d_conv != 4) {
+    // The BF16 gated-residual read is built for Flash-Next's widths; an A3B window runs the 8-bit copies' read,
+    // which takes any width, and routes 8 experts instead of 10.
+    const bool a3b = halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B;
+    const int want_k = a3b ? (int) halo::kernels::qwen4exp_dims::A3B::KT : 10;
+    if (!(halo::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || (a3b && halo::kernels::hc8_enabled())) ||
+        ss.k != want_k || g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";
         return false;
     }

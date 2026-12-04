@@ -34,6 +34,13 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     max_t_ = max_t;
     draft_vocab_ = files.draft_vocab;
     if (max_t < 1 || max_t > kMtpChainMax) { err = "mtp: max_t out of range"; return false; }
+    // The drafter's blob layout and forward kernels name Flash-Next's widths (geometry.hpp).  An A3B pack's drafter is
+    // the next wave (docs/qwen4-a3b.md); refuse it here, by name, instead of reading its section at the wrong size.
+    if (halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) {
+        err = "mtp: the A3B drafter is not ported yet (docs/qwen4-a3b.md, wave 8); build the pack with "
+              "tools/convert/convert.py --drop-nextn and run without one";
+        return false;
+    }
     // the two reads below are the whole "drafter files" cost; reported apart from the rest of the stage
     const auto t_files = std::chrono::steady_clock::now();
     // the draft layer's dense weights and experts, as one load phase

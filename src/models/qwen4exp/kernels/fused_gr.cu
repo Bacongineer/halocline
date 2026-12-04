@@ -885,6 +885,9 @@ int fused_gr_variant() {
 }
 
 void fused_gr_check() {
+    // The BF16 reads this check compares are built for Flash-Next's widths; an A3B pack runs the 8-bit copies' read
+    // (hc8_gr.cu, any width), which the same check does not cover.
+    if (active_shape() != Qwen4Shape::FlashNext) return;
     int dev = 0;
     cudaGetDevice(&dev);
     if (dev < 0 || dev >= 64 || g_variant[dev].load() > 0) return;
