@@ -2,7 +2,7 @@
 //
 //     build/dec_moe_parity <shard1.gguf> [layer,layer,...] [--bench]
 //     build/dec_moe_parity --nvfp4 [--bench]     (synthetic NVFP4 experts with their scale tail, no GGUF)
-//     build/dec_moe_parity --a3b [--bench]       (synthetic Q8_0 gate/up and down at the Qwen4-35B-A3B geometry, no GGUF)
+//     build/dec_moe_parity --a3b [--bench]       (synthetic Q8_0 and Q6_K-down experts at the Qwen4-35B-A3B geometry, no GGUF)
 //     build/dec_moe_parity --kq [--bench]        (synthetic Q4_K / Q5_K / Q6_K gate/up with Q5_1 / Q8_0 down, and
 //                                                 IQ2_XXS / IQ2_S / IQ3_XXS / IQ4_XS gate/up with Q5_0 down, no GGUF)
 //
@@ -233,13 +233,13 @@ int main(int argc, char** argv) {
             std::printf("FAIL: a K = 40 down format is covered at n_ff %lld\n", (long long) FF);
             ++g_fail;
         }
-        fmt[0] = {8, 8};
-        auto_layers = {0};
+        fmt[0] = {8, 8}; fmt[1] = {12, 14}; fmt[2] = {13, 14}; fmt[3] = {14, 14};
+        auto_layers = {0, 1, 2, 3};
     } else if (kq) {
         fmt[0] = {12, 7}; fmt[1] = {12, 8}; fmt[2] = {13, 8}; fmt[3] = {8, 8}; fmt[4] = {14, 8};
         fmt[5] = {16, 6}; fmt[6] = {22, 6}; fmt[7] = {18, 6}; fmt[8] = {23, 6};
-        fmt[9] = {21, 8}; fmt[10] = {23, 8};
-        auto_layers = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+        fmt[9] = {21, 8}; fmt[10] = {23, 8}; fmt[11] = {12, 14}; fmt[12] = {13, 14}; fmt[13] = {14, 14};
+        auto_layers = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
     }
     if (!synth) {   // the geometry from the first expert tensor (n_embd, n_ff, n_expert) and the metadata's top-k
         const halo::GgufFile& gguf = *gguf_p;
