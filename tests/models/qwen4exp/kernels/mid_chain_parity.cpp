@@ -7,7 +7,7 @@
 // L2 holds), next to the three kernels, in a graph with PDL.  The replaced kernels are checked against CPU references by
 // dense_tc_parity and dec_gdn_parity.
 //
-//     build/mid_chain_parity [iters] [--hold <ms>]
+//     build/mid_chain_parity [iters] [--hold <ms>] [--a3b]
 //
 // --hold: one launch with one SM held by another stream's kernel for <ms> (as a host-gated spin kernel beside it would
 // hold it; the decode graph keeps every side branch away from the mid chain).  The kernel needs every CTA resident, so
@@ -46,9 +46,12 @@ namespace K = halo::kernels;
 #endif
 
 namespace {
-constexpr int N = 2560, HC = 4, D = N * HC, LR = 320, NE = 512, KT = 10, S = 128, HV = 48, HK = 16;
-constexpr int C = 2 * HK * S + HV * S, ZV = HV * S, NQ = 10240, NZ = 6144, NO_IN = 6144, TM = K::kMidChainMaxT;
-constexpr size_t XQ_BYTES = (size_t) TM * (ZV / 32) * 36;   // holds the read's rows and the recurrence's output rows
+// Flash-Next by default; --a3b (compute capability 8.9 only) takes Qwen4-35B-A3B's GDN widths: n_embd 2048, 32 value heads.
+constexpr int HC = 4, LR = 320, NE = 512, KT = 10, S = 128, HK = 16, TM = K::kMidChainMaxT;
+int N = 2560, D = N * HC, HV = 48;
+int C = 2 * HK * S + HV * S, ZV = HV * S, NQ = C, NZ = ZV, NO_IN = ZV;
+void set_a3b() { N = 2048; D = N * HC; HV = 32; C = 2 * HK * S + HV * S; ZV = HV * S; NQ = C; NZ = ZV; NO_IN = ZV; }
+size_t xq_bytes() { return (size_t) TM * (ZV / 32) * 36; }   // holds the read's rows and the recurrence's output rows (ZV >= n_embd)
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_) { std::printf("CUDA %s @%d\n", cudaGetErrorString(e_), __LINE__); std::exit(1); } } while (0)
 
@@ -296,7 +299,10 @@ int ada_main(int iters) {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    const int iters = argc > 1 ? std::atoi(argv[1]) : 20;
+    bool a3b = false;
+    for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--a3b") == 0) a3b = true;
+    if (a3b) { set_a3b(); std::printf("geometry: Qwen4-35B-A3B (n_embd %d, %d value heads)\n", N, HV); }
+    const int iters = argc > 1 && argv[1][0] != '-' ? std::atoi(argv[1]) : 20;
     int hold_ms = -1;
     for (int i = 1; i + 1 < argc; ++i)
         if (std::strcmp(argv[i], "--hold") == 0) hold_ms = std::atoi(argv[i + 1]);
@@ -309,6 +315,7 @@ int main(int argc, char** argv) {
             if (hold_ms >= 0) { std::printf("mid_chain_parity --hold: not on compute capability 8.9\n"); return 77; }
             return ada_main(iters);
         }
+        if (a3b) { std::printf("mid_chain_parity --a3b: compute capability 8.9 only\n"); return 77; }
     }
     K::hc_fused_init();
     K::mid_chain_init();
@@ -323,8 +330,8 @@ int main(int argc, char** argv) {
     b.mixed1 = zf((size_t) TM * N); b.mixed2 = zf((size_t) TM * N); b.lo = zf((size_t) TM * LR); b.rs = zf(TM * HC); b.xn = zf((size_t) TM * D);
     b.qkv = zf((size_t) TM * C); b.z = zf((size_t) TM * ZV); b.hh = zf((size_t) TM * C); b.gate = zf((size_t) TM * HV); b.beta = zf((size_t) TM * HV);
     b.yrec = zf((size_t) TM * ZV); b.bo2 = zf((size_t) TM * N); b.logits = zf((size_t) TM * NE); b.wts = zf((size_t) TM * KT);
-    b.xq1 = upload(std::vector<uint8_t>(XQ_BYTES)); b.xq2 = upload(std::vector<uint8_t>((size_t) TM * (N / 32) * 36));
-    b.yq = upload(std::vector<uint8_t>(XQ_BYTES));
+    b.xq1 = upload(std::vector<uint8_t>(xq_bytes())); b.xq2 = upload(std::vector<uint8_t>((size_t) TM * (N / 32) * 36));
+    b.yq = upload(std::vector<uint8_t>(xq_bytes()));
     CK(cudaMalloc(&b.ids, (size_t) TM * KT * 4));
 
     Hc hc{};
@@ -390,8 +397,8 @@ int main(int argc, char** argv) {
         CK(cudaMemcpy(b.injB, b.injB0, (size_t) TM * HC * 4, cudaMemcpyDeviceToDevice));
         CK(cudaMemcpy(b.bo2, b.boM, (size_t) TM * N * 4, cudaMemcpyDeviceToDevice));
         CK(cudaMemset(b.mixed1, 0xff, (size_t) TM * N * 4));
-        CK(cudaMemset(b.xq1, 0, XQ_BYTES));
-        CK(cudaMemset(b.yq, 0, XQ_BYTES));
+        CK(cudaMemset(b.xq1, 0, xq_bytes()));
+        CK(cudaMemset(b.yq, 0, xq_bytes()));
     };
     int mid_ord = 0;
     // the chain around the middle, in a PDL scope: read 0, the middle (the three kernels, or mid_chain), read 1 + router

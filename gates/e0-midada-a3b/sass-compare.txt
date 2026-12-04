@@ -1,0 +1,7 @@
+only in old: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi14ELi14ELi14EEEvNS1_7AdaArgsE
+only in old: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi8ELi8ELi8EEEvNS1_7AdaArgsE
+only in new: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi14ELi14ELi14ELi10EEEvNS1_7AdaArgsE
+only in new: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi14ELi14ELi14ELi8EEEvNS1_7AdaArgsE
+only in new: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi8ELi8ELi8ELi10EEEvNS1_7AdaArgsE
+only in new: mid_chain_ada.cu.o _ZN4halo7kernels49_ANON_9k_mid_adaILi8ELi8ELi8ELi8EEEvNS1_7AdaArgsE
+1 identical, 0 differ, 2 gone, 4 new
