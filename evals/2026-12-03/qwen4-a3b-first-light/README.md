@@ -235,3 +235,31 @@ Console history for one session, prompts 21K to 65K with prefix reuse. Not a con
 The 5,296 t/s prefill is the fresh-token rate on the 36,887-token prompt. The short continuations decode at 328 t/s
 because the prefix is cached and the drafts land. This supersedes the short-prompt 442-475 t/s prefill as the
 representative number, and it puts the A3B at Flash-Next parity (216.7 decode, 5,296 prefill against 212 and 5,322).
+
+## Vision, 2026-12-03 22:22
+
+Pack rebuilt from the same two GGUF shards with the Unsloth `mmproj-BF16.gguf` (902,822,144 bytes) and the BF16
+`mtp.*` head: 17 sections, 31.543 GiB. `vision/mmproj`, `vision/text_vocab`, `mtp/dense`, `mtp/experts` and `hc8`
+all verify. The console entry serves it with `--vision dynamic`, 262,144 int8 KV, `--spec 8`.
+
+Image: `docs/img/console.png` (1440x692, 109 KB), prompt "Describe this image in one sentence."
+
+```
+prompt 1,021 tokens (image + text), 246.4 ms (4,143.7 tok/s)
+96 tokens in 481.2 ms (193.3 tok/s), 46 of 67 drafts accepted
+content: "The image shows a dark-themed \"Halocline\" monitoring dashboard displaying real-time LLM inference
+metrics, including decode and prefill token speeds, request gauges, and RTX 4090 GPU statistics, alongside a ..."
+wall 0.9 s
+```
+
+Text after the image, same "capital of France" request:
+
+```
+prompt 34 tokens, 62.9 ms (540.5 tok/s)
+24 tokens in 115.0 ms (208.7 tok/s), 14 of 18 drafts accepted
+content: "The capital of France is Paris."
+```
+
+No text loss from the vision pack or `--vision dynamic`: the engine holds 20.2 GiB of VRAM with 3.9 GiB free, and the
+same prompt ran at 186.3 tok/s before vision on a cold engine. The vision encoder loads for an image and gives the
+VRAM back.

@@ -13,14 +13,15 @@ Attention layers, and the release's own MTP drafter inside the quant.
 | Context | 1,048,576 native; served at 262,144 on the 24 GB card |
 | Vocabulary | 248,320 |
 | Drafting | MTP layer, `--spec 8` (16 of 22 drafts accepted in the first run) |
+| Vision | Qwen3-VL projector (`qwen3vl_merger`, 27 layers, 1152 hidden, projection 2048), `--vision dynamic` |
 | Quant | Unsloth Dynamic v3.1 `UD-IQ4_XS` (IQ4_XS gate/up, Q4_K down, IQ4_NL engram in the second file) |
 
 ## Pack
 
 The Unsloth GGUF is two files: the model and its embedded MTP head in the first, the IQ4_NL engram table in the
-second (`per_layer_token_embd.weight`, 11.5 GB). The quant's own MTP head is Q5_K (about 0.59 GB); this pack uses the
-base checkpoint's BF16 `mtp.*` tensors instead (1.72 GB on disk, 262 MiB in the pack after its q8_0/bf16 storage), so
-the drafter is more precise than the quant's. The MTP head is layer 40 (`blk.40.*`); the converter splits the
+second (`per_layer_token_embd.weight`, 11.5 GB). The vision projector is a third file, `mmproj-BF16.gguf` (861 MiB).
+The quant's own MTP head is Q5_K (about 0.59 GB); this pack uses the base checkpoint's BF16 `mtp.*` tensors instead
+(1.72 GB on disk, 262 MiB in the pack after its q8_0/bf16 storage), so the drafter is more precise than the quant's. The MTP head is layer 40 (`blk.40.*`); the converter splits the
 release's three fused tensors (`attn_qkv_gate`, `hc_*_down_inject`, `ssm_beta_alpha`) by byte range and drops that
 layer, then takes the drafter from the BF16 tensors.
 
@@ -28,8 +29,8 @@ layer, then takes the drafter from the BF16 tensors.
 .venv/bin/python tools/convert/mtp_fetch.py fetch --local-dir Qwen4-35B-A3B --out qwen4-mtp-bf16
 .venv/bin/python tools/convert/convert.py \
     --gguf Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
-    --no-vision --compat-bf16 --mtp-source qwen4-mtp-bf16 \
-    --name Qwen4-35B-A3B --out Qwen4-35B-A3B-UD-IQ4_XS.halo
+    --mmproj mmproj-BF16.gguf --compat-bf16 --mtp-source qwen4-mtp-bf16 \
+    --name Qwen4-35B-A3B --out Qwen4-35B-A3B-UD-IQ4_XS-vision.halo
 ```
 
 `--mtp-source` is the BF16 head from the base checkpoint. Without a drafter, `--drop-nextn` builds the same pack
@@ -40,8 +41,8 @@ uses, and the `hc8` section carries their 8-bit copies.
 ## Run
 
 ```sh
-bin/halocline serve Qwen4-35B-A3B-UD-IQ4_XS.halo --host 127.0.0.1 --port 8099 \
-    --spec 8 --prefill auto --max-context 262144 --kv int8 \
+bin/halocline serve Qwen4-35B-A3B-UD-IQ4_XS-vision.halo --host 127.0.0.1 --port 8099 \
+    --spec 8 --prefill auto --max-context 262144 --kv int8 --vision dynamic \
     --expert-profile-save /var/tmp/halocline/a3b-learned.prof
 ```
 
@@ -69,6 +70,7 @@ First light, 2026-12-03, on the RTX 4090, greedy:
 | Server, 262,144 cells, elastic KV, 18.1 GiB of weights, `--spec 8` | 442 tok/s (34-token prompt) | 177.8 tok/s (14 of 18 drafts) |
 | Console (`qwen4-a3b`), same pack and settings | 475 tok/s (28-token prompt) | 186.3 tok/s (11 of 16 drafts) |
 | Live agent traffic (console history), 21K-65K prompts | 5,296 tok/s on 12,195 fresh tokens | 194-328 tok/s, 724 of 1,068 drafts |
+| Vision, 1,021-token image prompt (1,440x692 screenshot) | 4,143.7 tok/s | 193.3 tok/s, 46 of 67 drafts, 0.9 s wall |
 
 The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
 no-drafter run: `<think>The user is asking a simple factual question: "What is the capital of France?" The answer is
@@ -79,8 +81,8 @@ gates are in `evals/2026-12-03/qwen4-a3b-first-light/`.
 
 - KLD and greedy identity against llama.cpp. The model runs and answers correctly; the reference gates come next.
 - 262K and 1M generation. The 262K path is the serving target and is being load-tested; 1M is a memory question.
-- Vision. The Unsloth `mmproj-BF16.gguf` exists; the pack above is `--no-vision`. The vision projector can be added
-  from the same GGUF when the image path is wanted.
+- Vision quality beyond one smoke image. The pack carries the BF16 projector and the image path works; the ChartQA,
+  DocVQA and TextVQA gates have not been run.
 - A Q6 pack, a learned profile, and MTP depth tuning (`--spec 1..6`; depth 2 is Unsloth's default).
 
 ## Remaining performance work
