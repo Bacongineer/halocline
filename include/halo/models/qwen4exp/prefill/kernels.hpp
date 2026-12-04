@@ -13,8 +13,8 @@
 
 namespace halo::prefill {
 
-// ---- hyper-connection (n_embd 2560, hc 4, hc_lr 320)
-/// xn[t, c*2560 + d] = R[t,c,d] * rsqrt(mean_d R[t,c,:]^2 + eps) * w_norm[c*2560 + d]; also its BF16 image.
+// ---- hyper-connection (the pack's n_embd and hc_lr; hc is 4)
+/// xn[t, c*n_embd + d] = R[t,c,d] * rsqrt(mean_d R[t,c,:]^2 + eps) * w_norm[c*n_embd + d]; also its BF16 image.
 /// `xn16_lo` (null: none) takes bf16(x - xn16): W.xn16 + W.xn16_lo is the product with ~16 mantissa bits of x.
 void gr_norm(const float* R, const float* w_norm, float eps, float* xn, uint16_t* xn16, int64_t T, void* stream,
              uint16_t* xn16_lo = nullptr);
@@ -24,7 +24,7 @@ void gr_norm_rs(const float* R, const float* w_norm, float eps, float* rs, uint1
 /// gr_mix with xn recomputed from R, rs and w_norm exactly as gr_norm computes it (the same bits); `mixed` may be null.
 void gr_mix_r(const float* R, const float* rs, const float* w_norm, const float* gated, float* mixed, uint16_t* mixed16,
               int64_t T, void* stream, uint16_t* mixed_h = nullptr, uint16_t* mixed16_lo = nullptr);
-/// The up product gated = lo16 [T, 320] . w_up [10240, 320]^T (BF16 in, FP32 accumulate) and gr_mix_r in one kernel:
+/// The up product gated = lo16 [T, hc_lr] . w_up [hc*n_embd, hc_lr]^T (BF16 in, FP32 accumulate) and gr_mix_r in one kernel:
 /// the gate rows stay in registers.  Each gate value is one m16n8k16 chain over k from zero, the chain cuBLAS runs
 /// for this product from kUpMixMinT tokens up (it adds k in another order below), so there the outputs are the two
 /// steps' bits.  Any output may be null.  false: a pointer is not aligned for the kernel's vector accesses (nothing ran).
@@ -53,15 +53,15 @@ using kernels::gdn_recurrence;
 using kernels::gdn_work_bytes;
 
 // ---- MoE
-/// softmax over 512, top-10 (ties to the lower id), weights renormalised over the ten (the native router).
+/// softmax over the pack's experts, top-K (ties to the lower id), weights renormalised over the K (the native router).
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream);
 /// hist[e] += the number of the `n` routed ids equal to e (ids outside [0, n_expert) are skipped).
 void route_count(const int32_t* ids, int64_t n, uint32_t* hist, int n_expert, void* stream);
-/// Expert blob (the engine pack layout, Q2_0) -> BF16 matrices: gate/up interleaved [1280, 2560], down [2560, 640].
+/// Expert blob (the engine pack layout, Q2_0) -> BF16 matrices: gate/up interleaved [2*FF, N], down [N, FF].
 void blob_dequant(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream);
 /// h16[n, r] = fp16(silu(gu[n, 2r]) * gu[n, 2r + 1])   (the interleaved expert gate/up)
 void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream);
-/// h16[n, r] = fp16(silu(g[n, r]) * u[n, r])   (the shared expert, gate and up separate, width 640)
+/// h16[n, r] = fp16(silu(g[n, r]) * u[n, r])   (the shared expert, gate and up separate, the pack's FF)
 void swiglu_pair(const float* g, const float* u, uint16_t* h16, int64_t n, void* stream);
 /// dst[i] = src[i] for n int32s, as a kernel: either side may be mapped host memory, and the copy never waits
 /// behind the copy engine's queue (the prompt path's grouping tables, while the expert stream fills it).
@@ -82,7 +82,7 @@ void rms_rows(float* x, const float* w, int64_t rows, int64_t cols, int64_t ld, 
 /// scaling (rope_scaling.hpp) rides in as the process config - none is today's arithmetic exactly.
 void rope(float* x, int64_t T, int64_t heads, int64_t dim, int64_t ld, int64_t pos0,
           const halo::kernels::RopeScaling& scaling, void* stream);
-/// q_full [T, 24, 512] (q | gate per head) -> q [T, 24, 256]
+/// q_full [T, NH, 2*head_dim] (q | gate per head) -> q [T, NH, head_dim]
 void split_q(const float* q_full, float* q, int64_t T, void* stream);
 /// attn[t, h, d] *= sigmoid(q_full[t, h, 256 + d]) -> out16 (fp16 bits: the o-projection is quantized)
 void gate_attn(const float* attn, const float* q_full, uint16_t* out16, int64_t T, void* stream);

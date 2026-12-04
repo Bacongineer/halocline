@@ -1,6 +1,7 @@
 #pragma once
 
 #include "halo/models/qwen4exp/prefill/prefill.hpp"
+#include "halo/kernels/gdn_prompt.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
@@ -23,6 +24,7 @@ inline int64_t C = 10240, ZV = 6144, HV = 48, NH = 24, QD = 6144;
 inline void set_dims(const core::ModelGeometry& g) {
     N = g.n_embd; HC = g.hc; D = g.hc_dim(); LR = g.hc_lr; K = g.n_expert_used; NE = g.n_expert; FF = g.n_ff;
     C = g.ssm_conv_channels; ZV = g.ssm_value_dim; HV = g.ssm_v_heads; NH = g.n_head; QD = g.n_head * g.head_dim;
+    halo::kernels::gdn_prompt_set_dims((int) g.ssm_state_size, (int) g.ssm_k_heads, (int) g.ssm_v_heads);
 }
 // staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) halo::kernels::cpu::expert_layout().max_blob; }

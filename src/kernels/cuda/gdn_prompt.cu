@@ -21,7 +21,12 @@
 namespace halo::kernels {
 namespace {
 
-constexpr int S = 128, HK = 16, HV = 48, C = 2 * HK * S + HV * S;
+constexpr int S = 128, HK = 16;
+// The value heads and conv channels are the model's (48/10240 for Flash-Next, 32/8192 for 35B-A3B); the prompt
+// kernels take them as arguments so one build serves both shapes.  The engine serves one model per process, and
+// gdn_prompt_supported sets these from the pack's geometry at open.
+int g_hv = 48;
+int g_c = 2 * HK * S + g_hv * S;
 constexpr int CK = 16;     // tokens per chunk
 constexpr int DV = 64;     // value columns per recurrence block
 constexpr int NTH = 256;   // threads of both kernels
@@ -123,15 +128,15 @@ struct PrepareShared {
 template <class In>
 __device__ __forceinline__ void gdn_prepare(int bid, const In* __restrict__ h, const float* __restrict__ gate,
                                             const float* __restrict__ beta, float eps, int T, QkChunk* __restrict__ qk_out,
-                                            Control* __restrict__ ctl_out) {
+                                            Control* __restrict__ ctl_out, int hv, int c) {
     __shared__ PrepareShared sm;
     const int tid = threadIdx.x, lane = tid & 31;
-    const int head = bid % HV, chunk = bid / HV, qh = head % HK;
+    const int head = bid % hv, chunk = bid / hv, qh = head % HK;
     const int start = chunk * CK, length = min(CK, T - start);
     const int row = tid / 16, col = (tid & 15) * 8;
     float q[8] = {}, k[8] = {};
     if (row < length) {
-        const In* hq = h + (int64_t) (start + row) * C + qh * S + col;
+        const In* hq = h + (int64_t) (start + row) * c + qh * S + col;
         const float4 q0 = ld4(hq), q1 = ld4(hq + 4);
         const float4 k0 = ld4(hq + HK * S), k1 = ld4(hq + HK * S + 4);
         q[0] = q0.x; q[1] = q0.y; q[2] = q0.z; q[3] = q0.w; q[4] = q1.x; q[5] = q1.y; q[6] = q1.z; q[7] = q1.w;
@@ -148,7 +153,7 @@ __device__ __forceinline__ void gdn_prepare(int bid, const In* __restrict__ h, c
     }
     if (tid < 32) sm.control.pad[tid] = 0;
     if (tid < CK) {
-        const int64_t off = (int64_t) (start + tid) * HV + head;
+        const int64_t off = (int64_t) (start + tid) * hv + head;
         float g = tid < length ? gate[off] : 0.0f;
         sm.beta[tid] = tid < length ? beta[off] : 0.0f;
 #pragma unroll
@@ -220,8 +225,9 @@ __device__ __forceinline__ void gdn_prepare(int bid, const In* __restrict__ h, c
 template <class In>
 __global__ void __launch_bounds__(NTH, 2) gdn_prepare_kernel(const In* __restrict__ h, const float* __restrict__ gate,
                                                              const float* __restrict__ beta, float eps, int T,
-                                                             QkChunk* __restrict__ qk_out, Control* __restrict__ ctl_out) {
-    gdn_prepare(blockIdx.x, h, gate, beta, eps, T, qk_out, ctl_out);
+                                                             QkChunk* __restrict__ qk_out, Control* __restrict__ ctl_out,
+                                                             int hv, int c) {
+    gdn_prepare(blockIdx.x, h, gate, beta, eps, T, qk_out, ctl_out, hv, c);
 }
 
 template <class In> struct alignas(256) Stage {
@@ -238,7 +244,7 @@ template <class In> struct ChunkShared {
 template <class In>
 __device__ __forceinline__ void load_stage(Stage<In>& st, const In* __restrict__ h, const QkChunk* __restrict__ qk,
                                            const Control* __restrict__ ctl, int head, int vstart, int chunk, int chunks,
-                                           int T, int tid) {
+                                           int T, int tid, int c) {
     const uint4* qs = reinterpret_cast<const uint4*>(qk + (int64_t) (head % HK) * chunks + chunk);
     uint4* qd = reinterpret_cast<uint4*>(&st.qk);
 #pragma unroll
@@ -250,9 +256,9 @@ __device__ __forceinline__ void load_stage(Stage<In>& st, const In* __restrict__
     const int row = tid / (DV / 4), col = (tid % (DV / 4)) * 4;
     const int t = chunk * CK + row;
     if constexpr (sizeof(In) == 4)
-        cp16(st.value + row * DV + col, h + (int64_t) (t < T ? t : 0) * C + 2 * HK * S + head * S + vstart + col, t < T ? 16 : 0);
+        cp16(st.value + row * DV + col, h + (int64_t) (t < T ? t : 0) * c + 2 * HK * S + head * S + vstart + col, t < T ? 16 : 0);
     else
-        cp8(st.value + row * DV + col, h + (int64_t) (t < T ? t : 0) * C + 2 * HK * S + head * S + vstart + col, t < T ? 8 : 0);
+        cp8(st.value + row * DV + col, h + (int64_t) (t < T ? t : 0) * c + 2 * HK * S + head * S + vstart + col, t < T ? 8 : 0);
     cp_commit();
 }
 
@@ -285,13 +291,13 @@ __device__ __forceinline__ void matrix_delta(float (&acc)[4], const float* m, co
 template <class In>
 __device__ __forceinline__ void gdn_chunk(int bid, float* __restrict__ state, const In* __restrict__ h,
                                           const QkChunk* __restrict__ qk, const Control* __restrict__ ctl,
-                                          float* __restrict__ y, int T, ChunkShared<In>& sm) {
+                                          float* __restrict__ y, int T, ChunkShared<In>& sm, int hv, int c) {
     constexpr int MT = S / 16;   // key tiles
     const int tid = threadIdx.x, lane = tid & 31, warp = tid / 32;
     const int g = lane / 4, t = lane & 3;
     const int head = bid / (S / DV), vstart = (bid % (S / DV)) * DV;
     const int chunks = (T + CK - 1) / CK;
-    const size_t rs = (size_t) HV * S;   // state row stride: state[key][value head][value]
+    const size_t rs = (size_t) hv * S;   // state row stride: state[key][value head][value]
     const float scale = rsqrtf((float) S);
     float st[MT][4];   // S[key][value] tiles as MMA accumulators
 #pragma unroll
@@ -301,8 +307,8 @@ __device__ __forceinline__ void gdn_chunk(int bid, float* __restrict__ state, co
         const float2 b = *reinterpret_cast<const float2*>(state + (key + 8) * rs + v);
         st[m][0] = a.x; st[m][1] = a.y; st[m][2] = b.x; st[m][3] = b.y;
     }
-    load_stage(sm.stage[0], h, qk, ctl, head, vstart, 0, chunks, T, tid);
-    if (chunks > 1) load_stage(sm.stage[1], h, qk, ctl, head, vstart, 1, chunks, T, tid);
+    load_stage(sm.stage[0], h, qk, ctl, head, vstart, 0, chunks, T, tid, c);
+    if (chunks > 1) load_stage(sm.stage[1], h, qk, ctl, head, vstart, 1, chunks, T, tid, c);
     for (int chunk = 0; chunk < chunks; ++chunk) {
         if (chunk + 1 < chunks) cp_wait<1>();
         else cp_wait<0>();
@@ -356,10 +362,10 @@ __device__ __forceinline__ void gdn_chunk(int bid, float* __restrict__ state, co
             hist[2] *= p.prefix[g + 8]; hist[3] *= p.prefix[g + 8];
             matrix_delta(hist, p.mqk, sm.delta, warp, lane);
             const int t0 = chunk * CK + g;
-            float* o = y + ((int64_t) t0 * HV + head) * S + vstart + col;
+            float* o = y + ((int64_t) t0 * hv + head) * S + vstart + col;
             if (t0 < T) *reinterpret_cast<float2*>(o) = make_float2(hist[0] * scale, hist[1] * scale);
             if (t0 + 8 < T)
-                *reinterpret_cast<float2*>(o + (int64_t) 8 * HV * S) = make_float2(hist[2] * scale, hist[3] * scale);
+                *reinterpret_cast<float2*>(o + (int64_t) 8 * hv * S) = make_float2(hist[2] * scale, hist[3] * scale);
         }
         // S = decay S + K^T diag(suffix) Delta; the state stays FP32, Delta goes to BF16 for this product only
         unsigned db[2];
@@ -379,7 +385,7 @@ __device__ __forceinline__ void gdn_chunk(int bid, float* __restrict__ state, co
             mma_bf16(st[m], af[0], af[1], af[2], af[3], db[0], db[1]);
         }
         __syncthreads();
-        if (chunk + 2 < chunks) load_stage(sm.stage[chunk & 1], h, qk, ctl, head, vstart, chunk + 2, chunks, T, tid);
+        if (chunk + 2 < chunks) load_stage(sm.stage[chunk & 1], h, qk, ctl, head, vstart, chunk + 2, chunks, T, tid, c);
     }
 #pragma unroll
     for (int m = 0; m < MT; ++m) {
@@ -391,9 +397,9 @@ __device__ __forceinline__ void gdn_chunk(int bid, float* __restrict__ state, co
 template <class In>
 __global__ void __launch_bounds__(NTH, 2) gdn_chunk_kernel(float* __restrict__ state, const In* __restrict__ h,
                                                            const QkChunk* __restrict__ qk, const Control* __restrict__ ctl,
-                                                           float* __restrict__ y, int T) {
+                                                           float* __restrict__ y, int T, int hv, int c) {
     extern __shared__ __align__(256) unsigned char backing[];
-    gdn_chunk(blockIdx.x, state, h, qk, ctl, y, T, *reinterpret_cast<ChunkShared<In>*>(backing));
+    gdn_chunk(blockIdx.x, state, h, qk, ctl, y, T, *reinterpret_cast<ChunkShared<In>*>(backing), hv, c);
 }
 
 // the output norm over a head's 128 columns, into the FP16 copy the out projection reads
@@ -401,11 +407,11 @@ __device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + __expf(-x
 __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict__ z, const float* __restrict__ gamma,
                                                          float eps, const float* __restrict__ y,
                                                          uint16_t* __restrict__ y16, float* __restrict__ yn,
-                                                         GdnGate act) {
+                                                         GdnGate act, int hv) {
     __shared__ float wsum[4];
     const int64_t t = blockIdx.x;
     const int head = blockIdx.y, col = threadIdx.x;
-    const size_t at = (size_t) t * HV * S + (size_t) head * S + col;
+    const size_t at = (size_t) t * hv * S + (size_t) head * S + col;
     const float oc = y[at];
     float sp = oc * oc;
 #pragma unroll
@@ -413,7 +419,7 @@ __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict
     if ((col & 31) == 0) wsum[col >> 5] = sp;
     __syncthreads();
     const float ss = wsum[0] + wsum[1] + wsum[2] + wsum[3];
-    const float zv = z[t * HV * S + head * S + col];
+    const float zv = z[t * hv * S + head * S + col];
     const float v = oc * rsqrtf(ss / (float) S + eps) * gamma[col] * (act == GdnGate::Silu ? zv * sigm(zv) : sigm(zv));
     if (y16) y16[at] = __half_as_ushort(__float2half_rn(v));
     if (yn) yn[at] = v;
@@ -424,7 +430,7 @@ __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict
 // v * (448 / amax) rounded to nearest even and saturated (prefill::fp8::quantize's rows, bitwise).  Else rounded to BF16
 // (yn16) with the token's largest |value| as stored (rowmax, for prefill::fp4_dense::quantize_amax).  A warp takes a head
 // at a time, lane l holding columns l, l + 32, l + 64 and l + 96.
-constexpr int kNormWarps = 16, kNormHeads = (HV + kNormWarps - 1) / kNormWarps;
+constexpr int kNormWarps = 16, kNormHeads = 3;   // ceil(48 / 16): the widest value-head count
 template <class In, bool E4M3>
 __global__ void __launch_bounds__(kNormWarps * 32) gdn_out_norm_token_kernel(const In* __restrict__ z,
                                                                             const float* __restrict__ gamma, float eps,
@@ -432,7 +438,8 @@ __global__ void __launch_bounds__(kNormWarps * 32) gdn_out_norm_token_kernel(con
                                                                             uint8_t* __restrict__ codes,
                                                                             float* __restrict__ scales,
                                                                             __nv_bfloat16* __restrict__ yn16,
-                                                                            float* __restrict__ rowmax, GdnGate act) {
+                                                                            float* __restrict__ rowmax, GdnGate act,
+                                                                            int hv) {
     __shared__ float red[kNormWarps];
     const int64_t t = blockIdx.x;
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
@@ -441,8 +448,8 @@ __global__ void __launch_bounds__(kNormWarps * 32) gdn_out_norm_token_kernel(con
 #pragma unroll
     for (int i = 0; i < kNormHeads; ++i) {
         const int head = warp + i * kNormWarps;
-        if (head >= HV) break;
-        const size_t base = (size_t) t * HV * S + (size_t) head * S;
+        if (head >= hv) break;
+        const size_t base = (size_t) t * hv * S + (size_t) head * S;
         float oc[4], w[4];
 #pragma unroll
         for (int k = 0; k < 4; ++k) {
@@ -482,8 +489,8 @@ __global__ void __launch_bounds__(kNormWarps * 32) gdn_out_norm_token_kernel(con
 #pragma unroll
         for (int i = 0; i < kNormHeads; ++i) {
             const int head = warp + i * kNormWarps;
-            if (head >= HV) break;
-            uint8_t* row = codes + (size_t) t * HV * S + (size_t) head * S;
+            if (head >= hv) break;
+            uint8_t* row = codes + (size_t) t * hv * S + (size_t) head * S;
 #pragma unroll
             for (int k = 0; k < 4; ++k)
                 row[lane + 32 * k] = (uint8_t) __nv_cvt_float_to_fp8(v[i][k] * q, __NV_SATFINITE, __NV_E4M3);
@@ -496,26 +503,26 @@ __global__ void __launch_bounds__(kNormWarps * 32) gdn_out_norm_token_kernel(con
 // ---------------------------------------------------------------- gates and conv
 __global__ void gdn_gates_kernel(const float* __restrict__ ab, const float* __restrict__ dt,
                                  const float* __restrict__ ssm_a, float* __restrict__ gate, float* __restrict__ beta,
-                                 int64_t T) {
+                                 int64_t T, int hv) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= T * HV) return;
-    const int64_t t = i / HV, h = i % HV;
-    const float v = ab[t * 2 * HV + h] + dt[h];
+    if (i >= T * hv) return;
+    const int64_t t = i / hv, h = i % hv;
+    const float v = ab[t * 2 * hv + h] + dt[h];
     gate[i] = (v > 20.0f ? v : log1pf(__expf(v))) * ssm_a[h];
-    beta[i] = 1.0f / (1.0f + __expf(-ab[t * 2 * HV + HV + h]));
+    beta[i] = 1.0f / (1.0f + __expf(-ab[t * 2 * hv + hv + h]));
 }
 // one thread per channel, walks the chunk; then a second kernel normalises
 template <class In>
 __global__ void gdn_conv_kernel(float* __restrict__ hist, const In* __restrict__ qkv, const float* __restrict__ w,
-                                In* __restrict__ h, int64_t T) {
+                                In* __restrict__ h, int64_t T, int c_len) {
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
-    if (c >= C) return;
+    if (c >= c_len) return;
     float v0 = hist[c * 3], v1 = hist[c * 3 + 1], v2 = hist[c * 3 + 2];
     const float w0 = w[c * 4], w1 = w[c * 4 + 1], w2 = w[c * 4 + 2], w3 = w[c * 4 + 3];
     for (int64_t t = 0; t < T; ++t) {
-        const float x = ld1(qkv + t * C + c);
+        const float x = ld1(qkv + t * c_len + c);
         const float s = v0 * w0 + v1 * w1 + v2 * w2 + x * w3;
-        st1(h + t * C + c, s / (1.0f + __expf(-s)));
+        st1(h + t * c_len + c, s / (1.0f + __expf(-s)));
         v0 = v1; v1 = v2; v2 = x;
     }
     hist[c * 3] = v0; hist[c * 3 + 1] = v1; hist[c * 3 + 2] = v2;
@@ -526,31 +533,31 @@ __global__ void gdn_conv_kernel(float* __restrict__ hist, const In* __restrict__
 constexpr int CONV_TILE = 64;
 template <class In>
 __global__ void gdn_conv_tiled_kernel(const float* __restrict__ hist, const In* __restrict__ qkv,
-                                      const float* __restrict__ w, In* __restrict__ h, int64_t T) {
+                                      const float* __restrict__ w, In* __restrict__ h, int64_t T, int c_len) {
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
-    if (c >= C) return;
+    if (c >= c_len) return;
     const int64_t t0 = (int64_t) blockIdx.y * CONV_TILE;
     if (t0 >= T) return;
     const int64_t t1 = t0 + CONV_TILE < T ? t0 + CONV_TILE : T;
-    auto input = [&](int64_t t) -> float { return t >= 0 ? ld1(qkv + t * C + c) : hist[c * 3 + (int) (t + 3)]; };
+    auto input = [&](int64_t t) -> float { return t >= 0 ? ld1(qkv + t * c_len + c) : hist[c * 3 + (int) (t + 3)]; };
     float v0 = input(t0 - 3), v1 = input(t0 - 2), v2 = input(t0 - 1);
     const float w0 = w[c * 4], w1 = w[c * 4 + 1], w2 = w[c * 4 + 2], w3 = w[c * 4 + 3];
     for (int64_t t = t0; t < t1; ++t) {
-        const float x = ld1(qkv + t * C + c);
+        const float x = ld1(qkv + t * c_len + c);
         const float s = v0 * w0 + v1 * w1 + v2 * w2 + x * w3;
-        st1(h + t * C + c, s / (1.0f + __expf(-s)));
+        st1(h + t * c_len + c, s / (1.0f + __expf(-s)));
         v0 = v1; v1 = v2; v2 = x;
     }
 }
 // the history after the chunk: its last three inputs (the older history where the chunk is shorter than 3)
 template <class In>
-__global__ void gdn_conv_hist_kernel(float* __restrict__ hist, const In* __restrict__ qkv, int64_t T) {
+__global__ void gdn_conv_hist_kernel(float* __restrict__ hist, const In* __restrict__ qkv, int64_t T, int c_len) {
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
-    if (c >= C) return;
+    if (c >= c_len) return;
     float v[3];
     for (int k = 0; k < 3; ++k) {
         const int64_t t = T - 3 + k;
-        v[k] = t >= 0 ? ld1(qkv + t * C + c) : hist[c * 3 + (int) (t + 3)];
+        v[k] = t >= 0 ? ld1(qkv + t * c_len + c) : hist[c * 3 + (int) (t + 3)];
     }
     hist[c * 3] = v[0]; hist[c * 3 + 1] = v[1]; hist[c * 3 + 2] = v[2];
 }
@@ -566,28 +573,37 @@ void check(const char* what) {
 }  // namespace
 
 bool gdn_prompt_supported(int state, int k_heads, int v_heads, int conv_taps) {
-    return state == S && k_heads == HK && v_heads == HV && conv_taps == 4;
+    if (state != S || k_heads != HK || conv_taps != 4 || (v_heads != 48 && v_heads != 32)) return false;
+    gdn_prompt_set_dims(state, k_heads, v_heads);
+    return true;
+}
+
+void gdn_prompt_set_dims(int state, int k_heads, int v_heads) {
+    if (state != S || k_heads != HK || (v_heads != 48 && v_heads != 32)) return;
+    g_hv = v_heads;
+    g_c = 2 * HK * S + v_heads * S;
 }
 
 void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate, float* beta, int64_t T, void* stream) {
-    if (T > 0) gdn_gates_kernel<<<(unsigned) ((T * HV + 255) / 256), 256, 0, (cudaStream_t) stream>>>(ab, dt, ssm_a, gate, beta, T);
+    if (T > 0) gdn_gates_kernel<<<(unsigned) ((T * g_hv + 255) / 256), 256, 0, (cudaStream_t) stream>>>(ab, dt, ssm_a,
+                                                                                                       gate, beta, T, g_hv);
     check("gdn_gates");
 }
 
 template <class In> void conv_impl(float* history, const In* qkv, const float* conv_w, In* h, int64_t T, void* stream) {
     if (T <= CONV_TILE) {
-        gdn_conv_kernel<In><<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, conv_w, h, T);
+        gdn_conv_kernel<In><<<g_c / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, conv_w, h, T, g_c);
     } else {
-        gdn_conv_tiled_kernel<In><<<dim3(C / 128, (unsigned) ((T + CONV_TILE - 1) / CONV_TILE)), 128, 0,
-                                    (cudaStream_t) stream>>>(history, qkv, conv_w, h, T);
-        gdn_conv_hist_kernel<In><<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, T);
+        gdn_conv_tiled_kernel<In><<<dim3(g_c / 128, (unsigned) ((T + CONV_TILE - 1) / CONV_TILE)), 128, 0,
+                                    (cudaStream_t) stream>>>(history, qkv, conv_w, h, T, g_c);
+        gdn_conv_hist_kernel<In><<<g_c / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, T, g_c);
     }
     check("gdn_conv");
 }
 
 uint64_t gdn_work_bytes(int64_t T) {
     const int64_t chunks = (T + CK - 1) / CK;
-    return (uint64_t) chunks * (HK * sizeof(QkChunk) + HV * sizeof(Control));
+    return (uint64_t) chunks * (HK * sizeof(QkChunk) + g_hv * sizeof(Control));
 }
 
 namespace {
@@ -601,7 +617,7 @@ void recurrence_impl(float* state, const In* h, const float* gate, const float* 
         const int chunks = (int) ((T + CK - 1) / CK);
         QkChunk* qk = static_cast<QkChunk*>(work);
         Control* ctl = reinterpret_cast<Control*>(qk + (int64_t) HK * chunks);
-        gdn_prepare_kernel<In><<<(unsigned) (HV * chunks), NTH, 0, s>>>(h, gate, beta, eps, (int) T, qk, ctl);
+        gdn_prepare_kernel<In><<<(unsigned) (g_hv * chunks), NTH, 0, s>>>(h, gate, beta, eps, (int) T, qk, ctl, g_hv, g_c);
         // the shared-memory opt-in is per device (a layer split runs this on several, from different threads)
         static std::atomic<bool> attr[64];   // per In instance
         int dev = 0;
@@ -615,15 +631,15 @@ void recurrence_impl(float* state, const In* h, const float* gate, const float* 
             }
             attr[dev].store(true, std::memory_order_release);
         }
-        gdn_chunk_kernel<In><<<HV * (S / DV), NTH, sizeof(ChunkShared<In>), s>>>(state, h, qk, ctl, y, (int) T);
+        gdn_chunk_kernel<In><<<g_hv * (S / DV), NTH, sizeof(ChunkShared<In>), s>>>(state, h, qk, ctl, y, (int) T, g_hv, g_c);
         if constexpr (sizeof(In) == 4)
-            if (y16 || yn) gdn_out_norm_kernel<<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16, yn, act);
+            if (y16 || yn) gdn_out_norm_kernel<<<dim3((unsigned) T, g_hv), S, 0, s>>>(z, gamma, eps, y, y16, yn, act, g_hv);
         if (y8)
             gdn_out_norm_token_kernel<In, true><<<(unsigned) T, kNormWarps * 32, 0, s>>>(z, gamma, eps, y, y8, y8_scale, nullptr,
-                                                                                       nullptr, act);
+                                                                                       nullptr, act, g_hv);
         else if (yn16)
             gdn_out_norm_token_kernel<In, false><<<(unsigned) T, kNormWarps * 32, 0, s>>>(
-                z, gamma, eps, y, nullptr, nullptr, reinterpret_cast<__nv_bfloat16*>(yn16), rowmax, act);
+                z, gamma, eps, y, nullptr, nullptr, reinterpret_cast<__nv_bfloat16*>(yn16), rowmax, act, g_hv);
     }
     check("gdn_recurrence");
 }

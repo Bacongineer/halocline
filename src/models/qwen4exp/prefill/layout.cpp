@@ -36,6 +36,9 @@ double g_pinned_share = 1.0;
 // Whether the fused experts' buffers apply: a streamed chunk of a pack the fused kernels cover.
 bool fused_ring() {
     if (!fused::enabled()) return false;
+    // The fused prompt kernels carry Flash-Next's widths as compile-time constants.  An A3B pack takes the generic
+    // MMQ path until the A3B variants exist (docs/qwen4-a3b.md, wave 6).
+    if (halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) return false;
     const halo::kernels::cpu::ExpertLayout& lay = halo::kernels::cpu::expert_layout();
     if (!lay.native) return true;
     // EVERY layer: fused_layout() shrinks the MoE buffers to the fused path's needs, so a layer the native kernels do

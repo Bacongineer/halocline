@@ -87,8 +87,12 @@ struct Prefill::Run::Chunk::Experts {
     const int mmq_gt = lay.native ? lay.fmt[(size_t) l].gu_type : 42;
     const int mmq_dt = lay.native ? lay.fmt[(size_t) l].d_type : 42;
     const int mmq_ut = lay.native ? lay.fmt[(size_t) l].up_type : 42;   // the up rows' type
-    const bool fused_nat = use_mmq && stream_all && lay.native && fused::native_supported(mmq_gt, mmq_dt, mmq_ut);
-    const bool fused_l = (use_mmq && stream_all && !lay.native && fused::enabled()) || fused_nat;
+    // The fused prompt kernels are compiled at Flash-Next's widths; an A3B pack takes the generic MMQ path until
+    // their A3B variants exist (docs/qwen4-a3b.md, wave 6).
+    const bool fused_ok = halo::kernels::active_shape() != halo::kernels::Qwen4Shape::A3B;
+    const bool fused_nat = fused_ok && use_mmq && stream_all && lay.native &&
+                           fused::native_supported(mmq_gt, mmq_dt, mmq_ut);
+    const bool fused_l = fused_ok && ((use_mmq && stream_all && !lay.native && fused::enabled()) || fused_nat);
     // CPU share: this layer's CPU experts (rows [T * K - rows_cpu, T * K) of Dm) run on a thread that
     // reads on_cpu, so the future (which waits for the thread) is declared after it
     std::vector<char> on_cpu;
