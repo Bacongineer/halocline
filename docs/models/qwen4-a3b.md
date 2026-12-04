@@ -82,6 +82,21 @@ gates are in `evals/2026-12-03/qwen4-a3b-first-light/`.
   from the same GGUF when the image path is wanted.
 - A Q6 pack, a learned profile, and MTP depth tuning (`--spec 1..6`; depth 2 is Unsloth's default).
 
+## Remaining performance work
+
+The port landed correct and generic. Five paths keep A3B below Flash-Next's 212 tok/s despite half the active
+parameters:
+
+- The `moe_fused*` prompt experts are gated off for A3B, so prefill runs MMQ. The A3B variants are the prefill gap.
+- Q4_K down is not in the device-planned MoE tail (`dec_moe_formats_ok`, `DM_D_FMTS`), so those layers take the host
+  plan.
+- The BF16 gated-residual read is Flash-Next-only; A3B runs the 8-bit copies.
+- The prompt kernels take widths at runtime, which costs unrolling. The hot ones want compile-time A3B variants.
+- The MTP conditional graph capture fails at A3B, so the drafter uses one graph per step.
+
+The 442-475 t/s prefill numbers came from 28-34 token prompts. A 16K and 64K comparison against Flash-Next is the
+first measurement of the next pass. Ticket `27PNFRV` on the lab board tracks the list.
+
 ## Not in use
 
 Multi-GPU, the peer expert tier, NVFP4 packs and the sm_120 kernels were removed with the sm_89 scope. The full
