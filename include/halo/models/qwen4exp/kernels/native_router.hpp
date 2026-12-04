@@ -12,6 +12,13 @@ namespace halo::kernels {
 // four-byte aligned and outputs disjoint from each other and the input.
 // Requires a nonnull ordered CUDA stream. No allocation or synchronization.
 void native_router_top10(const float* logits, int32_t* ids, float* weights, void* stream);
+/// The same contract for ONE token of a 256-expert pack that routes 8 (Qwen4-35B-A3B): reads 256 finite F32
+/// logits, writes 8 I32 IDs and 8 F32 weights, with `native_router_top10`'s softmax, selection order (largest
+/// probability, ties by lower expert index) and 2^-14 clamp.
+void native_router_top8(const float* logits, int32_t* ids, float* weights, void* stream);
+/// Picks the compiled router for `n_expert` logits and `n_top` outputs: (512, 10) is `native_router_top10`,
+/// (256, 8) is `native_router_top8`. Any other pair throws; there is no generic fallback.
+void native_router_topk(const float* logits, int n_expert, int n_top, int32_t* ids, float* weights, void* stream);
 /// n_tok rows at once (logits [n,512], ids/weights [n,10]); each row exactly as the single call.
 void native_router_top10_multi(const float* logits, int32_t* ids, float* weights, int n_tok, void* stream);
 /// Residency-biased routing (opt-in, changes the output): n_tok rows as native_router_top10_multi, except that an

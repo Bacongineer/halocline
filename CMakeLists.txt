@@ -1037,6 +1037,13 @@ target_include_directories(router_top10_parity PRIVATE ${_gpu_include_directorie
 target_link_libraries(router_top10_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME router_top10_parity COMMAND router_top10_parity --selftest)
 
+# the A3B router (top-8 of 256) against a host reference, and the dispatcher that picks it
+add_executable(native_router_topk_parity tests/models/qwen4exp/kernels/native_router_topk_parity.cpp)
+target_include_directories(native_router_topk_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(native_router_topk_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME native_router_topk_parity COMMAND native_router_topk_parity)
+set_tests_properties(native_router_topk_parity PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(s_gemv_parity tests/models/qwen4exp/kernels/s_gemv_parity.cpp)
 target_include_directories(s_gemv_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(s_gemv_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
