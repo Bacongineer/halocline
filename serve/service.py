@@ -45,6 +45,76 @@ EFFORT_TEXT = {"low": "Reasoning effort is set to low. Keep your thinking brief 
                          "elaboration."}
 # the Qwen dialect's closer of thinking; other dialects carry their own
 REASONING_CLOSE = "\n</think>\n\n"
+
+
+LOOP_TRIMMED = "[repeated lines removed]"
+
+
+def trim_looped_reasoning(messages: list[dict], window: int) -> list[dict]:
+    """Earlier turns' thinking with a LineLoop loop is cut where the repeated window starts. A client that sends the
+    thinking back (Qwen keeps it through a tool chain) otherwise feeds the loop to every later turn: the A3B run of
+    2026-12-04 re-read 25K tokens of "OK." per turn and looped 30 turns in a row. Other messages are not copied."""
+    if not window:
+        return messages
+    out = messages
+    for k, m in enumerate(messages):
+        text = m.get("reasoning_content") if m.get("role") == "assistant" else None
+        if not isinstance(text, str) or text.count("\n") < window:
+            continue
+        det, raw, kept = LineLoop(window), text.split("\n"), []    # kept: raw index of each non-blank line
+        cut = None
+        for i, line in enumerate(raw):
+            if line.strip():
+                kept.append(i)
+            if det.feed(line + "\n"):
+                # the loop starts after the window's last line that appears in it once (lines before a loop are
+                # mostly distinct, a loop's are not); a window with no such line is all loop
+                once = [j for j, w in enumerate(det.lines) if det.count[w] == 1]
+                start = once[-1] + 1 if once else 0
+                cut = kept[-window + start] if start < window else None
+                break
+        if cut is None:
+            continue
+        if out is messages:
+            out = list(messages)
+        out[k] = dict(m, reasoning_content="\n".join(raw[:cut]).rstrip() + "\n\n" + LOOP_TRIMMED)
+    return out
+
+
+class LineLoop:
+    """Repeated lines in the thinking: of the last `window` non-blank lines, at most `window * 3 // 16` distinct.
+
+    The token-run guard (thinking-loop-tokens) misses a loop of short lines ("OK." / "Let me run." / "Go."), which a
+    Qwen4-35B-A3B agent run wrote for 24,576 tokens a turn, 30 turns in a row. At 128 lines and 24 distinct the rule
+    caught 36 of 37 such turns, typically about 4.5K characters in, and none of 53,241 other thinking turns from the
+    same harness (HADAL's database, 2026-12-04)."""
+
+    def __init__(self, window: int):
+        self.window = window
+        self.most = window * 3 // 16
+        self.part = ""
+        self.lines: collections.deque[str] = collections.deque()
+        self.count: collections.Counter[str] = collections.Counter()
+
+    def feed(self, text: str) -> bool:
+        """Add thinking text; True once the last `window` lines hold at most `most` distinct ones."""
+        hit = False
+        self.part += text
+        while "\n" in self.part:
+            line, self.part = self.part.split("\n", 1)
+            line = line.strip()
+            if not line:
+                continue
+            self.lines.append(line)
+            self.count[line] += 1
+            if len(self.lines) > self.window:
+                old = self.lines.popleft()
+                self.count[old] -= 1
+                if not self.count[old]:
+                    del self.count[old]
+            if len(self.lines) == self.window and len(self.count) <= self.most:
+                hit = True
+        return hit
 # Automatic answer room: thinking leaves the answer max(512, cap // 4) tokens, at most half the cap; a cap below
 # ANSWER_ROOM_MIN_CAP is too small to split and is left as it is.
 ANSWER_ROOM_MIN_CAP = 32
@@ -150,6 +220,7 @@ class Service:
         self.answer_room: str | int = "auto"             # answer reserve when thinking: "auto" or a fixed token count (0: none)
         self.reasoning_effort: str | None = None         # effort for a request that names none (None: the template's)
         self.thinking_loop_tokens = 256                  # one token repeated this often in the thinking ends it (0: off)
+        self.thinking_loop_lines = 128                   # a window of thinking lines this long, 3/16 distinct, ends it (0: off)
         self.anthropic_think_unasked = True               # "anthropic_thinking": "on_request" -> False
         self.stop_ids = {t for s in self.dialect.stop_texts for t in tokenizer.encode(s, parse_special=True)}
 
@@ -781,6 +852,7 @@ class Service:
     def render_prompt(self, messages, tools, kwargs) -> str:
         """Render the template. With `effort_end`, a non-default effort is rendered as the default up to the answer
         (same prefix, cache kept) and follows as a short system turn right before it."""
+        messages = trim_looped_reasoning(messages, self.thinking_loop_lines)
         if kwargs.get("reasoning_effort") not in (None, ""):
             kwargs = dict(kwargs, reasoning_effort=self.dialect.effort_level(kwargs["reasoning_effort"]))
         kwargs = self.dialect.template_kwargs(kwargs)
@@ -1235,6 +1307,8 @@ class Service:
                     soft_stops = live is not None and "stop_soon" in inspect.signature(self.engine.generate).parameters
                     closed_early = False                # the thinking was already closed once
                     run_id, run_n = None, 0             # the token the thinking is repeating, and how often in a row
+                    lines = LineLoop(self.thinking_loop_lines) if self.thinking_loop_lines else None
+                    line_hit = False                    # the thinking's recent lines repeat (LineLoop)
                     for ev in opening:
                         yield "event", ev
                     while True:
@@ -1306,6 +1380,8 @@ class Service:
                                 tail = (tail + piece)[-2:]
                                 state0 = parser.state
                                 evs = cut(parser.feed(piece))
+                                if lines is not None and state0 == "reasoning" and parser.state == "reasoning" and piece:
+                                    line_hit = lines.feed(piece) or line_hit
                                 if lp_channels is not None:
                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
                                     for item in lp_channels.token(lp, state0, parser.state, evs):
@@ -1330,6 +1406,10 @@ class Service:
                                     break
                                 if (self.thinking_loop_tokens and run_n >= self.thinking_loop_tokens
                                         and parser.state == "reasoning" and not parser.buf and not detok.pending()):
+                                    wrap = looped = True
+                                    break
+                                if (line_hit and parser.state == "reasoning" and not parser.buf
+                                        and not detok.pending()):
                                     wrap = looped = True
                                     break
                                 if one_call and any(ev.kind == "tool_call" for ev in evs):
@@ -1413,6 +1493,10 @@ class Service:
                                 break                   # no room to answer: "length"
                             if asked:
                                 print(f"[server] answer now: closing the thinking after {thinking_n} tokens", flush=True)
+                            elif looped and line_hit:
+                                print(f"[server] thinking repeated its last {lines.window} lines ({len(lines.count)} "
+                                      f"distinct), ending it after {thinking_n} tokens", flush=True)
+                                line_hit, lines = False, None   # one close per reply
                             elif looped:
                                 print(f"[server] thinking repeated one token {run_n} times, ending it", flush=True)
                             else:
