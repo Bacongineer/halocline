@@ -33,24 +33,10 @@ Start with `halocline serve --config halo_config.json`. Model paths are relative
 card it has to be `cpu` at 262,144 tokens. The dense guide explains the two profiles
 ([Qwen3.8-27B](../models/qwen38-27b.md#two-profiles)).
 
-## Both models, one server
+## Both models on one card
 
-```json
-{
-  "version": 2,
-  "models": [
-    { "alias": "Flash-Next", "model": "QFN-UD-IQ4_XS.halo", "gpu": "0", "kv": "int8", "max-context": 262144,
-      "idle-sleep": 300 },
-    { "alias": "Qwen3.8-27B", "model": "Qwen3.8-27B-UD-Q4_K_XL-vision.halo", "gpu": "0", "long-context": true,
-      "vision": "cpu", "idle-sleep": 300 }
-  ],
-  "engine": { "spec": 8, "prefill": "auto" },
-  "server": { "host": "127.0.0.1", "port": 8080 }
-}
-```
-
-One model loads at a time; a request for the other swaps engines ([models and the router](models.md)). A setting in
-`engine` reaches both models only where the model takes it, so `prefill` is left out for the dense path.
+Run one server per model and put the Halocline console in front: it starts the model a request names, stops the other
+first, and answers on one port ([console](../console.md)). Each model keeps its own config file, like the two above.
 
 ## A smaller Ada card
 

@@ -627,13 +627,13 @@ class Startup(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn(f"[server] error: model 'Big One': file not found: {gone} (the \"model\" key in ", err)
         self.assertNotIn("Errno", err)
-        code, err = self.run_server({"models": [{"model": str(gone)}, {"model": str(folder)}, {"model": str(gone2)}]}, *eng)
+        code, err = self.run_server({"models": [{"model": str(folder)}]}, *eng)
         self.assertEqual(code, 2)
-        lines = [x for x in err.splitlines() if x.startswith("[server] error:")]
-        self.assertEqual(len(lines), 3)
-        self.assertIn(f"models[0]: file not found: {gone} ", lines[0])
-        self.assertIn(f"models[1]: {folder} is a directory", lines[1])
-        self.assertIn(f"models[2]: file not found: {gone2} ", lines[2])
+        self.assertIn(f"models[0]: {folder} is a directory", err)
+        # several entries: refused before their files are read (one model per process)
+        code, err = self.run_server({"models": [{"model": str(gone)}, {"model": str(gone2)}]}, *eng)
+        self.assertEqual(code, 2)
+        self.assertIn("serves one model", err)
         self.assertNotIn("Errno", err)
 
     def test_model_file_of_the_command_line(self):

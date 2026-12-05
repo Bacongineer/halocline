@@ -45,7 +45,6 @@ from serve.util.console import LEGEND, tagged  # noqa: E402
 from serve.util.text import ByteTokenizer  # noqa: E402
 
 
-SWAP_START_TRIES = 2      # a swap's load: a second try for VRAM still being released, not a third for clients to wait on
 
 
 def fail(msg: str) -> None:
@@ -198,9 +197,8 @@ def drop_sidecar_vision(cfg: dict) -> None:
     del cfg["vision"]
 
 
-def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
-    """The Service of one checked model, unloaded. With several models a numbered vision sidecar waits for its model's
-    turn too."""
+def build_model(a, cfg: dict, logs, known) -> Service:
+    """The Service of the checked model, unloaded."""
     from serve.engine import modelfile
     files = cfg.get("tokenizer")
     if files is None:                                   # the mock engine: a directory, or the byte tokenizer without one
@@ -224,7 +222,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
         vision = None
         env = child_env(cfg)
         sampling_defaults = {**sampling_defaults_from_config(cfg), **a.sampling_launch}
-        if a.lazy and not multi:
+        if a.lazy:
             drop_sidecar_vision(cfg)
         shown = [x for x in cfg["items"] if x not in cfg.get("shared_items", ())]
         shown += sampling_items(sampling_defaults) + [x for x in [vision_item(cfg.get("vision"), cfg)] if x]
@@ -237,8 +235,8 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
                 vision = EngineVision(cfg["vision"])
             else:
                 vision = Vision(cfg["vision"], log=open(cfg["log"], "a", encoding="utf-8") if cfg.get("log") else None,
-                                env=vision_env(env, mode), start=not multi)
-        if a.lazy and not multi:
+                                env=vision_env(env, mode), start=True)
+        if a.lazy:
             print(tagged("model", "unloaded, the first request loads it"), flush=True)
         if cfg.get("log"):                              # follow the engine's log file
             threading.Thread(target=tail_file, args=(logs, cfg["log"], "eng"), daemon=True).start()
@@ -275,27 +273,10 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     svc.answer_room = a.answer_room
     svc.reasoning_effort = a.reasoning_effort
     svc.thinking_loop_tokens = a.thinking_loop_tokens
+    svc.thinking_loop_lines = a.thinking_loop_lines
     svc.gpu_indices = gpus_in_play(cfg, engine_args(cfg) if not a.mock_engine else [])   # the cards /metrics reads
     svc.gpu_index = svc.gpu_indices[0]
-    if multi:
-        svc.start_tries = SWAP_START_TRIES
     return svc
-
-
-def check_models(services: list[Service]) -> None:
-    """Refuse model names that answer for two entries, and one conversation folder shared by two: each model's chats keep
-    their own budget."""
-    seen: dict[str, Service] = {}
-    folders: dict[str, str] = {}
-    for svc in services:
-        for name in svc.served_names():
-            if seen.setdefault(name, svc) is not svc:
-                fail(f"--config: {name!r} names two models: give each its own alias")
-        args = getattr(svc.engine, "spawn", (None, []))[1]
-        where = flag_value(args, "--conversation-cache-dir")
-        if where and (flag_value(args, "--conversation-cache-disk-mib") or "0") != "0" and \
-                folders.setdefault(where, svc.model) != svc.model:
-            fail(f"--config: {svc.model} and {folders[where]} share the conversation folder {where}: give each its own")
 
 
 def main() -> int:
@@ -306,8 +287,10 @@ def main() -> int:
                                   if engine_bin else None)
     except ValueError as e:
         fail(f"--config: {e}")
-    a = settings[0][0]                                  # the options every model shares read the same in each
-    multi = len(settings) > 1
+    if len(settings) > 1:
+        fail(f"--config: {len(settings)} models: a server process serves one model; run one process per model "
+             "(the Halocline console runs several, docs/console.md)")
+    a = settings[0][0]
     service.DEBUG, engine_process.REQUEST_LINES = a.debug, a.request_lines
     logs = LogBuffer()                                  # this process's and the engine's output
     sys.stdout, sys.stderr = (TeeStream(ColorStream.wrap(sys.stdout), logs, "srv"),
@@ -332,14 +315,13 @@ def main() -> int:
     except OSError:
         fail(f"port {a.port} is in use (--port N)")
     width = max(len(c.get("model_name") or "") for c in cfgs) + 1
-    shared = [x for x in cfgs[0].get("items", []) if all(x in c.get("items", []) for c in cfgs[1:])] if multi else []
+    shared = []
     line, shared_sleep = shared_line(shared, [m[0].idle_sleep for m in settings])
     if line:
         print(tagged("engine", line), flush=True)
     for c in cfgs:
         c["shared_items"], c["name_width"] = shared, width
-    services = [build_model(m[0], cfg, logs, multi, known) for m, cfg in zip(settings, cfgs)]
-    check_models(services)
+    services = [build_model(m[0], cfg, logs, known) for m, cfg in zip(settings, cfgs)]
     router = Router(services)
     svc = router.front
     svc.image_sources = image_sources
@@ -389,7 +371,7 @@ def main() -> int:
                 if getattr(engine, "batch", 0):
                     print(tagged("slots", f"par={engine.batch} ctx/slot={engine.max_context}"
                                  + (" (slot-full-context)" if m.slot_full_context else "") + ", others queue"), flush=True)
-            print(tagged("weights", f"loaded{f' {s.model}' if multi else ''}, ctx={engine.max_context} "
+            print(tagged("weights", f"loaded, ctx={engine.max_context} "
                                     f"images={'on' if s.vision else 'off'}"), flush=True)
             # with image input on, whether video works too: the encoder's own word (FFmpeg found or not), once
             video = s.vision.video_state() if s.vision is not None and hasattr(s.vision, "video_state") else None
@@ -402,7 +384,7 @@ def main() -> int:
 
     for s, m in zip(services, (x[0] for x in settings)):
         s.start_idle_unload()
-        s.start_idle_sleep(announce=not shared_sleep, name=s.model if multi else None)
+        s.start_idle_sleep(announce=not shared_sleep, name=None)
         s.on_loaded = announcer(s, m)
 
     # the one place the addresses and the APIs are printed: the server listens before the model loads
@@ -421,10 +403,7 @@ def main() -> int:
         if exposed_without_key(a.host, svc.api_key):
             print(tagged("warning", "no api key, open to the network (--api-key KEY)"), flush=True)
     if not a.mock_engine and not a.lazy:
-        if multi:
-            router.preload(svc)                         # the first entry; a failed load leaves the others servable
-        else:
-            svc.start_load()                            # the page and the API are up; requests wait for the load
+        svc.start_load()                                # the page and the API are up; requests wait for the load
     if a.open:
         open_when_ready(svc, f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}/",
                         now=bool(a.mock_engine or a.lazy))

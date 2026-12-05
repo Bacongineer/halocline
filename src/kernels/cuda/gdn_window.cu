@@ -531,7 +531,7 @@ __global__ void __launch_bounds__(128) rec_norm_kernel(const DecRecArgs a, int T
 }  // namespace
 
 #ifndef FZ_DEV_ONLY   // host side: another translation unit (the mid chain) takes only the device code
-// widths: 2048 (Qwen4-35B-A3B), 2560 (Qwen3.8-Flash-Next), 5120 (the 27B dense)
+// widths: 2048, 2560 and 5120 (the n_embd of each shipped shape)
 bool dec_gdn_rec_supported(int n_embd) { return n_embd == 2048 || n_embd == 2560 || n_embd == 5120; }
 
 // the kernel for a block width: NJ = n_embd / 256
