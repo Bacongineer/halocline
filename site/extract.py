@@ -497,8 +497,8 @@ def build_machine() -> Dataset:
         ("build", "cmake -S . -B build -G Ninja"),
         ("test", "ctest --test-dir build -L cpu"),
         ("convert", "tools/convert/convert.py --gguf Qwen3.8-27B"),
-        ("serve_dense", "bin/halocline serve Qwen3.8-27B"),
-        ("quality", "bin/halocline-bench --model Qwen3.8-27B"),
+        ("serve_dense", "halocline serve Qwen3.8-27B"),
+        ("quality", "halocline-bench --model Qwen3.8-27B"),
     ]:
         block = code_block_with(readme, needle)
         ds.add(f"commands.{key}.text", block["text"], f"{readme} line {block['line']}")

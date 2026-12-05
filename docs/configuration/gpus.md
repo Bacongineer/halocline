@@ -37,7 +37,7 @@ card and only the token embedding waits in page-locked RAM.
 `error`. A model file's flags decide which cards a model may use, so name the model:
 
 ```sh
-bin/halocline --model PACK.halo --gpu auto --gpu-plan
+halocline --model PACK.halo --gpu auto --gpu-plan
 ```
 
 The server prints the same notes and warning at start. `--vision <GPU number>` runs the image encoder on that card;

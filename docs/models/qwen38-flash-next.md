@@ -39,7 +39,7 @@ Do not combine `--draft-vocab` with `--sections-from`. Only the drafter uses the
 ## Run
 
 ```sh
-bin/halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
+halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
     --spec 8 --prefill auto --max-context 262144 --kv int8
 ```
 

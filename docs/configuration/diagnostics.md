@@ -2,7 +2,7 @@
 
 Flags for measuring, debugging and testing the engine. All are off by default and are not settings.
 
-Binary: **CLI** = `bin/halocline generate` (one-shot, `--tokens IDS`), **serve** = the engine under the server or
+Binary: **CLI** = `halocline generate` (one-shot, `--tokens IDS`), **serve** = the engine under the server or
 `--serve`, **bench** = `halocline-bench`. "Flash-Next" marks a flag the sparse adapter takes; the dense path rejects it
 as an unknown argument.
 

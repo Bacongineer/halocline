@@ -47,7 +47,7 @@ context. `--long-context` sets the cache, the context and the drafter's int8 rin
 (`vision/mmproj`) and serves images on the card (`--vision dynamic`):
 
 ```sh
-bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
+halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
     --spec 8 --long-context --vision dynamic
 ```
 
@@ -78,15 +78,15 @@ their own compiled instantiations, and the default's are instruction-identical t
 Two ready-made configs sit in `examples/`; copy one, point `model` at your pack, and start the server with it:
 
 ```sh
-bin/halocline serve --config examples/qwen38-27b.json        # default: 262,144 tokens, rotated 4-bit K and V
-bin/halocline serve --config examples/qwen38-27b-k8v4.json   # 175,616 tokens, K8V4: the lower KLD
+halocline serve --config examples/qwen38-27b.json        # default: 262,144 tokens, rotated 4-bit K and V
+halocline serve --config examples/qwen38-27b-k8v4.json   # 175,616 tokens, K8V4: the lower KLD
 ```
 
 Or add the flag to your own command line; any setting you give beside it wins, except `--kv`, which must be `q4_0` or
 absent (the flag refuses another rather than silently replacing it):
 
 ```sh
-bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
+halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
     --spec 8 --long-context --vision dynamic
 ```
 
@@ -120,7 +120,7 @@ different names, so a request picks the profile by model name and only one holds
 For the K8V4 profile at 175,616 tokens (the 175,629-cell maximum rounded down to 256):
 
 ```sh
-bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
+halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
     --spec 8 --max-context 175616 --kv k8v4 --mtp-kv int8 --vision dynamic
 ```
 

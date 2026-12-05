@@ -225,6 +225,16 @@ std::string install_root() {
         if (cut == std::string::npos || cut == 0) return std::string();
         dir.resize(cut);
     }
+    // <prefix>/bin/halocline -> <prefix>/lib/halocline (cmake --install, a release archive); an unpacked tree with
+    // serve/ beside bin/; then the source tree of a binary run from its build directory.
+    std::error_code ec;
+    for (const std::string& root : {dir + "/lib/halocline", dir}) {
+        if (std::filesystem::is_regular_file(fs_path(root + "/serve/server.py"), ec)) return root;
+    }
+#ifdef HALO_SOURCE_DIR
+    if (std::filesystem::is_regular_file(fs_path(std::string(HALO_SOURCE_DIR) + "/serve/server.py"), ec))
+        return HALO_SOURCE_DIR;
+#endif
     return dir;
 }
 

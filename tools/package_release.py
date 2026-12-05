@@ -1,101 +1,107 @@
 #!/usr/bin/env python3
-"""Packs a built tree into the release archive: halo-<tag>-<platform>.tar.gz (linux-*) or .zip (windows-*).
+"""Packs an installed tree into the release archive halocline-<tag>-linux-x64.tar.gz, with its SHA-256 and a build record.
 
-Run from a tree that has been built (the executables are in bin/). The archive holds one top-level directory with the
-executables, the server and the Python files it imports, the expert profiles and bench fixtures, the requirements,
-the licences and the docs. On Linux, a tree that has bin/halocline also gets bin/halo in the archive as a symlink to it
-(the rename lands in the same release). No CUDA libraries and no Python environment are packed.
+Install first, then pack the prefix:
 
-    python tools/package_release.py --tag v0.3.1 --platform linux-x64 [--root DIR] [--out DIR]
+    cmake --install build --prefix stage
+    python tools/package_release.py --tag v0.5.0 --prefix stage [--out dist]
 
-Prints the archive's path.
+The archive holds one top-level directory, halocline-<tag>-linux-x64/, laid out as the prefix: bin/ (halocline,
+halocline-bench, halocline-probe, halocline-vision), lib/halocline/ (the server, its Python tools, the expert profiles
+and bench fixtures, requirements.txt) and share/doc/halocline/. lib/halocline/BUILD.txt records the tag, the commit and
+the toolchain. No CUDA libraries and no Python environment are packed. Writes <archive>.sha256 beside it and prints the
+archive's path.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import re
+import subprocess
 import sys
 import tarfile
-import zipfile
 from pathlib import Path
 
 EXECUTABLES = ("halocline", "halocline-bench", "halocline-probe", "halocline-vision")
-PRIMARY = "halocline"          # the binary the release is named for; bin/halo stays as a symlink to it
-ALIAS = "halo"
-TOOLS = ("tools/tokenizer.py", "tools/model_file.py", "tools/migrations/config_v1_to_v2.py")
-FILES = ("requirements.txt", "LICENSE", "THIRD_PARTY_LICENSES", "README.md")
-TREES = ("serve", "data/profiles", "data/bench", "docs")
-SKIP_DIRS = {"__pycache__", "tests", "img", "community", "assets"}   # docs/img, docs/community, docs/assets are web-only
+REQUIRED = ("lib/halocline/serve/server.py", "lib/halocline/requirements.txt", "lib/halocline/tools/model_file.py",
+            "share/doc/halocline/LICENSE")
 SKIP_SUFFIXES = (".pyc",)
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def members(root: Path, windows: bool) -> list[tuple[Path, str, bool]]:
-    """(source, archive path inside the top directory, executable) for every file, in a fixed order."""
-    out: list[tuple[Path, str, bool]] = []
+def run(*cmd: str) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def build_record(tag: str, root: Path, build: Path | None) -> str:
+    """The tag, the commit and the toolchain the binaries were built with (from the build's CMakeCache.txt)."""
+    cache = {}
+    f = build / "CMakeCache.txt" if build else None
+    if f and f.is_file():
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"(CMAKE_CUDA_COMPILER_VERSION|CMAKE_CXX_COMPILER_VERSION|CMAKE_CUDA_ARCHITECTURES|"
+                         r"CMAKE_BUILD_TYPE|HALO_MODELS):[A-Z]+=(.*)", line)
+            if m:
+                cache[m.group(1)] = m.group(2)
+    lines = [f"tag {tag}", f"commit {run('git', '-C', str(root), 'rev-parse', 'HEAD')}"]
+    lines += [f"{k} {v}" for k, v in sorted(cache.items())]
+    return "\n".join(lines) + "\n"
+
+
+def members(prefix: Path) -> list[tuple[Path, str, bool]]:
+    """(source, path inside the top directory, executable) for every file of the prefix, in a fixed order."""
     for name in EXECUTABLES:
-        rel = f"bin/{name}{'.exe' if windows else ''}"
-        if not (root / rel).is_file():
-            sys.exit(f"package_release: {root / rel} is missing; build first")
-        out.append((root / rel, rel, True))
-    for rel in FILES + TOOLS:
-        if not (root / rel).is_file():
-            sys.exit(f"package_release: {root / rel} is missing")
-        out.append((root / rel, rel, False))
-    for tree in TREES:
-        base = root / tree
-        if not base.is_dir():
-            sys.exit(f"package_release: {base} is missing")
-        for p in sorted(base.rglob("*")):
-            rel_parts = p.relative_to(root).parts
-            if not p.is_file() or p.suffix in SKIP_SUFFIXES:
-                continue
-            # the skip list applies below the tree's own directory, not to the tree itself
-            if any(part in SKIP_DIRS for part in p.relative_to(base).parts[:-1]):
-                continue
-            out.append((p, "/".join(rel_parts), False))
+        if not (prefix / "bin" / name).is_file():
+            sys.exit(f"package_release: {prefix / 'bin' / name} is missing; run cmake --install first")
+    for rel in REQUIRED:
+        if not (prefix / rel).is_file():
+            sys.exit(f"package_release: {prefix / rel} is missing; run cmake --install first")
+    out = []
+    for p in sorted(prefix.rglob("*")):
+        if p.is_file() and p.suffix not in SKIP_SUFFIXES and "__pycache__" not in p.parts:
+            rel = p.relative_to(prefix).as_posix()
+            out.append((p, rel, rel.startswith("bin/")))
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tag", required=True, help="the release tag, v<major>.<minor>.<patch>")
-    ap.add_argument("--platform", required=True, choices=("linux-x64", "windows-x64"))
-    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="the built tree")
+    ap.add_argument("--prefix", required=True, type=Path, help="the cmake --install prefix to pack")
+    ap.add_argument("--build", type=Path, default=None, help="the build directory, for the toolchain record")
     ap.add_argument("--out", type=Path, default=Path("dist"))
+    ap.add_argument("--root", type=Path, default=ROOT, help="the source tree (its CMakeLists version must match)")
     a = ap.parse_args()
     if not re.fullmatch(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", a.tag):
-        sys.exit(f"package_release: tag {a.tag!r} is not of the form v0.3.1")
-    cmake_text = (a.root / "CMakeLists.txt").read_text(encoding="utf-8")
-    version = re.search(r"project\(halocline VERSION (\S+)", cmake_text)
+        sys.exit(f"package_release: tag {a.tag!r} is not of the form v0.5.0")
+    version = re.search(r"project\(halocline VERSION (\S+)", (a.root / "CMakeLists.txt").read_text(encoding="utf-8"))
     if not version or a.tag[1:].split("-")[0] != version.group(1):
         sys.exit(f"package_release: tag {a.tag} does not match the CMakeLists version {version and version.group(1)}")
-    windows = a.platform.startswith("windows")
-    top = f"halo-{a.tag}-{a.platform}"
+    prefix = a.prefix.resolve()
+    files = members(prefix)
+    top = f"halocline-{a.tag}-linux-x64"
     a.out.mkdir(parents=True, exist_ok=True)
-    path = a.out / (top + (".zip" if windows else ".tar.gz"))
-    root = a.root.resolve()
-    files = members(root, windows)
-    if windows:
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            for src, rel, _ in files:
-                z.write(src, f"{top}/{rel}")
-    else:
-        with tarfile.open(path, "w:gz") as t:
-            for src, rel, exe in files:
-                info = t.gettarinfo(str(src), f"{top}/{rel}")
-                info.uid = info.gid = 0
-                info.uname = info.gname = "root"
-                info.mode = 0o755 if exe else 0o644
-                with open(src, "rb") as f:
-                    t.addfile(info, f)
-            if (root / "bin" / PRIMARY).is_file():
-                link = tarfile.TarInfo(f"{top}/bin/{ALIAS}")
-                link.type = tarfile.SYMTYPE
-                link.linkname = PRIMARY
-                link.mode = 0o777
-                link.uid = link.gid = 0
-                link.uname = link.gname = "root"
-                t.addfile(link)
+    path = a.out / f"{top}.tar.gz"
+
+    def info(name: str, size: int, exe: bool) -> tarfile.TarInfo:
+        i = tarfile.TarInfo(f"{top}/{name}")
+        i.size, i.mode, i.mtime = size, 0o755 if exe else 0o644, 0
+        i.uid = i.gid = 0
+        i.uname = i.gname = "root"
+        return i
+
+    with tarfile.open(path, "w:gz") as t:
+        for src, rel, exe in files:
+            with open(src, "rb") as f:
+                t.addfile(info(rel, src.stat().st_size, exe), f)
+        record = build_record(a.tag, a.root, a.build).encode()
+        t.addfile(info("lib/halocline/BUILD.txt", len(record), False), io.BytesIO(record))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    (a.out / f"{top}.tar.gz.sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
     print(path)
     return 0
 
