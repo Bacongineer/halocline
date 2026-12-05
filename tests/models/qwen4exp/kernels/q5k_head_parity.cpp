@@ -4,6 +4,8 @@
 #include "halo/kernels/native_mmvq.hpp"
 #include "halo/models/qwen4exp/kernels/q5k_head.hpp"
 #include "halo/kernels/sampler.hpp"
+#include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
+#include "halo/kernels/head_rows.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -15,6 +17,20 @@
 #include <cstring>
 #include <random>
 #include <vector>
+
+// The greedy pick, its probability and the id map, as the engine's draft head does it on sm_89 (mtp/forward.cpp):
+// sample_tokens' one-block argmax, row_top_prob, map_ids.  The reference the head kernels are checked against.
+static bool greedy_top_prob_ref(const float* logits, int n_tokens, int n_vocab, const int32_t* map, int* out, float* probs,
+                                cudaStream_t s) {
+    halo::kernels::SamplerParams sp;
+    sp.greedy = true;
+    sp.temperature = 0.0f;
+    halo::kernels::sample_tokens(logits, n_tokens, n_vocab, nullptr, 0, sp, out, s);
+    halo::kernels::row_top_prob(logits, n_tokens, n_vocab, out, probs, s);
+    if (map != nullptr) halo::kernels::map_ids(out, map, n_tokens, s);
+    return true;
+}
+
 
 namespace k = halo::kernels;
 
@@ -108,7 +124,7 @@ int main(int argc, char** argv) {
             for (int col = 0; col < MT; ++col) {
                 const void* xc = (const char*) xq + (size_t) col * k::native_q8_1_bytes(n_in, 1);
                 k::native_mmvq(13, w, xc, y0, n_in, rr, 1, s);
-                if (!k::sample_greedy_top_prob(y0, 1, rr, nullptr, r_id, r_p, s)) { std::printf("no reference top-prob\n"); break; }
+                if (!greedy_top_prob_ref(y0, 1, rr, nullptr, r_id, r_p, s)) { std::printf("no reference top-prob\n"); break; }
                 if (!k::q5k_head_top1(w, xc, y1, n_in, rr, nullptr, d_id, d_p, scratch, s)) { std::printf("top1 refused\n"); fail = 1; break; }
                 ck(cudaStreamSynchronize(s), "sync");
                 int a_id, b_id;
@@ -127,7 +143,7 @@ int main(int argc, char** argv) {
                 cudaEventRecord(e0, s);
                 for (int it = 0; it < iters; ++it) {
                     k::native_mmvq(13, w, xq, y0, n_in, rr, 1, s);
-                    k::sample_greedy_top_prob(y0, 1, rr, nullptr, r_id, r_p, s);
+                    greedy_top_prob_ref(y0, 1, rr, nullptr, r_id, r_p, s);
                 }
                 cudaEventRecord(e1, s);
                 cudaEventSynchronize(e1);

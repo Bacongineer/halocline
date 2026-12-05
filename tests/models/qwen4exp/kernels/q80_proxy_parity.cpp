@@ -27,6 +27,20 @@
 #include <random>
 #include <vector>
 
+// The greedy pick, its probability and the id map, as the engine's draft head does it on sm_89 (mtp/forward.cpp):
+// sample_tokens' one-block argmax, row_top_prob, map_ids.  The reference the head kernels are checked against.
+static bool greedy_top_prob_ref(const float* logits, int n_tokens, int n_vocab, const int32_t* map, int* out, float* probs,
+                                cudaStream_t s) {
+    halo::kernels::SamplerParams sp;
+    sp.greedy = true;
+    sp.temperature = 0.0f;
+    halo::kernels::sample_tokens(logits, n_tokens, n_vocab, nullptr, 0, sp, out, s);
+    halo::kernels::row_top_prob(logits, n_tokens, n_vocab, out, probs, s);
+    if (map != nullptr) halo::kernels::map_ids(out, map, n_tokens, s);
+    return true;
+}
+
+
 namespace k = halo::kernels;
 
 namespace {
@@ -300,7 +314,7 @@ int main(int argc, char** argv) {
                 else if (v == 1) {
                     k::native_q8_0_mmvq_stream(wg, xq, y1, n_in, nsub, s);
                     k::q5k_head_mask_unmapped(y1 + nbase, d_map + nbase, nctx, s);
-                    k::sample_greedy_top_prob(y1, 1, nsub, d_map, r_id, r_p, s);
+                    greedy_top_prob_ref(y1, 1, nsub, d_map, r_id, r_p, s);
                 } else k::q80_mmvq_rows(wp, d_map, xq, y2, n_in, nsub, s);
                 cudaEventRecord(e1, s);
                 cudaEventSynchronize(e1);

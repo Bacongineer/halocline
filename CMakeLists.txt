@@ -1011,13 +1011,6 @@ target_include_directories(logprobs_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(logprobs_parity PRIVATE kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME logprobs_parity COMMAND logprobs_parity)
 if(HALO_MODEL_QWEN4EXP)
-# the decode QSA top-k and the greedy argmax on thread-block clusters vs the one-CTA kernels, bitwise,
-# captured in a graph too (GPU, synthetic, no model; skips without cluster support); --bench: per-call times
-add_executable(decode_cluster_parity tests/models/qwen4exp/kernels/decode_cluster_parity.cpp)
-target_include_directories(decode_cluster_parity PRIVATE ${_gpu_include_directories})
-target_link_libraries(decode_cluster_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
-halo_gpu_test(NAME decode_cluster_parity COMMAND decode_cluster_parity --selftest)
-
 add_executable(rope_parity tests/models/qwen4exp/kernels/rope_parity.cpp)
 target_include_directories(rope_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(rope_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
