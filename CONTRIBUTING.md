@@ -53,8 +53,8 @@ on the reference machine before the merge.
   another card is in [`RESEARCH.md`](RESEARCH.md): fork it as `halocline-<arch>`.
 - **The Qwen4 family only.** Another model family belongs in `halocline-<family>`, with its adapter under
   `src/models/<family>/`.
-- **Linux x64.** Windows files are being removed; do not add platform branches to the engine. Platform differences go
-  in the platform layer.
+- **Linux x64.** Windows users run the Linux build under WSL2, which keeps every gate (the same binary and kernels); a
+  WSL2 bench is its own machine row. There is no native Windows build. Platform differences go in the platform layer.
 - **One fast path.** No per-user tuning flags and no alternative kernels picked at run time. A change that wins
   replaces the old path; a change that does not win does not merge. Diagnostic flags stay off by default and are not
   documented as settings.

@@ -15,8 +15,8 @@ namespace halo::platform {
 /// This process's id.
 int64_t process_id();
 
-/// The kind of system the program runs on, for a benchmark row: "Linux", "Windows", or "WSL2" for Linux inside the
-/// Windows subsystem.
+/// The kind of system the program runs on, for a benchmark row: "Linux", or "WSL2" for Linux inside the Windows
+/// subsystem (where the driver pages GPU memory, so a few limits differ).
 std::string host_os_name();
 
 /// The Python the server runs under: the virtual environment in `root` (`install_root()`) when it has one, else the interpreter name

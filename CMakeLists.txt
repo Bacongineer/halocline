@@ -59,45 +59,13 @@ set(_gpu_runtime_target CUDA::cudart)
 set(_gpu_blas_target CUDA::cublas)
 set(_gpu_include_directories ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 
-# MSVC reports __cplusplus as 199711L unless /Zc:__cplusplus is given. cuda.h applies alignas(TENSOR_MAP_ALIGN) to
-# CUtensorMap only when __cplusplus says C++11 or later, so without the option the type keeps the 8-byte alignment
-# of its single array member and the TMA descriptors inside a __grid_constant__ kernel-argument struct fault on a
-# misaligned address. The option has to be global: the alignment is decided in the translation unit that reads the
-# header, which is not necessarily one that links the target carrying a compile option.
-if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
-  add_compile_options($<$<COMPILE_LANGUAGE:C>:/Zc:__cplusplus>)
-endif()
-if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
-  # nvcc takes host-compiler options through -Xcompiler, and this reaches every CUDA target.
-  string(APPEND CMAKE_CUDA_FLAGS " -Xcompiler=/Zc:__cplusplus")
-endif()
-# CCCL in CUDA 13.2 and later rejects cl.exe's traditional preprocessor (C1189); nvcc's default Windows host is cl.exe.
-
 # The `warnings` and `platform` targets, one file shared with the standalone `tools/vision` configuration.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/platform.cmake)
 
 # HALO_MODELS: which models this build contains (all of them by default).
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/models.cmake)
 
-# The application manifest, for every program that names a file path in its command line. Windows decodes argv and
-# the CRT's narrow opens in the machine's ANSI code page unless the image says otherwise, so the same pack path
-# opens at one call site and fails at another. The manifest says the process code page is UTF-8 and that long paths
-# are in use; `link.exe` merges the file into the RT_MANIFEST resource it already writes, so there is no mt.exe step
-# and no external .manifest beside the exe. Nothing changes on Linux, where a path is bytes.
-set(_halo_manifest ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/halo.exe.manifest)
-function(halo_embed_manifest target)
-endfunction()
-
-# The vector-extension flags per file, in each compiler's spelling. MSVC has no per-feature ISA switches: /arch:
-# turns on the whole rung (and a TU built with it may use those instructions anywhere in itself, exactly as the
-# GNU flags do), so the run-time probe still decides which of these objects runs.
-#
-# /arch:AVX512 predefines __AVX__, __AVX2__ and __AVX512F/BW/VL/DQ__ but leaves __F16C__, __AVX512VNNI__ and
-# __AVX512VBMI__ undefined, while accepting the intrinsics of all three. The sources branch on those macros (the
-# ggml dot products pick their VNNI form by __AVX512VNNI__), so they are defined to match what the GNU flags give:
-# without it a file compiles down its no-VNNI path and runs slower than the same build on Linux. __BMI2__ is left
-# alone because -mavx2 and -mavx512* do not enable BMI2 either, so that branch is out on both platforms.
+# The vector-extension flags per file; a run-time CPU probe decides which of these objects runs.
   set(_isa_avx512_flags "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mavx512vnni;-mavx512vbmi;-mf16c;-mfma")
   set(_isa_avx2_flags "-mavx2;-mfma;-mf16c")
   set(_isa_avxvnni_flags "-mavx2;-mfma;-mf16c;-mavxvnni;-mbmi2")
@@ -239,35 +207,29 @@ endforeach()
 
 add_executable(halocline-gguf src/artifact/gguf_reader.cpp)
 target_link_libraries(halocline-gguf PRIVATE artifact models)
-halo_embed_manifest(halocline-gguf)
 
 add_executable(halocline-dequant src/artifact/dequant.cpp)
 target_link_libraries(halocline-dequant PRIVATE artifact)
-halo_embed_manifest(halocline-dequant)
 # this file is now nothing but the CLI entry point, and its inherited guard spells that as a "selftest"
 target_compile_definitions(halocline-dequant PRIVATE DEQUANT_SELFTEST)
 if(BUILD_TESTING)
   # the reader refuses a duplicate tensor name at open, naming it (a synthetic GGUF: no model, no GPU)
   add_executable(gguf_reader_test tests/artifact/gguf_reader_test.cpp)
   target_link_libraries(gguf_reader_test PRIVATE artifact)
-  halo_embed_manifest(gguf_reader_test)
   halo_cpu_test(NAME gguf_reader_test COMMAND gguf_reader_test)
   # a split model's shards and their joint view: missing shard, split keys, duplicates, truncation (synthetic)
   add_executable(gguf_split_test tests/core/gguf_split_test.cpp)
   target_include_directories(gguf_split_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(gguf_split_test PRIVATE artifact model)
-  halo_embed_manifest(gguf_split_test)
   halo_cpu_test(NAME gguf_split_test COMMAND gguf_split_test)
   # the adapter registry: lookup by architecture, geometry from metadata, the DeepSeek skeleton (synthetic)
   add_executable(adapter_registry_test tests/model/adapter_registry_test.cpp)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(adapter_registry_test PRIVATE model)
-  halo_embed_manifest(adapter_registry_test)
   halo_cpu_test(NAME adapter_registry_test COMMAND adapter_registry_test)
   # the real adapters, through the program's registration (needs the CUDA runtime, not a GPU's work)
   add_executable(adapter_builtin_test tests/model/adapter_builtin_test.cpp)
   target_link_libraries(adapter_builtin_test PRIVATE models)
-  halo_embed_manifest(adapter_builtin_test)
   halo_gpu_test(NAME adapter_builtin_test COMMAND adapter_builtin_test)
   # shared code must not include a model; models must not include each other
   # a check of the tree's text, in bash and python3: Linux's run covers it for every platform
@@ -389,14 +351,12 @@ if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
   add_executable(file_expert_source_test tests/core/file_expert_source_test.cpp)
   target_link_libraries(file_expert_source_test PRIVATE model_qwen4exp_engine)
-  halo_embed_manifest(file_expert_source_test)
   halo_cpu_test(NAME file_expert_source_test COMMAND file_expert_source_test)
   set_tests_properties(file_expert_source_test PROPERTIES TIMEOUT 60)
   endif()
 
   add_executable(host_registration_test tests/core/host_registration_test.cpp)
   target_link_libraries(host_registration_test PRIVATE tiers)
-  halo_embed_manifest(host_registration_test)
   halo_gpu_test(NAME host_registration_test COMMAND host_registration_test)
   set_tests_properties(host_registration_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()
@@ -404,7 +364,6 @@ endif()
 if(BUILD_TESTING)
   add_executable(direct_upload_test tests/core/direct_upload_test.cpp)
   target_link_libraries(direct_upload_test PRIVATE core)
-  halo_embed_manifest(direct_upload_test)
   halo_gpu_test(NAME direct_upload_test COMMAND direct_upload_test)
   set_tests_properties(direct_upload_test PROPERTIES TIMEOUT 60)
 endif()
@@ -413,7 +372,6 @@ if(HALO_MODEL_QWEN4EXP)
 if(BUILD_TESTING)
   add_executable(expert_profile_save_test tests/core/expert_profile_save_test.cpp)
   target_link_libraries(expert_profile_save_test PRIVATE model_qwen4exp_engine)
-  halo_embed_manifest(expert_profile_save_test)
   halo_cpu_test(NAME expert_profile_save_test COMMAND expert_profile_save_test)
   set_tests_properties(expert_profile_save_test PROPERTIES TIMEOUT 60)
 endif()
@@ -455,9 +413,7 @@ if(BUILD_TESTING)
   target_link_libraries(conversation_store_test PRIVATE model_qwen4exp_engine)
   halo_cpu_test(NAME conversation_store_test COMMAND conversation_store_test)
   set_tests_properties(conversation_store_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
-  # The transfer-failure paths are reached by GNU ld's --wrap, which symbolizes the runtime calls. The Windows
-  # linker has no equivalent, so that one program is not built here; the same source builds the ordinary snapshot
-  # test above, which does port.
+  # The transfer-failure paths are reached by GNU ld's --wrap, which symbolizes the runtime calls.
     add_executable(conversation_transfer_test tests/core/conversation_validation_test.cpp)
     target_compile_definitions(conversation_transfer_test PRIVATE CONVERSATION_TEST_TRANSFERS)
     target_link_options(conversation_transfer_test PRIVATE
@@ -473,13 +429,11 @@ if(BUILD_TESTING)
   # the .halo reader: table, meta JSON, the GGUF view of the source tensors, the layout text, the hc8 table
   add_executable(model_file_test tests/core/model_file_test.cpp)
   target_link_libraries(model_file_test PRIVATE model_qwen4exp_engine)
-  halo_embed_manifest(model_file_test)
   halo_cpu_test(NAME model_file_test COMMAND model_file_test)
   set_tests_properties(model_file_test PROPERTIES TIMEOUT 60)
   # a PLE key held unquantized in the dense index stays in the arena; a quantized key row loads as before
   add_executable(native_dense_ple_key_test tests/core/native_dense_ple_key_test.cpp)
   target_link_libraries(native_dense_ple_key_test PRIVATE model_qwen4exp_engine models)
-  halo_embed_manifest(native_dense_ple_key_test)
   halo_gpu_test(NAME native_dense_ple_key_test COMMAND native_dense_ple_key_test)
   set_tests_properties(native_dense_ple_key_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   # per-layer admission on a sized cache starts each layer in its own range
@@ -493,12 +447,10 @@ if(BUILD_TESTING)
   set_tests_properties(expert_cache_segmented_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   add_executable(file_expert_homes_test tests/core/file_expert_homes_test.cpp)
   target_link_libraries(file_expert_homes_test PRIVATE model_qwen4exp_engine)
-  halo_embed_manifest(file_expert_homes_test)
   halo_gpu_test(NAME file_expert_homes_test COMMAND file_expert_homes_test)
   set_tests_properties(file_expert_homes_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   add_executable(file_expert_repin_test tests/core/file_expert_repin_test.cpp)
   target_link_libraries(file_expert_repin_test PRIVATE model_qwen4exp_engine)
-  halo_embed_manifest(file_expert_repin_test)
   halo_gpu_test(NAME file_expert_repin_test COMMAND file_expert_repin_test)
   set_tests_properties(file_expert_repin_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   add_executable(kv_arena_test tests/core/kv_arena_test.cpp)
@@ -539,7 +491,6 @@ add_executable(halocline src/program/generate.cpp
 halo_ship_to_bin(halocline)
 target_include_directories(halocline PRIVATE ${_gpu_include_directories})
 target_link_libraries(halocline PRIVATE models serve_shared engine_session ${_gpu_runtime_target})
-halo_embed_manifest(halocline)
 # `halocline serve` runs the Python server from install_root() (<prefix>/lib/halocline, or the source tree for a build);
 # the engine reads its expert profiles from data/profiles there.
 
@@ -577,10 +528,8 @@ if(BUILD_TESTING)
   target_include_directories(tokenizer_test PRIVATE include src src/program/tokenizer)
   target_compile_definitions(tokenizer_test PRIVATE _GLIBCXX_ASSERTIONS)
   target_link_libraries(tokenizer_test PRIVATE warnings)
-  halo_embed_manifest(tokenizer_test)
   add_executable(tokenizer_bench tests/program/tokenizer_bench.cpp)
   target_link_libraries(tokenizer_bench PRIVATE tokenizer warnings)
-  halo_embed_manifest(tokenizer_bench)
   halo_cpu_test(NAME tokenizer_test COMMAND tokenizer_test)
   set_tests_properties(tokenizer_test PROPERTIES TIMEOUT 60)
 endif()
@@ -607,13 +556,11 @@ if(BUILD_TESTING)
   # FFmpeg found at run time, or the reason it is not (any machine: CI has no FFmpeg)
   add_executable(ffmpeg_load_test tests/vision/ffmpeg_load_test.cpp)
   target_link_libraries(ffmpeg_load_test PRIVATE vision_core warnings)
-  halo_embed_manifest(ffmpeg_load_test)
   halo_cpu_test(NAME ffmpeg_load_test COMMAND ffmpeg_load_test)
   # video sampling, canvas, timestamps and patches against the reference processor; the committed clip is decoded
   # where this machine has FFmpeg
   add_executable(video_test tests/vision/video_test.cpp)
   target_link_libraries(video_test PRIVATE vision_core warnings)
-  halo_embed_manifest(video_test)
   halo_cpu_test(NAME video_test COMMAND video_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/video/synth.mp4)
   # a prompt's rotary positions with pictures and video groups against the reference's get_rope_index
   add_executable(mrope_positions_test tests/vision/mrope_positions_test.cpp)
@@ -635,7 +582,6 @@ endif()
 add_dependencies(halocline-bench halocline halocline-device git_stamp)
 target_include_directories(halocline-bench PRIVATE ${CMAKE_BINARY_DIR}/stamp)
 target_link_libraries(halocline-bench PRIVATE engine_session platform warnings ${CMAKE_DL_LIBS})
-halo_embed_manifest(halocline-bench)
 target_compile_definitions(halocline-bench PRIVATE
   HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
   HALO_BENCH_DEVICE="$<TARGET_FILE:halocline-device>"
@@ -649,7 +595,6 @@ add_executable(halocline-probe src/program/probe_main.cpp)
 halo_ship_to_bin(halocline-probe)
 add_dependencies(halocline-probe halocline)
 target_link_libraries(halocline-probe PRIVATE engine_session platform warnings ${CMAKE_DL_LIBS})
-halo_embed_manifest(halocline-probe)
 target_compile_definitions(halocline-probe PRIVATE
   HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
   HALO_BENCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/bench")
@@ -741,7 +686,6 @@ set_tests_properties(gqa_far_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_executable(iq_parity tests/kernels/iq_parity.cpp)
 target_include_directories(iq_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(iq_parity PRIVATE kernels ${_gpu_runtime_target})
-halo_embed_manifest(iq_parity)
 # the i-quant fixtures are generated, not shipped.  tools/iq_fixture.py needs python3 + numpy
 # and the repository's vendored gguf-py (no pip installs); it writes deterministic fixtures into the
 # BUILD directory (the source tree is not touched).  The CTest fixture makes generation-to-test order
@@ -752,7 +696,6 @@ halo_embed_manifest(iq_parity)
 # tools/check_benchmarks.py --fix (python3)
 add_executable(community_row_test tests/program/community_row_test.cpp)
 target_link_libraries(community_row_test PRIVATE engine_session platform warnings)
-halo_embed_manifest(community_row_test)
 halo_cpu_test(NAME community_row_test COMMAND community_row_test)
 set_tests_properties(community_row_test PROPERTIES TIMEOUT 60)
 if(Python3_Interpreter_FOUND)
@@ -771,7 +714,6 @@ if(Python3_Interpreter_FOUND)
   add_executable(protocol_test tests/core/protocol_test.cpp)
   target_include_directories(protocol_test PRIVATE include)
   target_link_libraries(protocol_test PRIVATE warnings Threads::Threads)
-  halo_embed_manifest(protocol_test)
   halo_cpu_test(NAME protocol_test
                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/core/protocol_test.py
                           $<TARGET_FILE:protocol_test>)
@@ -1189,23 +1131,18 @@ endif()
 # working-set lock of a host region (CPU only).
 add_executable(platform_memory_test tests/platform/memory_test.cpp)
 target_link_libraries(platform_memory_test PRIVATE core ${_gpu_runtime_target})
-halo_embed_manifest(platform_memory_test)
 halo_cpu_test(NAME platform_memory_test COMMAND platform_memory_test)
 
-# A path carried as UTF-8 reaching the OS intact: the seam in both directions, and a path past 260 chars
-# (longPathAware). The program also runs itself as a child with a non-ASCII name as one argument, which is how a
-# pack path typed by a user arrives; on Windows argv is decoded with the process code page, so that case only
-# passes because this executable carries the application manifest.
+# A path carried as UTF-8 reaching the OS intact: the seam in both directions, and a long path. The program also runs
+# itself as a child with a non-ASCII name as one argument, which is how a pack path typed by a user arrives.
 add_executable(path_utf8_test tests/platform/path_utf8_test.cpp)
 target_link_libraries(path_utf8_test PRIVATE platform)
-halo_embed_manifest(path_utf8_test)
 halo_cpu_test(NAME path_utf8_test COMMAND path_utf8_test)
 set_tests_properties(path_utf8_test PROPERTIES TIMEOUT 60)
 
 # platform::MappedFile, file_size and pread_all on a scratch file (CPU only).
 add_executable(mapped_file_test tests/platform/mapped_file_test.cpp)
 target_link_libraries(mapped_file_test PRIVATE platform)
-halo_embed_manifest(mapped_file_test)
 halo_cpu_test(NAME mapped_file_test COMMAND mapped_file_test)
 set_tests_properties(mapped_file_test PROPERTIES TIMEOUT 60)
   add_executable(mapped_file_large_test tests/platform/mapped_file_large_test.cpp)
@@ -1219,7 +1156,6 @@ foreach(_t cpu_test compiler_test region_test process_pipe_test system_test file
   add_executable(platform_${_t} tests/platform/${_t}.cpp)
   target_link_libraries(platform_${_t} PRIVATE platform Threads::Threads)
   target_include_directories(platform_${_t} PRIVATE include)
-  halo_embed_manifest(platform_${_t})
   halo_cpu_test(NAME platform_${_t} COMMAND platform_${_t})
   set_tests_properties(platform_${_t} PROPERTIES TIMEOUT 120)
 endforeach()
@@ -1227,14 +1163,12 @@ endforeach()
 # the engine's load lines condensed for halocline-bench: lines, throttling, terminal mode (CPU only)
 add_executable(load_summary_test tests/program/load_summary_test.cpp)
 target_link_libraries(load_summary_test PRIVATE engine_session warnings)
-halo_embed_manifest(load_summary_test)
 halo_cpu_test(NAME load_summary_test COMMAND load_summary_test)
 set_tests_properties(load_summary_test PROPERTIES TIMEOUT 60)
 
 # the engine as a child process: an error line in a healthy start does not fail it, an exit before READY does (CPU only)
 add_executable(engine_session_test tests/program/engine_session_test.cpp)
 target_link_libraries(engine_session_test PRIVATE engine_session warnings)
-halo_embed_manifest(engine_session_test)
 halo_cpu_test(NAME engine_session_test COMMAND engine_session_test)
 set_tests_properties(engine_session_test PROPERTIES TIMEOUT 60)
 
@@ -1242,26 +1176,22 @@ set_tests_properties(engine_session_test PROPERTIES TIMEOUT 60)
 add_executable(log_test tests/core/log_test.cpp)
 target_include_directories(log_test PRIVATE include)
 target_link_libraries(log_test PRIVATE warnings)
-halo_embed_manifest(log_test)
 halo_cpu_test(NAME log_test COMMAND log_test)
 set_tests_properties(log_test PROPERTIES TIMEOUT 60)
 
 # halocline-probe's report: rates block and layout (CPU only)
 add_executable(probe_report_test tests/program/probe_report_test.cpp)
 target_link_libraries(probe_report_test PRIVATE engine_session warnings)
-halo_embed_manifest(probe_report_test)
 halo_cpu_test(NAME probe_report_test COMMAND probe_report_test)
 set_tests_properties(probe_report_test PROPERTIES TIMEOUT 60)
 
 # the gpu setting: parsing, the card choice and the roles, over fake card tables (CPU only)
 add_executable(gpu_select_test tests/program/gpu_select_test.cpp)
 target_link_libraries(gpu_select_test PRIVATE engine_session warnings)
-halo_embed_manifest(gpu_select_test)
 halo_cpu_test(NAME gpu_select_test COMMAND gpu_select_test)
 set_tests_properties(gpu_select_test PROPERTIES TIMEOUT 60)
 add_executable(ppl_gate_test tests/program/ppl_gate_test.cpp)
 target_link_libraries(ppl_gate_test PRIVATE engine_session warnings)
-halo_embed_manifest(ppl_gate_test)
 halo_cpu_test(NAME ppl_gate_test COMMAND ppl_gate_test)
 set_tests_properties(ppl_gate_test PROPERTIES TIMEOUT 60)
 add_executable(prompt_chunks_test tests/program/prompt_chunks_test.cpp)
@@ -1272,14 +1202,12 @@ set_tests_properties(prompt_chunks_test PROPERTIES TIMEOUT 60)
 # halocline-probe's suggested values: the worker pick, the balance share and the suggestion lines (CPU only)
 add_executable(probe_derive_test tests/program/probe_derive_test.cpp)
 target_link_libraries(probe_derive_test PRIVATE engine_session warnings)
-halo_embed_manifest(probe_derive_test)
 halo_cpu_test(NAME probe_derive_test COMMAND probe_derive_test)
 set_tests_properties(probe_derive_test PROPERTIES TIMEOUT 60)
 
 # the start-up picks for settings left out: the rules and the printed line (CPU only)
 add_executable(image_loan_test tests/program/image_loan_test.cpp)
 target_link_libraries(image_loan_test PRIVATE engine_session warnings)
-halo_embed_manifest(image_loan_test)
 halo_cpu_test(NAME image_loan_test COMMAND image_loan_test)
 set_tests_properties(image_loan_test PROPERTIES TIMEOUT 60)
 if(HALO_MODEL_QWEN4EXP)
@@ -1287,7 +1215,6 @@ if(HALO_MODEL_QWEN4EXP)
 add_executable(loan_moves_test tests/program/loan_moves_test.cpp src/models/qwen4exp/serve/loan_moves.cpp)
 target_include_directories(loan_moves_test PRIVATE include src/models/qwen4exp/serve)
 target_link_libraries(loan_moves_test PRIVATE warnings)
-halo_embed_manifest(loan_moves_test)
 halo_cpu_test(NAME loan_moves_test COMMAND loan_moves_test)
 set_tests_properties(loan_moves_test PROPERTIES TIMEOUT 60)
 # Adaptive ranking must never pair expert blobs with incompatible slot sizes.
@@ -1301,47 +1228,40 @@ endif()
 add_executable(reply_rows_test tests/program/reply_rows_test.cpp)
 target_include_directories(reply_rows_test PRIVATE src/program/serve)
 target_link_libraries(reply_rows_test PRIVATE warnings)
-halo_embed_manifest(reply_rows_test)
 halo_cpu_test(NAME reply_rows_test COMMAND reply_rows_test)
 set_tests_properties(reply_rows_test PROPERTIES TIMEOUT 60)
 # a sent pick's log probability and the row's likeliest tokens (CPU only)
 add_executable(logprobs_test tests/program/logprobs_test.cpp)
 target_include_directories(logprobs_test PRIVATE src/program/serve include)
 target_link_libraries(logprobs_test PRIVATE warnings)
-halo_embed_manifest(logprobs_test)
 halo_cpu_test(NAME logprobs_test COMMAND logprobs_test)
 set_tests_properties(logprobs_test PROPERTIES TIMEOUT 60)
 # the lines the server reads from the engine: the conversation cache's figures and the context-overflow ERR
 add_executable(protocol_lines_test tests/program/protocol_lines_test.cpp)
 target_include_directories(protocol_lines_test PRIVATE include)
 target_link_libraries(protocol_lines_test PRIVATE warnings)
-halo_embed_manifest(protocol_lines_test)
 halo_cpu_test(NAME protocol_lines_test COMMAND protocol_lines_test)
 set_tests_properties(protocol_lines_test PROPERTIES TIMEOUT 60)
 add_executable(auto_plan_test tests/program/auto_plan_test.cpp)
 target_link_libraries(auto_plan_test PRIVATE engine_session warnings)
-halo_embed_manifest(auto_plan_test)
 halo_cpu_test(NAME auto_plan_test COMMAND auto_plan_test)
 set_tests_properties(auto_plan_test PROPERTIES TIMEOUT 60)
 
 # the grammar engine: parse, accept/reject, UTF-8 across tokens, clone, lazy triggers and the vocabulary mask (CPU only)
 add_executable(grammar_test tests/program/grammar_test.cpp)
 target_link_libraries(grammar_test PRIVATE grammar warnings)
-halo_embed_manifest(grammar_test)
 halo_cpu_test(NAME grammar_test COMMAND grammar_test)
 set_tests_properties(grammar_test PROPERTIES TIMEOUT 120)
 
 # the pack vocabulary reader and the per-request window check (CPU only)
 add_executable(grammar_guard_test tests/program/grammar_guard_test.cpp)
 target_link_libraries(grammar_guard_test PRIVATE grammar warnings)
-halo_embed_manifest(grammar_guard_test)
 halo_cpu_test(NAME grammar_guard_test COMMAND grammar_guard_test)
 set_tests_properties(grammar_guard_test PROPERTIES TIMEOUT 120)
 
 # schema-to-grammar and the tool-call grammar (CPU only)
 add_executable(grammar_schema_test tests/program/grammar_schema_test.cpp)
 target_link_libraries(grammar_schema_test PRIVATE grammar warnings)
-halo_embed_manifest(grammar_schema_test)
 halo_cpu_test(NAME grammar_schema_test COMMAND grammar_schema_test)
 set_tests_properties(grammar_schema_test PROPERTIES TIMEOUT 120)
 
@@ -1349,7 +1269,6 @@ set_tests_properties(grammar_schema_test PROPERTIES TIMEOUT 120)
 foreach(_t grammar_llama_parser_test grammar_llama_state_test grammar_llama_accept_test grammar_llama_schema_test)
   add_executable(${_t} tests/program/${_t}.cpp)
   target_link_libraries(${_t} PRIVATE grammar warnings)
-  halo_embed_manifest(${_t})
   halo_cpu_test(NAME ${_t} COMMAND ${_t})
   set_tests_properties(${_t} PROPERTIES TIMEOUT 300)
 endforeach()
@@ -1378,7 +1297,6 @@ if(HALO_MODEL_QWEN4EXP)
 add_executable(ple_reader_test tests/ngram/ple_reader_test.cpp)
 target_include_directories(ple_reader_test PRIVATE ${_gpu_include_directories})
 target_link_libraries(ple_reader_test PRIVATE model_qwen4exp_kernels kernels core ${_gpu_runtime_target})
-halo_embed_manifest(ple_reader_test)
 halo_gpu_test(NAME ple_reader_selftest COMMAND ple_reader_test --selftest)
 endif()
 
@@ -1499,8 +1417,7 @@ target_sources(kernels_cpu PRIVATE src/kernels/cpu/native_expert.cpp src/kernels
                                          src/kernels/cpu/kq_avx2.cpp
                                          src/kernels/cpu/kq_avx1.cpp src/kernels/cpu/ggml/ggml_cpu_dispatch.cpp
                                          $<TARGET_OBJECTS:ggml_dots_avx2> $<TARGET_OBJECTS:ggml_dots_avx512>)
-# the i-quant rows also use BMI2 (pdep/pext for the sign masks; cpu_avx512_ok requires it). MSVC compiles the
-# intrinsics without a switch.
+# the i-quant rows also use BMI2 (pdep/pext for the sign masks; cpu_avx512_ok requires it)
   set_source_files_properties(src/kernels/cpu/iq_avx512.cpp PROPERTIES COMPILE_OPTIONS "${_isa_avx512_flags};-mbmi2")
 set_source_files_properties(src/kernels/cpu/nvfp4_avx512.cpp PROPERTIES COMPILE_OPTIONS
                             "${_isa_avx512_flags}")
@@ -1515,12 +1432,6 @@ set_source_files_properties(src/kernels/cpu/nvfp4_avx2_vnni.cpp PROPERTIES COMPI
 set_source_files_properties(src/kernels/cpu/kq_avx2.cpp PROPERTIES COMPILE_OPTIONS "${_isa_avx2_flags}")
 # the router lookahead's AVX1 dot (called behind cpu_avx1_ok)
 set_source_files_properties(src/kernels/cpu/kq_avx1.cpp PROPERTIES COMPILE_OPTIONS "${_isa_avx1_flags}")
-# MSVC gives the scalar F16C conversions no working code: its headers declare them nowhere, and with
-# __F16C__ defined the compiler claims the names as its own, so a definition compiled under that macro does not
-# build as written. The file below supplies the pair from the vector intrinsics, which are the same instruction,
-# and it must be compiled without __F16C__ for its definitions to survive; the callers carry prototypes and
-# #pragma function so the calls reach it. The file is empty for every other compiler, and it is not added to the
-# library at all there.
 target_link_libraries(kernels_cpu PUBLIC ggml_quants)
 if(BUILD_TESTING)
   # the router lookahead's dot on each rung this CPU has (AVX2, the older CPUs' AVX1) against a double reference
@@ -1540,7 +1451,6 @@ foreach(_t IN LISTS _mmq_types)
 endforeach()
 target_include_directories(mmq PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(mmq PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda -use_fast_math>)
-# MSVC's COFF object holds 65536 sections; the instantiated MMQ formats exceed that in one TU without /bigobj.
 target_link_libraries(mmq PUBLIC ggml_quants ${_gpu_runtime_target})
 if(HALO_MODEL_QWEN4EXP)
 target_link_libraries(model_qwen4exp_prefill PUBLIC mmq)
@@ -1733,8 +1643,7 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-  # Both programs test a Linux-only surface: the cgroup quota files and the Linux affinity backend's headers.
-  # Neither exists on Windows, so neither is built or run there.
+  # the cgroup quota files and the Linux affinity backend's headers
     add_executable(cpu_quota_test tests/kernels/cpu/cpu_quota_test.cpp)
     target_link_libraries(cpu_quota_test PRIVATE kernels_cpu)
     halo_cpu_test(NAME cpu_quota_test COMMAND cpu_quota_test)
@@ -1783,14 +1692,12 @@ if(BUILD_TESTING)
   halo_cpu_test(NAME iq_avx512_test COMMAND iq_avx512_test)
   set_property(TEST iq_avx512_test APPEND PROPERTY LABELS avx512)
 
-  # DirectFile has a Linux backend and a Windows backend, and this test covers those two; macOS is not a platform
-  # the engine builds for.
-  if((UNIX AND NOT APPLE) OR WIN32)
+  # DirectFile's Linux backend (O_DIRECT reads)
+  if(UNIX AND NOT APPLE)
     add_executable(direct_file_async_test tests/platform/direct_file_async.cpp)
     target_include_directories(direct_file_async_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_definitions(direct_file_async_test PRIVATE HALO_TEST_TMPDIR="${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(direct_file_async_test PRIVATE platform Threads::Threads)
-    halo_embed_manifest(direct_file_async_test)
     halo_cpu_test(NAME direct_file_async_test COMMAND direct_file_async_test)
   endif()
 endif()

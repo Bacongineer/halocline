@@ -34,17 +34,10 @@ add_library(vision_core STATIC
   ${VISION_ROOT}/src/vision/gemm_cpu.cpp
   ${VISION_ROOT}/src/vision/gemm_cpu_avx512.cpp)
 target_include_directories(vision_core PUBLIC ${VISION_ROOT}/include PRIVATE ${VISION_ROOT}/src/vision)
-if(MSVC)
-  # /arch: selects the baseline; the intrinsics used below are available to a function that uses them either way.
-  set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-  # the AVX-512 BF16 file is only called after a run-time CPU check
-  set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu_avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-else()
-  set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
-  # the AVX-512 BF16 file is only called after a run-time CPU check
-  set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu_avx512.cpp
-                              PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512bf16;-mfma")
-endif()
+set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+# the AVX-512 BF16 file is only called after a run-time CPU check
+set_source_files_properties(${VISION_ROOT}/src/vision/gemm_cpu_avx512.cpp
+                            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512bf16;-mfma")
 target_link_libraries(vision_core PUBLIC model_file platform Threads::Threads)
 
 # device side
@@ -58,13 +51,6 @@ add_executable(halocline-vision vision.cpp)
 target_compile_definitions(halocline-vision PRIVATE HALO_VISION_CUDA)
 target_link_libraries(halocline-vision PRIVATE vision_cuda)
 halo_ship_to_bin(halocline-vision)
-# The image and projector paths arrive on the command line, so this program needs the same manifest as the engine:
-# UTF-8 as the process code page and long paths. Built here directly rather than through the root project's helper,
-# because this project also configures on its own.
-if(MSVC)
-  target_link_options(halocline-vision PRIVATE "/MANIFEST:EMBED"
-                      "/MANIFESTINPUT:${VISION_ROOT}/src/platform/halo.exe.manifest")
-endif()
 
 if(BUILD_TESTING)
   add_executable(vision_cpu_parity ${VISION_ROOT}/tests/vision/cpu_parity.cpp)
