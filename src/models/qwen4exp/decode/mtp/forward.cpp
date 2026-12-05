@@ -16,18 +16,11 @@ constexpr bool dec_draft_par() { return true; }
 // Every hyper-connection read of those graphs (and the MLP read's router) as the one-kernel read, whose bits are
 // fused_gr_read_multi's.
 bool dec_draft_ada() {   // `--exp hc_fused_ada=0` keeps the three-kernel reads on 8.9
-    static const bool on = !halo::kernels::hc_fused_supported() && halo::kernels::hc_fused_ada_supported() &&
-                           halo::core::exp_flag("hc_fused_ada", 1) != 0;
+    static const bool on = halo::kernels::hc_fused_ada_supported() && halo::core::exp_flag("hc_fused_ada", 1) != 0;
     return on;
 }
-bool dec_draft_hcf() {
-    static const bool on = halo::kernels::hc_fused_supported() || dec_draft_ada();
-    return on;
-}
-void draft_hc_read(const halo::kernels::HcFusedArgs& a, void* stream) {
-    if (dec_draft_ada()) halo::kernels::hc_fused_ada_read(a, stream);
-    else halo::kernels::hc_fused_read(a, stream);
-}
+bool dec_draft_hcf() { return dec_draft_ada(); }
+void draft_hc_read(const halo::kernels::HcFusedArgs& a, void* stream) { halo::kernels::hc_fused_ada_read(a, stream); }
 
 // The one-kernel hyper-connection read of the rows fa[0..T) (rows at the layer's fixed strides)
 halo::kernels::HcFusedArgs hcf_args(const halo::kernels::FusedGrArgs* fa, int T, float* xn) {
@@ -139,7 +132,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
                 }
                 if (par_ && dec_draft_hcf()) {
                     HcFusedArgs h = hcf_args(fa, T, xn_);
-                    if (hc_fused_q8_rows_ok()) { h.xq = xq_; q8_done = true; }   // mixed's q8_1 rows from the read
+                    h.xq = xq_; q8_done = true;   // mixed's q8_1 rows from the read
                     h.next_early = pdl_ok && q8_done;   // the query projection's blocks start with the read
                     draft_hc_read(h, cs);
                 } else if (T == 1)   // one row: the per-row read (its own rounding)
@@ -315,7 +308,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
             fa[0].w_inject = nullptr; fa[0].eps = EPS; fa[0].lo = lo_; fa[0].rs = rs_; fa[0].mixed = sample_;
             if (T != 1) { err = "mtp: the one-kernel mixer read runs one row"; return false; }
             HcFusedArgs h = hcf_args(fa, 1, xn_);
-            if (hc_fused_q8_rows_ok()) { h.xq = xq_; mixer_q8 = true; }
+            h.xq = xq_; mixer_q8 = true;
             h.next_early = head_pdl;   // the head's blocks start with the read
             draft_hc_read(h, cs);
             pscope_off();

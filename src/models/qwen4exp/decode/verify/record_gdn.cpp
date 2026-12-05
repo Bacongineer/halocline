@@ -34,29 +34,12 @@ bool Verifier::WindowRecorder::gdn(int64_t l, const LayerView& v, bool read_q8) 
     float* gate = v_.gate_L_ + (size_t) gi * MT * HV;
     float* beta = v_.beta_L_ + (size_t) gi * MT * HV;
     PdlScope ps(pdl);   // the layer's GDN kernels, after the hc read
-    // conv, gates, recurrence, gated norm and the output's q8_1 in dec_gdn_rec's one or two launches; at
-    // 2/3 the z projection runs on the side stream beside the recurrence (gdn_window.hpp)
+    // the mid chain (one persistent kernel) where it applies, else the unfused sequence below
     {
-    // a batch window may take the fused recurrence where the qkv and z projections are one pair launch
-    const bool pair_ok = kernels::dense_tc_pair_supported(wqkv->native_type, wg->native_type, (int) N) &&
-                         ((uintptr_t) wqkv->native_data & 15) == 0 && ((uintptr_t) wg->native_data & 15) == 0;
-    const int gdnf = ((!v_.batch_rec_ || pair_ok) && dec_gdn_rec_supported((int) N) && n <= kVerifyMaxT) ? dec_gdnf_mode() : 0;
-    auto rec = [&](const DecRecArgs& ra) {
-        if (v_.batch_rec_) dec_gdn_rec_seg(ra, v_.segb_, (size_t) gi * gdn_floats, n, n, cs);
-        else dec_gdn_rec(ra, n, cs);
-    };
-    const bool gdnf_fork = gdnf >= 2 && v_.sh_cs_ != nullptr && v_.ev_fork_ != nullptr && v_.ev_join_ != nullptr;
-    auto gdnf_z_side = [&] {
-        cudaEventRecord(v_.ev_fork_, cs);
-        cudaStreamWaitEvent(v_.sh_cs_, v_.ev_fork_, 0);
-        PdlScope pz(pdl, true);
-        dense_proj(2, wg->native_type, wg->native_data, v_.xq_, v_.z_, (int) N, (int) ZV, n, v_.sh_cs_);
-        cudaEventRecord(v_.ev_join_, v_.sh_cs_);
-    };
     // compute capability 8.9 (--exp mid_ada=0 leaves it out, mid_ada=2 takes z on dense_tc): the unfused sequence
     // below as one persistent kernel with its bits (mid_chain.hpp).  It needs every SM, so the L2 read-ahead beside
     // the previous combine is joined first
-    if (gdnf == 0 && !v_.batch_rec_ && !v_.prof_on_ && !read_q8 && !ple_open && !lz_open && n <= kMidChainMaxT &&
+    if (!v_.batch_rec_ && !v_.prof_on_ && !read_q8 && !ple_open && !lz_open && n <= kMidChainMaxT &&
         v_.mid_yq_ != nullptr) {
         MidChainArgs ma;
         ma.T = n;
@@ -82,90 +65,8 @@ bool Verifier::WindowRecorder::gdn(int64_t l, const LayerView& v, bool read_q8) 
         }
     }
     if (!read_q8) native_quantize_q8_1(xm, v_.xq_, (int) N, n, cs);
-    // qkv and z in one dense_tc_pair launch for every window width, then the
-    // one-launch recurrence with the gated norm
-    if (gdnf && !pair_ok)
-        note_fallback("GDN qkv + z without dense_tc_pair", wqkv->native_type,
-                      wg->native_type);
-    if (gdnf && pair_ok) {
-        {
-            PdlScope pp(pdl);   // after the hc read or the q8_1 kernel
-            kernels::dense_tc_pair(wqkv->native_type, wqkv->native_data, qkv, (int) C,
-                                   wg->native_type, wg->native_data, v_.z_, (int) ZV, v_.xq_, (int) N, n, cs);
-        }
-        for (int i = 2; i <= 5; ++i) stamp(l, i);
-        DecRecArgs ra;
-        ra.state = state; ra.qkv = qkv; ra.conv_w = (const float*) wc->data; ra.x = xm;
-        ra.w_alpha = (const uint16_t*) wa->data; ra.w_beta = (const uint16_t*) wb->data;
-        ra.dt = (const float*) wdt->data; ra.ssm_a = (const float*) wsa->data; ra.z = v_.z_;
-        ra.gamma = (const float*) wnm->data; ra.h = hb; ra.gate = gate; ra.beta = beta; ra.yq = v_.xq_;
-        ra.C = (int) C; ra.n_embd = (int) N; ra.h_k = (int) HK; ra.h_v = (int) HV; ra.eps = EPS;
-        ra.early_trigger = pdl;   // PDL2: the out projection stages its weights
-        {
-            PdlScope pr(pdl);
-            rec(ra);
-        }
-        stamp(l, 6);
-        dense_proj(4, wout->native_type, wout->native_data, v_.xq_, v_.bo_, (int) ZV, (int) N, n, cs);
-        goto gdn_done;
-    }
-    const bool pk_z = gdnf_fork && v_.sh_hi_ != nullptr && n <= 2;
-    if (pk_z) {   // z at the greatest priority beside qkv, then the one-launch recurrence
-        cudaEventRecord(v_.ev_fork_, cs);
-        cudaStreamWaitEvent(v_.sh_hi_, v_.ev_fork_, 0);
-        {
-            PdlScope pz(pdl, true);
-            dense_proj(2, wg->native_type, wg->native_data, v_.xq_, v_.z_, (int) N, (int) ZV, n, v_.sh_hi_);
-        }
-        cudaEventRecord(v_.ev_join_, v_.sh_hi_);
-        dense_proj(1, wqkv->native_type, wqkv->native_data, v_.xq_, qkv, (int) N, (int) C, n, cs);
-        stamp(l, 2);
-        DecRecArgs ra;
-        ra.state = state; ra.qkv = qkv; ra.conv_w = (const float*) wc->data; ra.x = xm;
-        ra.w_alpha = (const uint16_t*) wa->data; ra.w_beta = (const uint16_t*) wb->data;
-        ra.dt = (const float*) wdt->data; ra.ssm_a = (const float*) wsa->data; ra.z = v_.z_;
-        ra.gamma = (const float*) wnm->data; ra.h = hb; ra.gate = gate; ra.beta = beta; ra.yq = v_.xq_;
-        ra.C = (int) C; ra.n_embd = (int) N; ra.h_k = (int) HK; ra.h_v = (int) HV; ra.eps = EPS;
-        cudaStreamWaitEvent(cs, v_.ev_join_, 0);
-        for (int i = 3; i <= 5; ++i) stamp(l, i);
-        {
-            PdlScope pr(pdl, true);   // after the join
-            dec_gdn_rec(ra, n, cs);
-        }
-        stamp(l, 6);
-        dense_proj(4, wout->native_type, wout->native_data, v_.xq_, v_.bo_, (int) ZV, (int) N, n, cs);
-        goto gdn_done;
-    }
-    if (gdnf_fork && gdnf == 3) gdnf_z_side();
     dense_proj(1, wqkv->native_type, wqkv->native_data, v_.xq_, qkv, (int) N, (int) C, n, cs);
     stamp(l, 2);
-    if (gdnf) {
-        DecRecArgs ra;
-        ra.state = state; ra.qkv = qkv; ra.conv_w = (const float*) wc->data; ra.x = xm;
-        ra.w_alpha = (const uint16_t*) wa->data; ra.w_beta = (const uint16_t*) wb->data;
-        ra.dt = (const float*) wdt->data; ra.ssm_a = (const float*) wsa->data; ra.z = v_.z_;
-        ra.gamma = (const float*) wnm->data; ra.h = hb; ra.gate = gate; ra.beta = beta; ra.yq = v_.xq_;
-        ra.C = (int) C; ra.n_embd = (int) N; ra.h_k = (int) HK; ra.h_v = (int) HV; ra.eps = EPS;
-        ra.early_trigger = pdl;   // PDL2: the out projection stages its weights
-        if (gdnf_fork) {
-            if (gdnf == 2) gdnf_z_side();
-            ra.o = v_.y_;
-            dec_gdn_rec_split(ra, n, cs);
-            for (int i = 3; i <= 5; ++i) stamp(l, i);
-            cudaStreamWaitEvent(cs, v_.ev_join_, 0);
-            PdlScope pn(pdl, true);   // the norm follows the join
-            dec_gdn_rec_norm(ra, n, cs);
-            stamp(l, 6);
-            dense_proj(4, wout->native_type, wout->native_data, v_.xq_, v_.bo_, (int) ZV, (int) N, n, cs);
-        } else {
-            dense_proj(2, wg->native_type, wg->native_data, v_.xq_, v_.z_, (int) N, (int) ZV, n, cs);
-            for (int i = 3; i <= 5; ++i) stamp(l, i);
-            dec_gdn_rec(ra, n, cs);
-            stamp(l, 6);
-            dense_proj(4, wout->native_type, wout->native_data, v_.xq_, v_.bo_, (int) ZV, (int) N, n, cs);
-        }
-        goto gdn_done;
-    }
     }
     if (v_.batch_rec_) {   // each row from its segment's conv history, the slots read from the table
         gdn_conv_l2_seg(v_.segb_, (size_t) gi * gdn_floats + (size_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size,
