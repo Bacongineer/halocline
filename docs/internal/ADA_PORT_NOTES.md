@@ -50,7 +50,7 @@ the fallback so the trap is never launched.
   +2.8 %, with prose's window time -3.3 %. So only prose gains beyond the spread; expert hit rates are unchanged. Other
   load on the machine moves these numbers: in an A/B during which a video played at some time, one conv run lost 21.5 %
   across every window width. Log `utilization.decoder` beside an A/B to see this.
-- HC read and route together, against the build without them: `local_bench/engine_bench.py --tests community`, a fresh
+- HC read and route together, against the build without them: `tools/bench/engine_bench.py --tests community`, a fresh
   server from `halo_config.json`, 450 W, DDR5-4400, 4 rotated pairs, development only. conv / struct / prose /
   decode_tps 111.2 / 200.3 / 120.4 / 170.2 -> 118.7 / 212.3 / 127.3 / 180.1, +5.8 %, faster in every pair. decode_tps
   ranges 163.1 to 175.2 and 178.0 to 182.5. Same builds, plain halo-bench with the log on, 14 pairs: +5.53 %; the hc

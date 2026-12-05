@@ -4,7 +4,7 @@
 It starts no engine: start the server first (Halocline: halocline serve --config halo_config.json; Strata: its own
 launcher), then run
 
-    python engine_bench.py [--url http://127.0.0.1:8080] [--tests community,modeldock] [--runs 2] [--out result.json]
+    python tools/bench/engine_bench.py [--url http://127.0.0.1:8080] [--tests community,modeldock] [--runs 2] [--out result.json]
 
 Tests
   community  Halocline's community-1 workload over HTTP: the conv, struct and prose prompts of data/bench (thinking off,
