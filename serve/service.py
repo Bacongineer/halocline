@@ -87,7 +87,7 @@ class LineLoop:
     The token-run guard (thinking-loop-tokens) misses a loop of short lines ("OK." / "Let me run." / "Go."), which a
     Qwen4-35B-A3B agent run wrote for 24,576 tokens a turn, 30 turns in a row. At 128 lines and 24 distinct the rule
     caught 36 of 37 such turns, typically about 4.5K characters in, and none of 53,241 other thinking turns from the
-    same harness (HADAL's database, 2026-12-04)."""
+    same agent harness (its stored sessions, 2026-12-04)."""
 
     def __init__(self, window: int):
         self.window = window
