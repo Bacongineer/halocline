@@ -978,7 +978,7 @@ DOC_LABELS = (
     ("docs/testing.md", "the gates"),
     ("docs/community/", "the community row"),
     ("docs/precision/", "the precision page"),
-    ("docs/research/", "the research notes"),
+    ("docs/internal/research/", "the research notes"),
     ("README.md", "the README"),
     ("docs/internal/SPECS.md", "the reference machine"),
     ("CONTRIBUTING.md", "contributing"),

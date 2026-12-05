@@ -31,7 +31,7 @@ kept as provenance, not as links a reader can follow.
 ## Sources
 
 Every arXiv id below was checked on arxiv.org on 2026-11-17, and the titles are quoted as arXiv prints them. Model
-and data sources used by the engine are listed in [`RESEARCH.md`](../internal/RESEARCH.md).
+and data sources used by the engine are listed in [`RESEARCH.md`](../RESEARCH.md).
 
 | Paper | Title | Read for |
 |---|---|---|
@@ -57,4 +57,4 @@ and data sources used by the engine are listed in [`RESEARCH.md`](../internal/RE
 
 Two of these changed a gate. The KLD limitation in 2606.19558 is why every serve also runs needle retrieval at 36K and
 137K. The decision-margin result in 2608.06564 is why the smoke test keeps a tool-call check. The rest were read and
-changed nothing; [`RESEARCH.md`](../internal/RESEARCH.md) gives the reason per row.
+changed nothing; [`RESEARCH.md`](../RESEARCH.md) gives the reason per row.

@@ -1,7 +1,7 @@
 # Testing and quality gates
 
 What runs today, what each gate proves, and what is still missing. The method pages are `docs/precision/quality.md` and
-`docs/research/FINDINGS.md`; this page is the checklist.
+`docs/internal/research/FINDINGS.md`; this page is the checklist.
 
 ## What runs on every engine change
 

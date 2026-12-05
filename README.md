@@ -369,11 +369,10 @@ size does to the expert pool, and what a row records.
 | `evals/` | every measurement: command, raw JSON, logs, and the script that made it |
 | `gates/` | SASS hashes per step, whole objects and per function |
 | `logs/` | build and test logs per step |
-| `docs/design/` | the build spec and the review notes the engine was planned from |
 | `console/`, [`docs/console.md`](docs/console.md) | the console: one page and one API port for every model on the machine |
 | [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
 | [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
-| `docs/research/` | the research notes behind the design, with sources |
+| [`docs/internal/`](docs/internal/) | working notes, not user docs: the reference machine, the recipe, the port notes, the build spec and review notes (`design/`), and the research notes with sources (`research/`) |
 | [`docs/internal/SPECS.md`](docs/internal/SPECS.md) | the reference machine |
 | [`docs/internal/RESEARCH.md`](docs/internal/RESEARCH.md) | the recipe and the sources, applied or read |
 | [`docs/internal/LIFTS.md`](docs/internal/LIFTS.md) | the base snapshot's hashes and what came from where |
