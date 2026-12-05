@@ -12,6 +12,7 @@
 // per thread, issued S - 1 chunks ahead across tile boundaries, the first ones before the grid dependency wait:
 // weights are constant).  The q8_1 columns are read through L1.
 #include "halo/models/qwen4exp/kernels/dense_tc.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/kernels/pdl.hpp"
 
 #include <cuda_fp16.h>
@@ -471,11 +472,17 @@ __global__ void __launch_bounds__(MT * KS * 128) dense_tc_kernel(const uint8_t* 
 #endif
 }
 
-// A matrix into L2 for a later kernel.  Its bulk prefetches needed compute capability 9.0, so on sm_89 the kernel is
-// empty (roadmap: give it Ada's prefetch.global.L2, or drop the draft's calls, behind an A/B).
+// A matrix into L2 for a later kernel.  The bulk prefetches it had needed compute capability 9.0, so the plain launch
+// (`--exp draft_pf=1`, the default until the A/B) does nothing; `draft_pf=2` prefetches each 128-byte line with Ada's
+// prefetch.global.L2, one line per thread per step over the grid.
 __global__ void __launch_bounds__(32) dense_tc_l2_kernel(const uint8_t* __restrict__ w, size_t bytes) {
     (void) w;
     (void) bytes;
+}
+__global__ void __launch_bounds__(256) dense_tc_l2_ada_kernel(const uint8_t* __restrict__ w, size_t bytes) {
+    const size_t step = (size_t) gridDim.x * blockDim.x * 128;
+    for (size_t o = ((size_t) blockIdx.x * blockDim.x + threadIdx.x) * 128; o < bytes; o += step)
+        asm volatile("prefetch.global.L2 [%0];" ::"l"(w + o));
 }
 
 template<int TYPE, int S, int MT, int KS>
@@ -583,6 +590,14 @@ void dense_tc(int type, const void* w, const void* x, float* y, int n_in, int n_
 
 void dense_tc_l2_prefetch(const void* w, size_t bytes, void* stream) {
     if (((uintptr_t) w & 15) != 0 || bytes < 16) return;
+    // --exp draft_pf: 0 no launch, 1 the empty launch (today's behaviour), 2 Ada's L2 prefetch (roadmap E0-4, A/B)
+    static const int mode = (int) halo::core::exp_flag("draft_pf", 1);
+    if (mode == 0) return;
+    if (mode == 2) {
+        const unsigned blocks = (unsigned) std::min<size_t>(64, (bytes + 256 * 128 - 1) / (256 * 128));
+        dense_tc_l2_ada_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>((const uint8_t*) w, bytes);
+        return;
+    }
     launch_pdl(dense_tc_l2_kernel, dim3(16), dim3(32), 0, (cudaStream_t) stream, (const uint8_t*) w, bytes);
 }
 
