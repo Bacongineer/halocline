@@ -45,7 +45,6 @@ foreach(_a IN LISTS CMAKE_CUDA_ARCHITECTURES)
     message(FATAL_ERROR "CMAKE_CUDA_ARCHITECTURES is '${CMAKE_CUDA_ARCHITECTURES}': Halocline builds for compute capability 8.9 (sm_89, Ada) only")
   endif()
 endforeach()
-add_compile_definitions($<$<COMPILE_LANGUAGE:CUDA>:HALO_ARCH_BELOW_SM90=1>)
 set(HALO_CUDA_ARCHS_A 89-real)   # the targets that once took sm_120a's instructions build their Ada kernels
 # The architectures the build holds device code for (include/halo/build_archs.hpp): the engine refuses a card of
 # another one at start.
@@ -874,16 +873,6 @@ target_include_directories(shared_expert_parity PRIVATE ${_gpu_include_directori
 target_link_libraries(shared_expert_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME shared_expert_parity COMMAND shared_expert_parity --selftest)
 
-# the MoE half of a decode layer: the engine's launch sequence against the persistent experts kernel (GPU, synthetic)
-add_executable(pk_moe_bench tests/models/qwen4exp/kernels/pk_moe_bench.cpp)
-target_include_directories(pk_moe_bench PRIVATE ${_gpu_include_directories})
-target_link_libraries(pk_moe_bench PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
-
-add_executable(hc_fused_parity tests/models/qwen4exp/kernels/hc_fused_parity.cpp)
-target_include_directories(hc_fused_parity PRIVATE ${_gpu_include_directories})
-target_link_libraries(hc_fused_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
-halo_gpu_test(NAME hc_fused_parity COMMAND hc_fused_parity 20 1 8 --check-only --stress 200)
-set_tests_properties(hc_fused_parity PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(dm_route_ada_parity tests/models/qwen4exp/kernels/dm_route_ada_parity.cpp)
 target_include_directories(dm_route_ada_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(dm_route_ada_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
@@ -906,20 +895,6 @@ halo_gpu_test(NAME mid_chain_parity COMMAND mid_chain_parity 20)
 set_tests_properties(mid_chain_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 halo_gpu_test(NAME mid_chain_parity_a3b COMMAND mid_chain_parity 20 --a3b)   # the A3B GDN widths on the sm_89 kernel
 set_tests_properties(mid_chain_parity_a3b PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
-# mid_chain with one SM held (mid_chain_parity --hold), built with a short wait bound: below it the launch waits for the
-# release and is bitwise, past it the waits give up through the abort word instead of trapping
-add_executable(mid_chain_hold tests/models/qwen4exp/kernels/mid_chain_parity.cpp src/models/qwen4exp/kernels/mid_chain.cu)
-target_include_directories(mid_chain_hold PRIVATE ${_gpu_include_directories})
-target_compile_definitions(mid_chain_hold PRIVATE MKB_NS=200000000ull)
-target_link_libraries(mid_chain_hold PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
-halo_gpu_test(NAME mid_chain_hold COMMAND mid_chain_hold 1 --hold 50)
-halo_gpu_test(NAME mid_chain_hold_abort COMMAND mid_chain_hold 1 --hold 600)
-set_tests_properties(mid_chain_hold mid_chain_hold_abort PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-add_executable(qsa_mid_parity tests/models/qwen4exp/kernels/qsa_mid_parity.cpp)
-target_include_directories(qsa_mid_parity PRIVATE ${_gpu_include_directories})
-target_link_libraries(qsa_mid_parity PRIVATE model_qwen4exp_kernels ggml_quants ${_gpu_runtime_target})
-halo_gpu_test(NAME qsa_mid_parity COMMAND qsa_mid_parity)
-set_tests_properties(qsa_mid_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_executable(gr_parity tests/models/qwen4exp/kernels/gr_parity.cpp)
 target_include_directories(gr_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(gr_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
@@ -948,13 +923,6 @@ target_include_directories(logprobs_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(logprobs_parity PRIVATE kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME logprobs_parity COMMAND logprobs_parity)
 if(HALO_MODEL_QWEN4EXP)
-# the decode QSA top-k and the greedy argmax on thread-block clusters vs the one-CTA kernels, bitwise,
-# captured in a graph too (GPU, synthetic, no model; skips without cluster support); --bench: per-call times
-add_executable(decode_cluster_parity tests/models/qwen4exp/kernels/decode_cluster_parity.cpp)
-target_include_directories(decode_cluster_parity PRIVATE ${_gpu_include_directories})
-target_link_libraries(decode_cluster_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
-halo_gpu_test(NAME decode_cluster_parity COMMAND decode_cluster_parity --selftest)
-
 add_executable(rope_parity tests/models/qwen4exp/kernels/rope_parity.cpp)
 target_include_directories(rope_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(rope_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})

@@ -21,7 +21,6 @@ std::mt19937 rng(7);
 std::normal_distribution<float> nd(0.f, 1.f);
 cudaStream_t S0;
 int fails = 0;
-bool g_clusters = true;   // device 0 has thread-block clusters (compute capability 9.0+)
 
 template <class T> T* up(const std::vector<T>& h) {
     T* d = nullptr;
@@ -121,9 +120,7 @@ void run(const Geo& g, const std::vector<int>& seg, bool use_dst, GdnGate gate, 
     for (int p = 0; p < 2; ++p) {
         DecRecArgs b = a;
         b.h = o[p].h; b.gate = o[p].gate; b.beta = o[p].beta; b.y = o[p].y; b.y16 = o[p].y16; b.yq = o[p].yq;
-        if (p == 0 && g_clusters) {
-            dec_gdn_rec_seg(b, d_rows, 0, (int) seg.size(), max_n, S0, dd[0]);
-        } else if (p == 0) {   // each segment's dec_gdn_rec at its rows (dec_gdn_rec_seg's seg_args)
+        if (p == 0) {   // the reference: each segment's dec_gdn_rec at its rows
             for (size_t k = 0; k < seg.size(); ++k) {
                 const size_t r0 = (size_t) first[k].row0;
                 DecRecArgs ak = b;
@@ -176,10 +173,6 @@ void run(const Geo& g, const std::vector<int>& seg, bool use_dst, GdnGate gate, 
 int main() {
     int n_dev = 0;
     if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) return 77;
-    int major = 0;
-    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
-    g_clusters = major >= 9;
-    if (!g_clusters) std::printf("no thread-block clusters (compute capability %d): the reference is dec_gdn_rec per segment\n", major);
     cudaStreamCreate(&S0);
     const Geo big{5120, 16, 48}, small{2560, 16, 32};
     const std::vector<std::vector<int>> mixes = {{1, 1}, {5, 3}, {8, 8}, {2, 14}, {16}, {4, 4, 4}, {9, 7}};

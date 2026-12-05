@@ -60,7 +60,7 @@ struct HcFusedArgs {
     /// let the next kernel in at the start (its blocks take the SMs this read's blocks leave)
     bool next_early = false;
     /// A read with a router and xq may also count its progress for a kernel that starts before it ends (device, three
-    /// words): each router item adds one to pub_ctr[0] once its share of xq is written (hc_fused_pub_arrivals() in
+    /// words): each router item adds one to pub_ctr[0] once its share of xq is written (hc_fused_ada_pub_arrivals() in
     /// all), the top-10 adds one to pub_ctr[1] once the ids and weights are, and the last up slice adds one to
     /// pub_ctr[2] once mixed is complete.  Null: no counts.
     unsigned* pub_ctr = nullptr;
@@ -77,10 +77,6 @@ struct HcFusedArgs {
 /// The hyper-connection reads use 8-bit copies of their matrices (every token's outputs stay independent of T and
 /// column).
 bool hc8_enabled();
-/// Whether a read writes HcFusedArgs::xq.
-bool hc_fused_q8_rows_ok();
-/// The arrivals a read adds to HcFusedArgs::pub_ctr[0] (its router items').
-unsigned hc_fused_pub_arrivals();
 /// Quantize the bf16 matrix w [rows][cols] (cols a multiple of 32) to an 8-bit copy on the current device, once per
 /// pointer, outside any stream capture.  The engine loads the model file's copies (hc8_upload); this quantizer is the
 /// tests' and the reference tools/convert/hc8.py matches bit for bit.  A row's scales start every (cols / 32 rounded up to 8) f16; the copy and its
@@ -112,16 +108,6 @@ bool hc8_view(const void* w, Hc8View& v);
 /// Rows [row0, row0 + n) of w's copy as bf16 (q * scale rounded once), row-major `cols` per row, on `stream`.
 void hc8_dequant_bf16(const Hc8View& v, int64_t row0, int64_t n, uint16_t* out, void* stream);
 
-/// Allocate the read's scratch on the current device (outside a stream capture, once).
-void hc_fused_init();
-/// The current device runs the fused read (enough SMs for the role split); hc_fused_init ran there.
-bool hc_fused_supported();
-/// Enqueue the read on `stream` (a PdlScope applies).  Aborts on invalid arguments.
-void hc_fused_read(const HcFusedArgs& a, void* stream);
-/// The bench only: per-CTA phase times (globaltimer ns) into dbg[nb][16]: start, after the dependency wait, down/up
-/// input ready, down/up done, router input ready, router rows done, top-10 done (last CTA), exit; [15] = 1 for a CTA
-/// that ran a down item, 2 for an up item.  nullptr = off.
-void hc_fused_set_debug(unsigned long long* dbg);
 
 /// Tests only: k CTAs, one per SM, that hold their SM until *go (mapped host memory) is nonzero; each adds one to
 /// *started once running.

@@ -438,9 +438,6 @@ native_gu2_kernel(const unsigned long long* __restrict__ grp_ptr,
                   NativeExpertLayout L,
                   float* __restrict__ gate,
                   float* __restrict__ up) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-    asm volatile("griddepcontrol.launch_dependents;");   // the down kernel may start (it waits for this grid)
-#endif
     const int ng = *n_groups;
     if ((int) blockIdx.y >= ng) return;
     __shared__ alignas(16) uint32_t s_grid_buf[gu2::Fmt2<TG>::kGridWords];
@@ -469,9 +466,6 @@ __host__ __device__ inline bool gu2_usable(const NativeExpertLayout& L, int kc =
 // L2 before it waits for the SwiGLU pass, so the down weights stream while the gate/up rows are still being read.
 // Before its wait a kernel reads only the plan (written before the gate/up kernel) and the weights.
 __device__ __forceinline__ void pdl_trigger() {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-    asm volatile("griddepcontrol.launch_dependents;");
-#endif
 }
 
 __device__ __forceinline__ void prefetch_l2(const uint8_t* p, int bytes, int tid) {
@@ -495,24 +489,8 @@ __global__ void __launch_bounds__(256) swiglu_q8_1_entries_pdl_kernel(const floa
     }
 }
 
+// the dependent kernel of the chain: a plain launch (programmatic dependent launch needs compute capability 9.0)
 template<typename... KArgs, typename... Args>
 void launch_dependent(void (*kernel)(KArgs...), dim3 grid, cudaStream_t s, Args... args) {
-#if defined(PDL_LAUNCH)
-    // without griddepcontrol the programmatic edge only adds scheduling latency
-    if (!pdl_kernel_ok((const void*) kernel)) {
-        kernel<<<grid, 256, 0, s>>>(args...);
-        return;
-    }
-#endif
-    cudaLaunchAttribute at[1];
-    at[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    at[0].val.programmaticStreamSerializationAllowed = 1;
-    cudaLaunchConfig_t cfg{};
-    cfg.gridDim = grid;
-    cfg.blockDim = dim3(256);
-    cfg.dynamicSmemBytes = 0;
-    cfg.stream = s;
-    cfg.attrs = at;
-    cfg.numAttrs = 1;
-    (void) cudaLaunchKernelEx(&cfg, kernel, args...);   // an error stays for the caller's check
+    kernel<<<grid, 256, 0, s>>>(args...);
 }

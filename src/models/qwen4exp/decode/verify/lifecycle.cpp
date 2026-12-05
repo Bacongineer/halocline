@@ -120,7 +120,6 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     release_gpu_fn().store(&release_live_verifiers);
     cudaGetDevice(&device_);   // a layer split's stage on another GPU: its streams, graphs and buffers live there
     halo::kernels::fused_gr_check();   // once per card: which bitwise-equal hyper-connection read runs there
-    halo::kernels::hc_fused_init();
     halo::kernels::wait_abort_init();
     const int mid_ada = exp_flag("mid_ada", 1);   // 0 the separate kernels, 2 the mid chain with z on dense_tc
     halo::kernels::mid_chain_ada_enable(mid_ada == 1 || mid_ada == 2, mid_ada == 2);

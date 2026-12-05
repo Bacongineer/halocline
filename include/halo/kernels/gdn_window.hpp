@@ -55,9 +55,8 @@ struct DecRecArgs {
 };
 /// The block widths dec_gdn_rec is built for.
 bool dec_gdn_rec_supported(int n_embd);
-/// The recurrence of tokens [0, n_tok) from the untouched state; one cluster of four blocks per value head.  Below
-/// compute capability 9.0 it runs as dec_gdn_rec_split and dec_gdn_rec_norm (the same bits, state_out included), the
-/// raw output in a.o or else a.y (one of them must be set there).
+/// The recurrence of tokens [0, n_tok) from the untouched state: dec_gdn_rec_split then dec_gdn_rec_norm (state_out
+/// included), the raw output in a.o or else a.y (one of them must be set).
 void dec_gdn_rec(const DecRecArgs& a, int n_tok, void* stream);
 
 /// A window of several sequences ("segments"): each segment is n consecutive rows with its own GDN state.  The table
@@ -79,15 +78,8 @@ static_assert(sizeof(SegRow) == 32, "SegRow is copied as eight words");
 struct SegDst {
     float *qkv = nullptr, *h = nullptr, *gate = nullptr, *beta = nullptr;
 };
-/// dec_gdn_rec over a segmented window: each segment's tokens from its own state (the layer's at rows[].gdn +
-/// state_off), one launch for all n_rows window rows; a.state is unused.  max_n: the most rows a segment holds (at
-/// most kDecMaxT).  Every output is the segment's own dec_gdn_rec's, bitwise.  With `dst` (one entry per entry of
-/// `rows`): `rows` lists the segments' first rows only, and each segment's qkv channels, h, gate and beta go to
-/// dst[k] + {off_c, off_c, off_hv, off_hv} instead of a.h / a.gate / a.beta at its window rows.
-void dec_gdn_rec_seg(const DecRecArgs& a, const SegRow* rows, size_t state_off, int n_rows, int max_n, void* stream,
-                     const SegDst* dst = nullptr, size_t off_c = 0, size_t off_hv = 0);
-/// dec_gdn_rec_seg in two launches, the same bits: dec_gdn_rec_split's kernel per segment (no clusters, so two segments
-/// run in one wave) on the gates dec_gdn_gates wrote for the window's n_tok rows (`gates`), then dec_gdn_rec_norm over
+/// A segmented window (each segment's tokens from its own state, the layer's at rows[].gdn + state_off) in two
+/// launches: dec_gdn_rec_split's kernel per segment on the gates dec_gdn_gates wrote for the window's n_tok rows (`gates`), then dec_gdn_rec_norm over
 /// those rows.  a.o: the raw output, laid out as y (it may be a.y: each value is read and then written by one thread).
 void dec_gdn_rec_seg_split(const DecRecArgs& a, const SegRow* rows, size_t state_off, int n_rows, int max_n, int n_tok,
                            void* stream, const SegDst* dst, size_t off_c, size_t off_hv, const float* gates);
@@ -99,11 +91,6 @@ void dec_gdn_gates(const DecRecArgs& a, int n_tok, float* gates, void* stream);
 /// projection can run beside the split kernel.
 void dec_gdn_rec_split(const DecRecArgs& a, int n_tok, void* stream);
 void dec_gdn_rec_norm(const DecRecArgs& a, int n_tok, void* stream);
-/// The verify window's GDN block around native q8_1 + qkv/z/out projections, as run: dec_gdn_rec_split beside the z
-/// projection (z forked after the q8_1, beside qkv too), then dec_gdn_rec_norm.  Mode 1 is dec_gdn_rec after z, 2 forks
-/// z after qkv.  The fused recurrence runs on thread-block clusters, so a card below compute capability 9.0 (Ada) gets
-/// mode 0: the callers then take the per-stage kernels (gdn_conv_l2_multi, gdn_ab_multi, gdn_step_norm_multi).
-int dec_gdnf_mode();
 
 /// history <- the last 3 entries of [history | qkv_0 .. qkv_{n-1}], n = *n_keep (0 leaves it as it was).
 void gdn_conv_commit(float* history, const float* qkv, int channels, const int32_t* n_keep, void* stream);
