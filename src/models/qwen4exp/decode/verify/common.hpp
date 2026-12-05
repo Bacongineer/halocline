@@ -59,7 +59,10 @@ inline bool native_of(const WeightRef* w, const std::string& name, std::string& 
 constexpr int kCommitBlocks = 32;
 extern bool g_commit_async;
 void note_fallback(const char* what, int a, int b);
-void dense_proj(int bit, int type, const void* w, const void* xq, float* y, int n_in, int n_out, int n, void* s);
+// x: the fp32 activations xq was quantized from (rows of n_in), when the caller has them: a BF16 matrix (UD-Q8_K_XL) is
+// then multiplied by them with llama.cpp's MMVF (no activation rounding; `--exp bf16_fp32=0` keeps the q8_1 product)
+void dense_proj(int bit, int type, const void* w, const void* xq, float* y, int n_in, int n_out, int n, void* s,
+                const float* x = nullptr);
 double card_bandwidth(int dev);
 
 }  // namespace halo::core::verify_detail
