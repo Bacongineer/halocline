@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Benchmark an already running local LLM server (Halocline or Strata) over its OpenAI API, then check for new ECC errors.
 
-It starts no engine: start the server first (Halocline: halocline serve --config halo_config.json; Strata: its own
+It starts no engine: start the server first (Halocline: halocline serve --config examples/halo_config.json; Strata: its own
 launcher), then run
 
     python tools/bench/engine_bench.py [--url http://127.0.0.1:8080] [--tests community,modeldock] [--runs 2] [--out result.json]

@@ -1,7 +1,7 @@
 # Example configurations
 
-Start with `halocline serve --config halo_config.json`. Model paths are relative to the file. Settings:
-[configuration](index.md). The repository's own `halo_config.json` is the sparse example below, byte for byte in its settings (`tools/test_config_examples.py` checks it).
+Start with `halocline serve --config examples/halo_config.json`. Model paths are relative to the file. Settings:
+[configuration](index.md). The repository's own `examples/halo_config.json` is the sparse example below, byte for byte in its settings (`tools/test_config_examples.py` checks it).
 
 ## Flash-Next on the reference machine
 
