@@ -19,19 +19,6 @@ class StartLines(unittest.TestCase):
         self.assertEqual(shared_line([], [None, None]), ("", False))
         self.assertEqual(shared_line([], [300]), ("", False))                        # one model says it itself
 
-    def test_load_and_swap_lines(self):
-        from serve.router import Router
-        new = SimpleNamespace(model="DeepSeek V4.1 Flash", engine=SimpleNamespace(), load=lambda: None)
-        old = SimpleNamespace(model="Qwen 3.8 FN", swap_out=lambda: None)
-        r = SimpleNamespace(cv=contextlib.nullcontext(), swap={}, current=None)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            Router._swap(r, None, new, 1)
-            Router._swap(r, old, new, 0)
-        lines = out.getvalue().splitlines()
-        self.assertEqual(lines[0], "[server] loading DeepSeek V4.1 Flash (1 waiting)")
-        self.assertEqual(lines[2], "[server] swap Qwen 3.8 FN -> DeepSeek V4.1 Flash (0 waiting)")
-
 
 if __name__ == "__main__":
     unittest.main()

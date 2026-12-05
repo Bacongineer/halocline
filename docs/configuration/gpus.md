@@ -1,10 +1,11 @@
 # GPUs
 
 Halocline runs on one NVIDIA Ada card, compute capability 8.9 (sm_89). The build compiles device code for 8.9
-alone, and the start refuses a chosen card of any other architecture
-([SPECS.md](../../SPECS.md)). The multi-card paths came from Basalt v0.4.1 (`d3b75742`) and were removed in
-`575a92c0`: there is no expert tier, layer split, prompt split or tensor parallel, and no second card is used in any
-mode. `33cfca03` made sm_89 the only target.
+alone, and the start refuses a chosen card of any other architecture ([platforms](../platforms.md)). No second card is
+used in any mode: there is no expert tier on another card, no layer split, no prompt split and no tensor parallel.
+
+History: the multi-card paths came with the Basalt v0.4.1 code Halocline was forked from (`d3b75742`) and were removed
+in `575a92c0`. `33cfca03` made sm_89 the only target.
 
 One setting picks the card: `gpu`. It means the same in the server (`--gpu`, or `"gpu"` in a model entry), in
 `halocline` itself, in `halocline-bench` and in `halocline-probe`.
@@ -22,7 +23,7 @@ start with an error.
 
 A list of two or more cards is refused: `Halocline runs on exactly one GPU; N were chosen`. The server asks the
 engine for the choice before anything loads, prints its notes and warning, and gives the engine only that card,
-renumbered from 0.
+renumbered from 0. To run on a second Ada card, start a second server with `--gpu 1`.
 
 ## What the card holds
 
@@ -37,7 +38,7 @@ card and only the token embedding waits in page-locked RAM.
 `error`. A model file's flags decide which cards a model may use, so name the model:
 
 ```sh
-bin/halocline --model PACK.halo --gpu auto --gpu-plan
+halocline --model PACK.halo --gpu auto --gpu-plan
 ```
 
 The server prints the same notes and warning at start. `--vision <GPU number>` runs the image encoder on that card;

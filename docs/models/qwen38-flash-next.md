@@ -7,7 +7,7 @@ with 6B activated per token, plus a 51B n-gram embedding table and a 4B MTP laye
 
 | Property | Value |
 |---|---|
-| Architecture id | `qwen4_exp` |
+| Architecture id | `qwen4exp` |
 | Layers | 48: 36 Gated DeltaNet, 12 Qwen Sparse Attention |
 | Experts | 512 per layer, 10 routed plus 1 shared, intermediate dimension 640 |
 | Hidden size | 2,560 |
@@ -17,7 +17,8 @@ with 6B activated per token, plus a 51B n-gram embedding table and a 4B MTP laye
 
 ## Pack
 
-From Unsloth's UD-IQ4_XS v3.1 shards at revision `814db05f`, 93,672,359,738 bytes:
+From Unsloth's UD-IQ4_XS v3.1 shards at revision `814db05f`, 93,672,359,738 bytes. The converter is not installed with
+the program; run it from a source checkout with its `.venv`:
 
 ```sh
 .venv/bin/python tools/convert/mtp_fetch.py fetch --out mtp-qfn
@@ -27,7 +28,8 @@ From Unsloth's UD-IQ4_XS v3.1 shards at revision `814db05f`, 93,672,359,738 byte
 
 The pack copies the quantized tensors byte for byte. The draft layer adds 0.77 GiB (sections `mtp/dense` and
 `mtp/experts`); the 31 BF16 source tensors are 4.9 GiB and are hash-checked per tensor. The 195 `hc_*` tensors are cast
-from Q8_0 to BF16 at conversion (`--compat-bf16`), an interim step the KLD numbers include.
+from Q8_0 to BF16 at conversion (`--compat-bf16`), an interim step the KLD numbers include. The sources, their
+revisions and sizes are listed in [SPECS.md](../internal/SPECS.md).
 
 ### Optional draft64 pack
 
@@ -39,16 +41,19 @@ Do not combine `--draft-vocab` with `--sections-from`. Only the drafter uses the
 ## Run
 
 ```sh
-bin/halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
+halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
     --spec 8 --prefill auto --max-context 262144 --kv int8
 ```
 
-Placement on the reference machine: 18.2 GiB of experts in VRAM (7,961 slots), 38.0 to 41.3 GiB page-locked in RAM, 0 on
-SSD. About 4 GiB of system RAM stays free with the model loaded.
+The card holds part of the experts; the rest wait in page-locked RAM and stream over PCIe. In the greedy identity run
+on the reference machine (8,192 tokens of context, no drafter) the start placed 18.2 GiB of experts in VRAM (7,961
+slots), 41.3 GiB page-locked in RAM and none on the SSD
+([`halocline-greedy-identity`](../../evals/2026-11-17/halocline-greedy-identity/)). The adaptive tier then moves the
+most used experts onto the card ([adaptive expert tier](../configuration/adaptive.md)).
 
 ## What is measured
 
-- KLD against BF16 and the KV choice: [README](../../README.md#quality-against-bf16) and
+- KLD against BF16 and the KV choice:
   [`evals/2026-11-17/halocline-kv-kld`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-kv-kld).
 - Speed, including the needle checks at 36K and 137K:
   [`halocline-llama-swap`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-llama-swap).
@@ -58,11 +63,13 @@ SSD. About 4 GiB of system RAM stays free with the model loaded.
 
 ## Vision
 
-The pack is built in two forms. `QFN-UD-IQ4_XS-v3.1-compat-mtp.halo` is the reference pack, built `--no-vision`.
-`QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo` adds `vision/mmproj` and `vision/text_vocab` from the same GGUF's projector
-and serves images on the CPU encoder (`--vision cpu`, [the vision run](../running.md#vision---vision)).
+The pack is built in two forms. The command above builds the reference pack with `--no-vision`. A pack built with
+`--mmproj` and the release's projector GGUF instead adds `vision/mmproj` and `vision/text_vocab` and takes images
+([the vision run](../running.md#vision---vision)). With `--vision dynamic` the encoder runs on the card in borrowed
+expert-cache slots: the median time to the first token on an image fell from 15.1 to 16.1 s on the CPU encoder to 1.22 s, at
+the same peak VRAM ([`halocline-vision-dynamic`](../../evals/2026-11-20/halocline-vision-dynamic/)).
 
-## Not in use
+## History
 
-Multi-GPU, the peer expert tier, NVFP4 packs and the sm_120 kernels were removed with the sm_89 scope; Basalt's
-changelog records them.
+Multi-GPU, the peer expert tier and NVFP4 packs were removed with the sm_89 scope. The
+[changelog](../changelog/index.md) records them.

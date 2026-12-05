@@ -22,7 +22,7 @@ compares the data files with a fresh extraction, so a stale number cannot reach 
 ## How data flows
 
 ```
-evals/, logs, SPECS.md, docs/, README.md
+evals/, docs/ (docs/internal/SPECS.md), README.md
         │
         ▼
 site/extract.py          one builder per data file; every value carries its source
@@ -41,7 +41,7 @@ site/_out/               HTML, CSS, JS, the repo assets
 ```
 
 A source is a JSON pointer (`evals/.../bench.json#quality.kld_mean`), a table row or log line
-(`SPECS.md line 66`), a Markdown line (`README.md line 69`), or a computed value whose inputs are named in the string.
+(`docs/internal/SPECS.md line 66`), a Markdown line (`README.md line 69`), or a computed value whose inputs are named in the string.
 Where a number exists only in prose, the value says so and the build still links the file and line.
 
 The data files are:

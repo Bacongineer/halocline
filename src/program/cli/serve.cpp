@@ -13,7 +13,7 @@ namespace halo::program::cli {
 
 /// `halocline serve --config FILE` or `halocline serve MODEL.halo [--python PY] [server args...]`: runs the Python server
 /// over this binary.  The server gets `--engine-bin` and what was typed; a MODEL.halo argument stands for `--model MODEL.halo`.
-/// `--engine-bin` is this process's /proc/self/exe, so a run through the legacy bin/halo symlink still names bin/halocline.
+/// `--engine-bin` is this process's /proc/self/exe: the server starts the engine from this same binary.
 /// Only returns on failure.
 int serve_subcommand(int argc, char** argv) {
     std::string python;

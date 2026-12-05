@@ -48,9 +48,9 @@ bool path_executable(const std::string& path);
 /// This executable's own path, as the OS knows it; empty when the OS does not say.
 std::string module_path();
 
-/// The directory above the one holding this executable, with no trailing separator: the top of the source tree for a
-/// build (`bin/` is under it) and of an unpacked release, where `serve/`, `tools/`, `data/` and `.venv/` are. Empty when
-/// the OS does not name the executable.
+/// Where `serve/`, `tools/`, `data/` and `.venv/` are, with no trailing separator: `<prefix>/lib/halocline` for an
+/// installed binary (`<prefix>/bin/halocline`), the directory above `bin/` for an unpacked tree that has `serve/`, else
+/// the source tree a build-directory binary was built from. Empty when the OS does not name the executable.
 std::string install_root();
 
 /// The directory for scratch files, with no trailing separator: $TMPDIR when it names an existing directory by an
