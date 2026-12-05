@@ -46,6 +46,9 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`. Th
 [testing.md](testing.md).
 
 - The CPU suite runs anywhere. Give it a `TMPDIR` with 4 GiB free, not `/tmp` on a small tmpfs.
+- CI (`.github/workflows/ci.yml`) builds every target for sm_89 on a GitHub runner with no GPU and runs the CPU suite
+  there with `CUDA_VISIBLE_DEVICES=` set, plus the server tests, on each pull request. A CPU test that needs a device fails
+  there. The GPU suite, the KLD gate and the SASS record still come from an Ada card.
 - The GPU suite needs the card alone. It is the parity check for every kernel.
 - Server tests: `python -m unittest discover -s serve/tests -t .` after `pip install -r requirements-test.txt`.
 - Tokenizer parity: register `tokenizer_parity` with `-DHALO_TOKENIZER_DIR=<a pack's tokenizer/ directory>`.
