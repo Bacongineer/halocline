@@ -13,8 +13,8 @@ picked token across seeds is a sample of one distribution; `first_tv` is the tot
 runs' first-token histograms.
 
 `compare` takes, per prompt, the candidate's metric minus reference A's and checks it against the reference build's
-own spread: B minus A (other seeds), resampled over prompts (bootstrap, 95%). The candidate passes a metric when its
-mean difference lies inside that interval. The candidate shares A's seeds, so an identical build differs by 0.
+own spread: B minus A (other seeds), resampled over prompts (bootstrap, 95%), made symmetric about 0 (ref_bound). The
+candidate passes a metric when its mean difference lies inside that interval. The candidate shares A's seeds, so an identical build differs by 0.
 """
 from __future__ import annotations
 
@@ -131,6 +131,14 @@ def interval(diffs: list[float], n_boot: int, rng: random.Random) -> tuple[float
     return means[int(0.025 * n_boot)], means[int(0.975 * n_boot) - 1]
 
 
+def ref_bound(lo: float, hi: float) -> tuple[float, float]:
+    """The pass interval for (candidate - A) from the reference's (B - A) bootstrap interval [lo, hi]: symmetric about 0,
+    as wide as the farther end. A candidate that matches the reference differs from A by run-to-run noise centred on 0,
+    so the reference's spread bounds |candidate - A|; B - A's own mean is not where the candidate should land."""
+    m = max(abs(lo), abs(hi))
+    return -m, m
+
+
 def compare(ref_a, ref_b, cand, n_boot: int = 2000, seed: int = 0) -> dict:
     """The comparison table: per metric the candidate's mean difference to A, the reference spread's interval and the
     verdict. `first_tv` passes when TV(candidate, A) is at most the upper end of TV(B, A)'s interval."""
@@ -143,8 +151,7 @@ def compare(ref_a, ref_b, cand, n_boot: int = 2000, seed: int = 0) -> dict:
     for k in METRICS:
         d_ref = [B[i][k] - A[i][k] for i in ids]
         d_c = sum(C[i][k] - A[i][k] for i in ids) / len(ids)
-        lo, hi = interval(d_ref, n_boot, rng)
-        lo, hi = min(lo, 0.0), max(hi, 0.0)
+        lo, hi = ref_bound(*interval(d_ref, n_boot, rng))
         rows[k] = {"cand_minus_a": d_c, "ref_interval": [lo, hi], "a": sum(A[i][k] for i in ids) / len(ids),
                    "pass": lo <= d_c <= hi}
     t_ref = [tv(B[i]["first"], A[i]["first"]) for i in ids]

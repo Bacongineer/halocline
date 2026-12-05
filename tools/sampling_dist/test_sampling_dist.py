@@ -108,6 +108,14 @@ class SamplingDistTest(unittest.TestCase):
         self.assertFalse(rows["top1"]["pass"])
         self.assertGreater(rows["top1"]["cand_minus_a"], 0.3)
 
+    def test_the_pass_interval_is_symmetric_about_zero(self):
+        # the 2026-12-04 QFN run: reference B - A in [-0.0004, +0.0162], candidate -0.0018, a build whose KLD rows
+        # were bitwise the reference's; the old interval [min(lo, 0), max(hi, 0)] failed it
+        lo, hi = S.ref_bound(-0.0004, 0.0162)
+        self.assertEqual((lo, hi), (-0.0162, 0.0162))
+        self.assertTrue(lo <= -0.0018 <= hi)
+        self.assertEqual(S.ref_bound(-0.03, 0.01), (-0.03, 0.03))
+
     def test_compare_cli(self):
         a, b, c = self.run_tool("0-7", "a.jsonl"), self.run_tool("8-15", "b.jsonl"), self.run_tool("0-7", "c.jsonl")
         with redirect_stdout(io.StringIO()) as out:
