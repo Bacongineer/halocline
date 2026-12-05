@@ -77,7 +77,7 @@ static __device__ __forceinline__ int ggml_cuda_dp4a(const int a, const int b, i
 }
 
 // Programmatic dependent launch: a kernel waits for its predecessor, or signals that the next may start.
-// Below 9.0 there is no griddepcontrol; launches there are fully serialized, so both are no-ops.
+// sm_89 has no griddepcontrol: launches are fully serialized and both are no-ops.
 static __device__ __forceinline__ void ggml_cuda_pdl_sync() {
 }
 

@@ -208,7 +208,7 @@ __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, 
     asm volatile("cp.async.commit_group;" ::: "memory");
     const float dt = a.dt[gh], sa = a.ssm_a[gh], gam = a.gamma[col];
     stamp(a, 1);
-    if (a.early_trigger) pdl_launch_dependents();   // the out projection may stage its weights (griddepcontrol, 9.0+)
+    if (a.early_trigger) pdl_launch_dependents();   // a no-op on sm_89 (programmatic dependent launch needs 9.0)
     // alpha and beta read only the hc output and constants, both complete before this kernel can launch (its
     // predecessor passed its own wait on the hc read), so they are computed while the projections still run
     asm volatile("cp.async.wait_all;" ::: "memory");
