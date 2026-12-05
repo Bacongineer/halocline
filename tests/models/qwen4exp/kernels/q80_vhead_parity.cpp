@@ -30,6 +30,7 @@
 #include <cstring>
 #include <numeric>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace k = halo::kernels;
@@ -38,8 +39,9 @@ namespace {
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
-constexpr int kNin = 2560, kBpr = 80, kBlk = 34, kMaxT = 8;
-constexpr size_t kRb = (size_t) kBpr * kBlk;
+constexpr int kBlk = 34, kMaxT = 8;
+int kNin = 2560, kBpr = 80;   // --a3b: 2048, 64
+size_t kRb = (size_t) kBpr * kBlk;
 
 // ggml's Q8_0 rounding of one row
 void quantize_row(const float* w, uint8_t* out) {
@@ -76,6 +78,9 @@ bool same_bits(float a, float b) { return std::memcmp(&a, &b, 4) == 0; }
 }  // namespace
 
 int main(int argc, char** argv) {
+    // --a3b (last): the Qwen4-35B-A3B head's rows (n_in 2048, 64 blocks)
+    if (argc > 1 && std::string(argv[argc - 1]) == "--a3b") { kNin = 2048; kBpr = 64; kRb = (size_t) kBpr * kBlk; --argc; }
+    std::printf("q80_vhead_parity: n_in %d\n", kNin);
     const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
     const int iters = argc > 2 ? std::atoi(argv[2]) : 5;
     int fail = 0;
@@ -136,7 +141,7 @@ int main(int argc, char** argv) {
     ck(cudaMemcpyAsync(hxq.data(), xq, xb, cudaMemcpyDeviceToHost, s), "xq down");
 
     // ---- 1. the planes round trip
-    k::q80p_pack(wp, rows, s);
+    k::q80p_pack(wp, rows, s, kNin);
     {
         void* rt = nullptr;
         ck(cudaMalloc(&rt, hw.size()), "rt");
@@ -154,7 +159,7 @@ int main(int argc, char** argv) {
     // ---- 2. the exact pass
     std::vector<float> one((size_t) kMaxT * rows);   // each column at one column
     for (int c = 0; c < kMaxT; ++c) {
-        k::native_mmvq(8, w8, (const uint8_t*) xq + (size_t) c * 80 * 36, y0, kNin, rows, 1, s);
+        k::native_mmvq(8, w8, (const uint8_t*) xq + (size_t) c * kBpr * 36, y0, kNin, rows, 1, s);
         ck(cudaMemcpyAsync(&one[(size_t) c * rows], y0, (size_t) rows * 4, cudaMemcpyDeviceToHost, s), "one");
     }
     ck(cudaStreamSynchronize(s), "one sync");
@@ -164,7 +169,7 @@ int main(int argc, char** argv) {
         for (int r = 0; r < rows; r += 97) sample.push_back(r);
         for (int c = 0; c < kMaxT; ++c)
             for (int r : sample) {
-                const double ref = dot_ref(&hw[(size_t) r * kRb], &hxq[(size_t) c * 80 * 36]);
+                const double ref = dot_ref(&hw[(size_t) r * kRb], &hxq[(size_t) c * kBpr * 36]);
                 const double e = std::fabs((double) one[(size_t) c * rows + r] - ref);
                 max_abs = std::max(max_abs, e);
                 max_rel = std::max(max_rel, e / std::max(1e-6, std::fabs(ref)));
@@ -218,7 +223,7 @@ int main(int argc, char** argv) {
         ck(cudaMemcpyAsync(kd, &K, sizeof(int), cudaMemcpyHostToDevice, s), "k up");
         std::vector<float> first((size_t) kMaxT * rows);   // each column at one column
         for (int c = 0; c < kMaxT; ++c) {
-            k::q80p_vhead(wp, (const uint8_t*) xq + (size_t) c * 80 * 36, y1, kNin, rows, 1, kd, scratch, s);
+            k::q80p_vhead(wp, (const uint8_t*) xq + (size_t) c * kBpr * 36, y1, kNin, rows, 1, kd, scratch, s);
             ck(cudaMemcpyAsync(&first[(size_t) c * rows], y1, (size_t) rows * 4, cudaMemcpyDeviceToHost, s), "first");
         }
         ck(cudaStreamSynchronize(s), "first sync");
@@ -421,7 +426,7 @@ int main(int argc, char** argv) {
     cudaEventCreate(&e1);
     void* flush = nullptr;
     ck(cudaMalloc(&flush, 256u << 20), "flush");
-    const double mb8 = (double) hw.size() / 1e6, mbs = (double) rows * 2080 / 1e6;
+    const double mb8 = (double) hw.size() / 1e6, mbs = (double) rows * 26 * kBpr / 1e6;
     for (int nc = 1; nc <= kMaxT; ++nc) {
         float tot[5] = {0, 0, 0, 0, 0};
         for (int it = 0; it < iters; ++it)

@@ -1,0 +1,106 @@
+{
+ "format": "int32 little-endian, strictly ascending token ids (tools/draft_vocab)",
+ "n": 65536,
+ "file_bytes": 262144,
+ "date": "2026-12-05T21:36:33Z",
+ "pack": "/mnt/models/halocline/packs/Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo",
+ "pack_name": "Qwen3.8-Flash-Next",
+ "pack_sources": [
+  {
+   "path": "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+   "size": 30450999392,
+   "fingerprint_sha256_first_last_64mib_and_size": "0ab1c0007057369999be6a3be7d4395225fca8c63d26f5b8e771f990e80c2134"
+  },
+  {
+   "path": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf",
+   "size": 21760487616,
+   "fingerprint_sha256_first_last_64mib_and_size": "916048d95ac227543c950e369b0126f9fe21fb5b95ff6c4a2d5e35dd87edbd5b"
+  },
+  {
+   "path": "mmproj-BF16.gguf",
+   "size": 902822144,
+   "fingerprint_sha256_first_last_64mib_and_size": "b8738c85545354f22c38505cb196c84ccda8e84f24b23807e27e48ce40833736"
+  }
+ ],
+ "tokenizer": {
+  "vocab": 248320,
+  "pre": "qwen4",
+  "special_ids": [
+   248044,
+   248045,
+   248046,
+   248047,
+   248048,
+   248049,
+   248050,
+   248051,
+   248052,
+   248053,
+   248054,
+   248055,
+   248056,
+   248057,
+   248058,
+   248059,
+   248060,
+   248061,
+   248062,
+   248063,
+   248064,
+   248065,
+   248066,
+   248067,
+   248068,
+   248069,
+   248070,
+   248071,
+   248072,
+   248073,
+   248074,
+   248075,
+   248076
+  ]
+ },
+ "corpora": [
+  {
+   "path": "/data/models/halocline/kld-bases/depth/wikitext103-train-40MB.txt",
+   "kind": "file",
+   "files": 1,
+   "bytes": 39999909,
+   "sha256": "5794949c5f8a3959f19ad21834ab6b76ae76da855b6041ba221e88215a82c171",
+   "file_sha256": "b308aaeace2255d95149a24f5fb51671ba69c791e09cf908db849d5dedc28f3f"
+  },
+  {
+   "path": "src",
+   "kind": "dir",
+   "files": 411,
+   "bytes": 5521080,
+   "sha256": "86429c54fd1ab95ca07eec9f93ffa7b6c995f064400131cce2c0c40503923f79"
+  },
+  {
+   "path": "include",
+   "kind": "dir",
+   "files": 196,
+   "bytes": 1182102,
+   "sha256": "72b7b66eb5227d04383e65135b82ca61528e180db8458a67736953f08ac58036"
+  },
+  {
+   "path": "tools",
+   "kind": "dir",
+   "files": 71,
+   "bytes": 768061,
+   "sha256": "7b6bc566e0d7e17a5663f551248f963c05e748c274299eed29abf1b22af3db6f"
+  }
+ ],
+ "sha256_rule": "sha256 of each file's bytes with one 0x0a after it, in path order (file_sha256: that file's own)",
+ "exclude": [
+  "tools/draft_vocab"
+ ],
+ "corpus_tokens": 11712017,
+ "covered_tokens": 11712017,
+ "covered_fraction": 1.0,
+ "commit": "0c9d9392e8a89ab409611526e9b177effc7962ce",
+ "note": "the sources counted are the working tree the command ran in (this commit, plus whatever was unstaged)",
+ "tool": "tools/draft_vocab/make_draft_vocab.py",
+ "command": "make_draft_vocab.py --pack /mnt/models/halocline/packs/Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo --corpus /data/models/halocline/kld-bases/depth/wikitext103-train-40MB.txt --corpus src --corpus include --corpus tools --exclude tools/draft_vocab --n 65536 --out tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n65536.bin --provenance tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n65536.json"
+}

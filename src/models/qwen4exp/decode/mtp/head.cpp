@@ -146,14 +146,17 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
             }
             if (exp_flag("spec_log", 0) != 0) diag_map_ = map;
             n_tier1_ = n_base + n_xcap_;
-            if (draft_proxy(head->type())) {   // the 2-bit copy of the leading rows: a fraction of the bytes
+            // the 2-bit copy of the leading rows: a fraction of the bytes (the Q5_K/Q6_K copies are built for n_in 2560;
+            // the Q8_0 one also for the A3B's 2048)
+            if (draft_proxy(head->type()) && (head->type() == GGML_Q8_0 || g_->n_embd == 2560)) {
                 const size_t pb = halo::kernels::q5k_proxy_bytes(n_tier1_);
                 const size_t sb = halo::kernels::q5k_proxy_scratch_bytes(n_tier1_);
                 if (cudaMalloc((void**) &proxy_, pb) == cudaSuccess && cudaMalloc(&proxy_scratch_, sb) == cudaSuccess) {
                     cudaMemset(proxy_, 0, pb);
                     if (head->type() == 13) halo::kernels::q5k_proxy_pack(dhead_, 0, n_tier1_, proxy_, n_tier1_, nullptr);
                     else if (head->type() == GGML_Q8_0)   // the context rows (id -1 for now) are packed as they fill
-                        halo::kernels::q80_proxy_pack(head->weights(), 0, n_tier1_, proxy_, n_tier1_, nullptr, dvocab_);
+                        halo::kernels::q80_proxy_pack(head->weights(), 0, n_tier1_, proxy_, n_tier1_, nullptr, dvocab_,
+                                                      (int) g_->n_embd);
                     else if (mapped)
                         halo::kernels::q6k_proxy_pack(head->weights(), 0, n_tier1_, proxy_, n_tier1_, nullptr, dvocab_);
                     else halo::kernels::q6k_proxy_pack(dhead_, 0, n_tier1_, proxy_, n_tier1_, nullptr);

@@ -41,7 +41,7 @@ int weights(Context& context) {
             halo::core::NativeDense::plan_bytes(o.native_shards, true, 0, -1, dense_bytes, err) &&
             halo::core::NativeHead::plan_bytes(o.native_shards, head_bytes, err) &&
             (o.mtp.empty() || o.spec < 2 ||
-             halo::core::MtpDrafter::plan_bytes(halo::core::MtpFiles::from(srcs), g, mtp_bytes, err));
+             halo::core::MtpDrafter::plan_bytes(halo::core::MtpFiles::from(srcs, o.draft_vocab), g, mtp_bytes, err));
         if (planned) {
             cuda0_fixed_bytes = pool_bytes + dense_bytes + head_bytes + mtp_bytes +
                                 halo::core::Verifier::hc8_plan_bytes(
