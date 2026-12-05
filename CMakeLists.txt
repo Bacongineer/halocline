@@ -904,6 +904,8 @@ target_include_directories(hc_read_ada_parity PRIVATE ${_gpu_include_directories
 target_link_libraries(hc_read_ada_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc_read_ada_parity COMMAND hc_read_ada_parity 3)
 set_tests_properties(hc_read_ada_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+halo_gpu_test(NAME hc_read_ada_parity_a3b COMMAND hc_read_ada_parity 3 --a3b)   # the A3B widths on the sm_89 read
+set_tests_properties(hc_read_ada_parity_a3b PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_executable(mid_chain_parity tests/models/qwen4exp/kernels/mid_chain_parity.cpp)
 target_include_directories(mid_chain_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(mid_chain_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
