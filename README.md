@@ -404,9 +404,10 @@ is missing is in [`docs/testing.md`](docs/testing.md). The short list:
 2. **Task-level eval.** SWE-bench Lite, one scaffold, the same flags for every arm.
 3. **Gaps in the current gates.** Strata KLD, sampling distribution, KLD at 64K to 200K of context, a broader tool-call
    set.
-4. **Remove the last sm_90+ code:** the decode cluster kernels (sampler, QSA top-k), the fused-verify chain (GDN cluster
-   recurrence, mid chain, dense tensor-core path, gated-residual fusion), the in-engine model router, the Windows and
-   Docker files.
+4. **The sm_89 overlaps the sm_90 code had:** the decode cluster kernels, the sm_120 hc read, the non-Ada mid chain, the
+   GDN cluster recurrence and dense_tc's bulk-copy paths are gone (they never ran on Ada; the sm_89 SASS is unchanged).
+   What they did that Ada still lacks: the MoE glue ring and the read's q8_1 rows (Ada's hc read could write them), and
+   the draft's L2 prefetch (now a plain launch that does nothing).
 5. A DFlash2 drafter A/B against MTP, and the `hc_*` BF16 cast revisited against the KLD numbers.
 6. Rewrite the carried-over docs.
 
