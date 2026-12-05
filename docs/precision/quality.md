@@ -54,12 +54,12 @@ The tools below run from a source checkout. `tools/greedy_identity.py` runs two 
 bench fixtures (conv, struct, prose) at temperature 0 and compares every token:
 
 ```sh
-python3 tools/greedy_identity.py ~/opt/halocline-0.5.0/bin/halocline build/bin/halocline --model PACK.halo --tokens 300 \
+python3 tools/greedy_identity.py "$(command -v halocline)" build/bin/halocline --model PACK.halo --tokens 300 \
     -- --spec 0 --expert-cache 7000 --prefill auto
 ```
 
-The first argument is the reference binary (here an installed release, [installing](../building.md#installing)), the
-second the build under test. It pins `--adapt-swaps 0` and `--max-context 8192` itself, and prints
+The first argument is the reference binary (here the installed `halocline` on `PATH`,
+[installing](../building.md#installing)), the second the build under test. It pins `--adapt-swaps 0` and `--max-context 8192` itself, and prints
 `GREEDY IDENTICAL` or `GREEDY DIFFERS` with the first difference. The run from the pre-removal build (`901fd9c9`) to the published build read 900 of 900 tokens
 ([`halocline-greedy-identity-final`](../../evals/2026-11-17/halocline-greedy-identity-final/)).
 
