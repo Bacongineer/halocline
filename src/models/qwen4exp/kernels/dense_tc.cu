@@ -473,7 +473,7 @@ __global__ void __launch_bounds__(MT * KS * 128) dense_tc_kernel(const uint8_t* 
 }
 
 // A matrix into L2 for a later kernel.  The bulk prefetches it had needed compute capability 9.0, so the plain launch
-// (`--exp draft_pf=1`, the default until the A/B) does nothing; `draft_pf=2` prefetches each 128-byte line with Ada's
+// (`--exp draft_pf=1`) does nothing; the default, `draft_pf=2`, prefetches each 128-byte line with Ada's
 // prefetch.global.L2, one line per thread per step over the grid.
 __global__ void __launch_bounds__(32) dense_tc_l2_kernel(const uint8_t* __restrict__ w, size_t bytes) {
     (void) w;
@@ -590,8 +590,9 @@ void dense_tc(int type, const void* w, const void* x, float* y, int n_in, int n_
 
 void dense_tc_l2_prefetch(const void* w, size_t bytes, void* stream) {
     if (((uintptr_t) w & 15) != 0 || bytes < 16) return;
-    // --exp draft_pf: 0 no launch, 1 the empty launch (today's behaviour), 2 Ada's L2 prefetch (roadmap E0-4, A/B)
-    static const int mode = (int) halo::core::exp_flag("draft_pf", 1);
+    // --exp draft_pf: 2 Ada's L2 prefetch (the default: prose +2.7% on Flash-Next, 2026-12-05 ABBA), 1 the empty
+    // launch it replaced, 0 no launch
+    static const int mode = (int) halo::core::exp_flag("draft_pf", 2);
     if (mode == 0) return;
     if (mode == 2) {
         const unsigned blocks = (unsigned) std::min<size_t>(64, (bytes + 256 * 128 - 1) / (256 * 128));

@@ -28,8 +28,7 @@ bool dense_tc_supported(int ggml_type, int n_in, int n_out, const void* weights)
 void dense_tc(int ggml_type, const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
               void* stream);
 
-/// A kernel on the stream meant to bring the 16-byte aligned `bytes` at w into L2.  Its bulk prefetches needed sm_90,
-/// so on sm_89 it does nothing yet (roadmap: Ada's prefetch.global.L2, or drop the callers, behind an A/B).
+/// The 16-byte aligned `bytes` at w into L2 (Ada's prefetch.global.L2), on the stream; `--exp draft_pf` picks the form.
 void dense_tc_l2_prefetch(const void* w, std::size_t bytes, void* stream);
 
 /// Which verify projections take dense_tc for every window width (bits): 1 GDN qkv, 2 GDN z, 4 GDN out, 8 QSA q,
