@@ -81,7 +81,7 @@ runs exactly as before.
   `404` with `unknown_request` or `unknown_session`; `400` `no_target` without a request id or session.
 
 ```sh
-curl -s localhost:8080/v1/answer_now -H 'Content-Type: application/json' -d '{"request_id": "chatcmpl-..."}'
+curl -s 127.0.0.1:8080/v1/answer_now -H 'Content-Type: application/json' -d '{"request_id": "chatcmpl-..."}'
 ```
 
 The call takes the API key like every `/v1` route. A page on another origin reads `X-Request-Id` through `--cors-origin`.

@@ -16,8 +16,8 @@ per request. Videos follow the same rules, with 1 GiB per video and per request.
 `Sec-Fetch-Site` other than `none` (any web page counts as remote, including the server's own page).
 `--image-remote-only` makes every request remote.
 
-- `--image-url-host HOST[:PORT]`: exactly that host. A name must resolve only to public addresses. An IP address is
-  taken as written, so `192.168.1.20:8000` works for a machine on the network.
+- `--image-url-host HOST[:PORT]`: exactly that host; without a port, 80 and 443. A name must resolve only to public
+  addresses. An IP address is taken as written, so a machine on your own network can be named by its address and port.
 - `--image-dir DIR`: the resolved path must stay under `DIR`, after symlinks and `..`.
 
 **Forwarders:** a reverse proxy that adds no forwarding header (an nginx without `proxy_set_header X-Forwarded-For`,
@@ -26,4 +26,5 @@ Caddy, Apache, Traefik and `tailscale serve` add forwarding headers.
 
 **Shared machines:** local requests read files as the server's user. Set `--api-key` there.
 
-**Containers:** a published port's clients look remote. Use `data:` URLs, or the two flags.
+**Forwarded ports:** a client that reaches the server through a published or forwarded port (a virtual machine, a
+container) looks remote. Use `data:` URLs, or the two flags.
