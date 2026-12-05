@@ -32,10 +32,18 @@ The qwen35 branch of the converter ([`tools/convert/gguf_qwen35.py`](../../tools
 tensor as stored, and the per-tensor hash check is in
 [`halocline-dense-load`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-dense-load).
 
-| GGUF | Bytes | Pack |
-|---|---|---|
-| `Qwen3.8-27B-UD-IQ4_XS.gguf` | 14,352,911,264 | `Qwen3.8-27B-UD-IQ4_XS.halo` |
-| `Qwen3.8-27B-UD-Q4_K_XL.gguf` | 17,659,407,264 | `Qwen3.8-27B-UD-Q4_K_XL.halo` |
+| GGUF | Pack |
+|---|---|
+| `Qwen3.8-27B-UD-IQ4_XS.gguf` | `Qwen3.8-27B-UD-IQ4_XS.halo` |
+| `Qwen3.8-27B-UD-Q4_K_XL.gguf` | `Qwen3.8-27B-UD-Q4_K_XL.halo` |
+
+The converter is not installed with the program; run it from a source checkout with its `.venv`. A vision pack adds
+the projector GGUF with `--mmproj`:
+
+```sh
+.venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf --mmproj mmproj-BF16.gguf \
+    --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo
+```
 
 The engine rounds `ssm_alpha` and `ssm_beta` from Q8_0 to BF16 at load because the gating kernels read BF16. That is the
 one rounding on the path: the pack holds the GGUF's bytes.
@@ -90,8 +98,8 @@ halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 
     --spec 8 --long-context --vision dynamic
 ```
 
-To keep both on hand, run them as two entries of a model switcher (llama-swap, for example) on the same port with
-different names, so a request picks the profile by model name and only one holds the card at a time.
+To keep both on hand, run each profile as its own server under the [console](../console.md) with a different name. A
+request picks the profile by model name, and only one holds the card at a time.
 
 ## What is measured
 
@@ -126,9 +134,11 @@ halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 
 
 `examples/qwen38-27b-k8v4.json` is the same thing as a config. The depth gate passed (K8V4 over int8 +0.00072 at
 65,536 and +0.00066 at 140,288; 0.00654 mean KLD at 174,080, [`halocline-d8-depth`](../../evals/2026-11-17/halocline-d8-depth/)),
-and the load at 175,616 with MTP and vision served the full smoke through llama-swap: warm decode 113.3 to 145.9 t/s,
-sampling, a tool call, the 36K needle (prompt 3,137 t/s, decode 102.2) and the 137K needle (prompt 2,295 t/s, decode
-77.9).
+and the load at 175,616 with MTP and vision served the full smoke: warm decode 113.3 to 145.9 t/s, sampling, a tool
+call, the 36K needle (prompt 3,137 t/s, decode 102.2) and the 137K needle (prompt 2,295 t/s, decode 77.9). Sources: the
+warm decode and needle prompt rates are the K8V4 column of
+[`halocline-long-context`](../../evals/2026-11-18/halocline-long-context/); the needle decode rates are the served
+build's in [`halocline-dense-profile`](../../evals/2026-11-18/halocline-dense-profile/).
 
 ## Why dense
 
