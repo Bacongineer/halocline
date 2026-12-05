@@ -423,7 +423,7 @@ Then the order is P1 again: pack, load, KLD, speed, identity, task gate.
 
 ## P4: support and polish
 
-- Remove the Windows and Docker code paths, or test them. Neither is supported today.
+- ~~Remove the Windows and Docker code paths~~: removed in 0.5.0; Windows users run the Linux build under WSL2.
 - Rewrite the carried-over user docs (`docs/configuration/`, `docs/models/`, `docs/precision/`); the Basalt banner is
   gone, and the 2026-11-19 sweep brought their state lines up to date. The changelog pages stay as history.
 - A release workflow: tag, archive, checksum, recorded toolchain.

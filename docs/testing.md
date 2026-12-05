@@ -36,7 +36,6 @@ Each row is a gate that is missing or has been run once. "Blocks" says what cann
 | Broader tool-call set | the paper behind the tool check found that whether-to-call flips before which-tool | 20 or more prompts, whether-to-call accuracy against the BF16 reference path (`tools/tool_calls/` holds 24 labelled cases; not yet run) | "tool calls are preserved" beyond one example |
 | RULER-style long context | one needle at two depths is a retrieval check, not a context-quality check | multi-needle, multi-hop and aggregation tasks at 36K, 137K, 200K | long-context quality claims |
 | Strata KLD | retired with Strata 0.2.10 on 2026-11-18; that engine is no longer served | not planned | nothing |
-| Container image | the Dockerfile is untested | build, serve, one smoke inside the image | container support |
 | Concurrency and cancellation | one slot is the supported mode; cancellation and reconnect paths are untested under load | scripted concurrent clients, aborts mid-stream, no stuck leases | multi-client serving |
 
 ## BF16 comparison: what is and is not possible here
