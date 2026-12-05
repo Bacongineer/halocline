@@ -3,11 +3,11 @@
 Each example is one config file for one server. Start a server with it:
 
 ```sh
-halocline serve --config halo_config.json
+halocline serve --config examples/halo_config.json
 ```
 
 Model paths are relative to the file. Every setting is in the [configuration reference](index.md). The repository's
-own `halo_config.json` is the first example below, setting for setting; `tools/test_config_examples.py` checks it.
+own `examples/halo_config.json` is the first example below, setting for setting; `tools/test_config_examples.py` checks it.
 
 ## Flash-Next on the reference machine
 
@@ -59,4 +59,4 @@ Lower the context and let the engine size the expert cache from the free VRAM:
 ```
 
 Placement and speed change with the card. Run the quality gate on your card before you rely on a number from this
-repository; the numbers here come from [the reference machine](../../SPECS.md).
+repository; the numbers here come from [the reference machine](../internal/SPECS.md).

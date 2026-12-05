@@ -1,7 +1,7 @@
 # Testing and quality gates
 
 What runs today, what each gate proves, and what is still missing. The method pages are `docs/precision/quality.md` and
-`docs/research/FINDINGS.md`; this page is the checklist.
+`docs/internal/research/FINDINGS.md`; this page is the checklist.
 
 ## What runs on every engine change
 
@@ -21,7 +21,7 @@ What runs today, what each gate proves, and what is still missing. The method pa
 | Smoke | the served model answers, streams, calls a tool, and retrieves at 36K and 137K | `lsw.py smoke --long` through llama-swap | all checks pass |
 
 The 7 GPU skips are fixed by the hardware and the packs on disk: four are sm_120-only kernels, one needs two GPUs, one
-needs a 27B pack, and one is the end-to-end generate/prompt test. `logs/ctest-gpu.sm89.log` lists them by name.
+needs a 27B pack, and one is the end-to-end generate/prompt test. The ctest summary lists them by name.
 
 ## What the gates do not cover yet
 

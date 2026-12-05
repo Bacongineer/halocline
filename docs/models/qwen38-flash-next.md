@@ -29,7 +29,7 @@ the program; run it from a source checkout with its `.venv`:
 The pack copies the quantized tensors byte for byte. The draft layer adds 0.77 GiB (sections `mtp/dense` and
 `mtp/experts`); the 31 BF16 source tensors are 4.9 GiB and are hash-checked per tensor. The 195 `hc_*` tensors are cast
 from Q8_0 to BF16 at conversion (`--compat-bf16`), an interim step the KLD numbers include. The sources, their
-revisions and sizes are listed in [SPECS.md](../../SPECS.md).
+revisions and sizes are listed in [SPECS.md](../internal/SPECS.md).
 
 ### Optional draft64 pack
 

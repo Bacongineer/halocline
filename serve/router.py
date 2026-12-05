@@ -1,20 +1,15 @@
-"""Router: one Service per configured model, one model loaded at a time, requests picking theirs by name.
+"""Router: the one model this server process serves, and the request turns around it.
 
-A swap ends one engine process and starts the next. A request holds a turn from before its model is used until its reply
-ends. Turns follow one rule, so mixed traffic cannot starve or thrash:
-  * A request for the loaded model goes at once while nothing waits. Once a request for another model waits, later
-    arrivals queue behind it, whatever their model.
-  * The queue's head decides the next model. Its swap starts when every running request has finished.
-  * A loaded model takes all the requests queued for it at that moment, in one batch.
-  * A failed load fails that batch with the load's error and the queue moves on; the next request for it tries again.
+A server process serves one model (several models run as several processes behind the Halocline console, docs/console.md).
+Every request takes a turn before it uses the model and leaves it when its reply ends: the turn is how shutdown fails the
+requests still waiting, how /metrics counts what is running, and how /v1/answer_now finds a running request (`live`).
 """
 from __future__ import annotations
 
-import collections
 import threading
 import time
 
-from serve.engine.errors import EngineDied, EngineStartError, EngineStuck, GpuBusy
+from serve.engine.errors import EngineDied
 from serve.live import LiveRequests
 from serve.service import REQUESTS_SHOWN
 
@@ -22,110 +17,60 @@ WAITING, GRANTED, FAILED, LEFT = "waiting", "granted", "failed", "left"
 
 
 class Turn:
-    """A request's place: waiting in the queue, then granted until it leaves. A preload holds nothing once granted."""
+    """A request's place: granted until it leaves, or failed when the server is stopping."""
     __slots__ = ("svc", "state", "error", "holds", "at")
 
     def __init__(self, svc, holds: bool = True):
         self.svc, self.holds, self.state, self.error, self.at = svc, holds, WAITING, None, time.time()
 
 
-def load_failure(name: str, e: Exception) -> Exception:
-    """The error a waiting request gets for a failed load: the kind the API maps to its status, naming the model."""
-    text = f"{name} did not load: {e}"
-    if isinstance(e, EngineStartError):
-        return EngineStartError(text, e.log)
-    return (type(e) if isinstance(e, (GpuBusy, EngineStuck)) else EngineDied)(text)
-
-
 class Router:
     def __init__(self, services: list):
-        self.services = list(services)
-        self.front = self.services[0]                   # holds the settings every model shares: key, hosts, image sources
-        self.current = self.front if len(self.services) == 1 else None
+        if len(services) != 1:
+            raise ValueError(f"a server process serves one model, not {len(services)}: run one process per model "
+                             "(the Halocline console runs several, docs/console.md)")
+        self.front = services[0]                        # the served model; also holds the server-wide settings
+        self.services = [self.front]
         self.cv = threading.Condition()
-        self.queue: collections.deque[Turn] = collections.deque()
         self.running = 0                                # granted requests that have not left
-        self.swap = None                                # the swap under way: {"from", "to", "phase", "since"}
-        self.swaps = 0                                  # swaps done since start
-        self.errors: dict[int, str] = {}                # id(service) -> its last load's failure, until one succeeds
         self.stopping = False
-        self.worker = None
         self.live = LiveRequests()                      # the running requests, for answer now
 
-    @property
-    def multi(self) -> bool:
-        return len(self.services) > 1
-
     def service_for(self, name) -> object | None:
-        """The service answering to `name`: a listed name or a model file's name."""
-        if isinstance(name, str):
-            for svc in self.services:
-                if name in svc.served_names():
-                    return svc
+        """The served model when `name` is one of its names (a listed name or the model file's name), else None."""
+        if isinstance(name, str) and name in self.front.served_names():
+            return self.front
         return None
 
     def shown(self):
-        """The service the status routes describe: the swap's target, else the loaded model, else the first."""
-        with self.cv:
-            target = self.swap["svc"] if self.swap else self.current
-        return target or self.front
+        """The service the status routes describe."""
+        return self.front
 
     def models(self) -> list[dict]:
-        """What /v1/models lists: every configured model, loaded or not."""
-        out = []
-        for svc in self.services:
-            model = svc.model_entry()
-            why = self.errors.get(id(svc))
-            if why and model["status"]["value"] == "unloaded":
-                model["status"] = {"value": "failed", "error": why}
-            out.append(model)
-        return out
+        """What /v1/models lists: the served model."""
+        return [self.front.model_entry()]
 
-    def swap_status(self) -> dict | None:
-        """The swap under way, for /metrics and /health."""
-        with self.cv:
-            s = self.swap
-            if not s:
-                return None
-            return {"from": s["from"], "to": s["svc"].model, "phase": s["phase"],
-                    "elapsed_s": round(time.time() - s["since"], 1), "waiting": len(self.queue)}
+    def swap_status(self) -> None:
+        """Kept for the status routes' "swap" field: one model never swaps."""
+        return None
 
     def metrics(self, svc, limit: int | None = REQUESTS_SHOWN) -> dict:
-        """GET /metrics for `svc`, with the requests waiting for any model's turn and every model's row. `limit`: the
-        finished requests to list; None lists every one kept."""
-        m = svc.metrics(limit)
-        now = time.time()
-        with self.cv:
-            waiting = [{"api": None, "model": t.svc.model, "prompt_tokens": None, "waited_s": round(now - t.at, 1)}
-                       for t in self.queue if t.holds]
-        m["live"]["queued"] += len(waiting)
-        m["live"]["queue"] = m["live"]["queue"] + waiting
-        return {**m, "models": self.models(), "swap": self.swap_status()}
+        """GET /metrics. `limit`: the finished requests to list; None lists every one kept."""
+        return {**svc.metrics(limit), "models": self.models(), "swap": None}
 
     def join(self, svc) -> Turn:
-        """Take a turn for `svc`: granted at once when its model is loaded and nothing waits, else queued."""
+        """Take a turn: granted at once, or failed when the server is stopping."""
         turn = Turn(svc)
         with self.cv:
             if self.stopping:
                 turn.state, turn.error = FAILED, EngineDied("the server is stopping")
-            elif self.current is svc and not self.swap and not self.queue:
+            else:
                 turn.state = GRANTED
                 self.running += 1
-            else:
-                self.queue.append(turn)
-                self._start_worker()
-                self.cv.notify_all()
         return turn
 
-    def preload(self, svc) -> None:
-        """Load `svc` through the queue, with no request behind it."""
-        with self.cv:
-            self.queue.append(Turn(svc, holds=False))
-            self._start_worker()
-            self.cv.notify_all()
-
     def wait(self, turn: Turn, timeout: float | None) -> bool:
-        """Whether `turn` is granted after up to `timeout` seconds; raises the load's error when it failed."""
+        """Whether `turn` is granted; raises its error when it failed."""
         with self.cv:
             self.cv.wait_for(lambda: turn.state != WAITING, timeout)
             if turn.state == FAILED:
@@ -133,116 +78,34 @@ class Router:
             return turn.state == GRANTED
 
     def leave(self, turn: Turn) -> None:
-        """The request ended, or left while queued."""
+        """The request ended."""
         with self.cv:
             if turn.state == GRANTED and turn.holds:
                 self.running -= 1
-            elif turn.state == WAITING:
-                self.queue.remove(turn)
             turn.state = LEFT
             self.cv.notify_all()
 
     def stop(self) -> None:
-        """Shutdown: the waiting requests get an error and no swap starts."""
+        """Shutdown: no new turn is granted, then the model stops."""
         with self.cv:
             self.stopping = True
-            for turn in self.queue:
-                turn.state, turn.error = FAILED, EngineDied("the server is stopping")
-            self.queue.clear()
             self.cv.notify_all()
-        for svc in self.services:
-            svc.stop()
+        self.front.stop()
         self.stop_telemetry()
 
     def vram(self, reserve_mib):
-        """POST /v1/vram: the reserve is the machine's, so a model loaded later applies it too."""
-        active = self.shown()
-        for svc in self.services:
-            if svc is not active:
-                svc.vram_reserve = reserve_mib
-        return active.vram(reserve_mib)
+        """POST /v1/vram."""
+        return self.front.vram(reserve_mib)
 
     def start_telemetry(self) -> None:
-        """One hardware sampler over the cards of every model; the speeds are the shown model's."""
+        """One hardware sampler over the model's cards."""
         current = getattr(self.front, "telemetry", None)
         if current is None or current.stopped():
             from serve.util.telemetry import Telemetry
-            cards = list(dict.fromkeys(i for svc in self.services for i in (getattr(svc, "gpu_indices", None) or [0])))
-            sampler = Telemetry(extra=lambda: self.shown().telemetry_extra(), gpu_indices=cards)
-            for svc in self.services:
-                svc.telemetry = sampler
+            cards = list(dict.fromkeys(getattr(self.front, "gpu_indices", None) or [0]))
+            self.front.telemetry = Telemetry(extra=lambda: self.front.telemetry_extra(), gpu_indices=cards)
 
     def stop_telemetry(self) -> None:
         sampler = getattr(self.front, "telemetry", None)
         if sampler is not None:
             sampler.stop()
-
-    def _start_worker(self) -> None:
-        if self.worker is None:
-            self.worker = threading.Thread(target=self._run, daemon=True, name="router")
-            self.worker.start()
-
-    def _grant_batch(self, svc) -> None:
-        """Every queued request for `svc` goes now. Caller holds the lock."""
-        for turn in [t for t in self.queue if t.svc is svc]:
-            self.queue.remove(turn)
-            turn.state = GRANTED
-            self.running += bool(turn.holds)
-        self.cv.notify_all()
-
-    def _fail_batch(self, svc, error: Exception) -> None:
-        for turn in [t for t in self.queue if t.svc is svc]:
-            self.queue.remove(turn)
-            turn.state, turn.error = FAILED, error
-        self.cv.notify_all()
-
-    def _run(self) -> None:
-        while True:
-            with self.cv:
-                while True:
-                    if self.stopping:
-                        return
-                    head = self.queue[0].svc if self.queue else None
-                    if head is not None and head is self.current:
-                        self._grant_batch(head)
-                    elif head is not None and self.running == 0:
-                        break
-                    else:
-                        self.cv.wait()
-                self.swap = {"svc": head, "from": self.current.model if self.current else None,
-                             "phase": "unloading" if self.current else "loading", "since": time.time()}
-                old, waiting = self.current, len(self.queue)
-            failure = self._swap(old, head, waiting)
-            with self.cv:
-                if failure is None:
-                    self.current = head
-                    self.swaps += 1
-                    self.errors.pop(id(head), None)
-                    self._grant_batch(head)
-                else:
-                    self.errors[id(head)] = str(failure)
-                    self._fail_batch(head, load_failure(head.model, failure))
-                self.swap = None
-                self.cv.notify_all()
-
-    def _swap(self, old, new, waiting: int) -> Exception | None:
-        """End `old`, start `new`; the failure, or None."""
-        t = time.time()
-        new.load_kind, new.loading = "weights", True    # the status routes show the load from now on
-        if hasattr(new.engine, "load_status"):
-            new.engine.load_status = {}
-        print(f"[server] {f'swap {old.model} ->' if old else 'loading'} {new.model} ({waiting} waiting)", flush=True)
-        try:
-            if old is not None:
-                old.swap_out()                          # at its QUIT the engine spills its conversations to disk
-                with self.cv:
-                    self.current = None
-                    self.swap["phase"] = "loading"
-            new.load()
-        except Exception as e:  # noqa: BLE001 - any failure ends in the batch's error, and the server stays up for the others
-            print(f"[server] error: {new.model} did not load: {e}", flush=True)
-            return e
-        finally:
-            new.loading = False
-        print(f"[server] swap: {new.model} ready in {time.time() - t:.1f} s", flush=True)
-        return None

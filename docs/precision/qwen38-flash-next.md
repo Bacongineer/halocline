@@ -48,7 +48,7 @@ Prefill routes the same experts through MMQ with longer chunks, and gives the CP
 (`--prefill-cpu-share`). The kernels use what Ada has: int8, BF16 and FP16 `mma.sync`, `cp.async` and 99 KB opt-in
 shared memory. Ada has no FP4 tensor cores, thread-block clusters, TMA or programmatic dependent launch, and no kernel
 here relies on them. The kernels live in `src/kernels/cuda/`, `src/models/qwen4exp/kernels/` and `src/prefill/`;
-[`ADA_PORT_NOTES.md`](../../ADA_PORT_NOTES.md) records what each replaced and the development A/Bs.
+[`ADA_PORT_NOTES.md`](../internal/ADA_PORT_NOTES.md) records what each replaced and the development A/Bs.
 
 One kernel fact worth stating: FP8 W8A8 is not exact on Ada. The E4M3 `mma.sync` form loses too many bits in its sums at
 K 6144 for the parity test, so the FP8 prompt product decodes to FP16 and runs FP16 `mma.sync` with fp32 accumulation.
