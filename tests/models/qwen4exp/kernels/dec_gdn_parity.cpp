@@ -488,13 +488,6 @@ bool parity_seg(cudaStream_t s) {
             CK(cudaDeviceSynchronize());   // the fills above, before the segment kernels write these
             gdn_conv_l2_seg(d_rows, layer * SF + (size_t) S * HV * S, d_qkv, L.conv_w, h_s, C, 2 * HK, EPS, R, s);
             gdn_step_norm_seg(d_rows, layer * SF, h_r, C, g_r, b_r, d_z, L.gamma, EPS, y_s, HK, HV, R, s);
-            if (g_cluster) {
-                DecRecArgs a;
-                a.qkv = d_qkv; a.conv_w = L.conv_w; a.x = d_x; a.w_alpha = L.wa; a.w_beta = L.wb; a.dt = L.dt;
-                a.ssm_a = L.ssm_a; a.z = d_z; a.gamma = L.gamma; a.h = h_f; a.gate = g_f; a.beta = b_f; a.y = y_f;
-                a.yq = yq_f; a.C = C; a.n_embd = N; a.h_k = HK; a.h_v = HV; a.eps = EPS;
-                dec_gdn_rec_seg(a, d_rows, layer * SF, R, tmax, s);
-            }
             CK(cudaStreamSynchronize(s));
             long long d = 0;
             double ma = 0;
@@ -636,9 +629,7 @@ bool parity_wide(cudaStream_t s) {
         a.z = z2; a.gamma = L.gamma; a.h = hs; a.gate = gs; a.beta = bs; a.y = ys; a.yq = yq; a.C = C; a.n_embd = N;
         a.h_k = HK; a.h_v = HV; a.eps = EPS;
         float* gts = nullptr;
-        if (g_cluster) {
-            dec_gdn_rec_seg(a, d_rows, 0, W + 5, W, s);
-        } else {   // no clusters: the split segment form a dense batch window runs on every card, the norm in place
+        {   // the split segment form a dense batch window runs, the norm in place
             gts = fbuf((size_t) 2 * (W + 5) * HV);
             a.o = ys;
             dec_gdn_gates(a, W + 5, gts, s);
@@ -844,7 +835,7 @@ void bench_seg(cudaStream_t s) {
                 a.qkv = d_qkv; a.conv_w = L.conv_w; a.x = d_x; a.w_alpha = L.wa; a.w_beta = L.wb; a.dt = L.dt;
                 a.ssm_a = L.ssm_a; a.z = d_z; a.gamma = L.gamma; a.h = h; a.gate = g; a.beta = b; a.yq = yq; a.C = C;
                 a.n_embd = N; a.h_k = HK; a.h_v = HV; a.eps = EPS; a.early_trigger = false;
-                if (path == 3) { dec_gdn_rec_seg(a, d_rows, (size_t) l * SF, R, 1, s); return; }
+                if (path == 3) return;   // was the cluster segment kernel (sm_90), removed
                 for (int k = 0; k < R; ++k) {
                     DecRecArgs r = a;
                     r.state = st + ((size_t) k * NL + l) * SF; r.qkv += (size_t) k * C; r.x += (size_t) k * N;

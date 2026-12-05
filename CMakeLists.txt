@@ -45,7 +45,6 @@ foreach(_a IN LISTS CMAKE_CUDA_ARCHITECTURES)
     message(FATAL_ERROR "CMAKE_CUDA_ARCHITECTURES is '${CMAKE_CUDA_ARCHITECTURES}': Halocline builds for compute capability 8.9 (sm_89, Ada) only")
   endif()
 endforeach()
-add_compile_definitions($<$<COMPILE_LANGUAGE:CUDA>:HALO_ARCH_BELOW_SM90=1>)
 set(HALO_CUDA_ARCHS_A 89-real)   # the targets that once took sm_120a's instructions build their Ada kernels
 # The architectures the build holds device code for (include/halo/build_archs.hpp): the engine refuses a card of
 # another one at start.
