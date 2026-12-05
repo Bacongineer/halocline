@@ -63,4 +63,4 @@ Lower the context and let the engine size the expert cache from the free VRAM:
 ```
 
 Placement and speed change with the card; re-run the quality gate before trusting a number from this repo
-([the reference machine](../../SPECS.md)).
+([the reference machine](../internal/SPECS.md)).

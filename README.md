@@ -128,13 +128,13 @@ sparse to `--vision dynamic`: on the same 19 images, time to first token fell fr
 ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)).
 
 > [!IMPORTANT]
-> **Halocline is for sm_89 (Ada) only, and it is tuned for one machine: [mine](SPECS.md).** The build refuses any compute
+> **Halocline is for sm_89 (Ada) only, and it is tuned for one machine: [mine](docs/internal/SPECS.md).** The build refuses any compute
 > capability except 8.9, and that will not change. It runs the Qwen4 family only. Its speeds and settings come from that
 > one machine, so to reproduce them you need the same parts. On another Ada card it builds, and every number has to be
 > measured again.
 >
 > Do not run the shipped flags on another host unchanged. The expert tier, the CPU share, the page-locked RAM and the
-> n-gram table's disk reads all size to the parts. [The recipe](RESEARCH.md#using-halocline-as-a-base-for-your-own-card)
+> n-gram table's disk reads all size to the parts. [The recipe](docs/internal/RESEARCH.md#using-halocline-as-a-base-for-your-own-card)
 > lists the knobs and the order to re-measure in.
 
 A halocline is the layer in deep water where salinity changes so sharply that the water above and below barely mix.
@@ -146,7 +146,7 @@ from 4-bit weights, an int8 KV cache and a draft layer, on a single 24 GB card.
 |  |  |
 |---|---|
 | **Card** | One NVIDIA Ada GPU, compute capability 8.9: an RTX 4090, 24 GB, at 350 W. No other architecture is compiled, now or later. |
-| **Host** | The machine in [SPECS.md](SPECS.md): i9-14900K (AVX2, AVX-VNNI), 64 GB RAM, Arch Linux, CUDA 13.4. |
+| **Host** | The machine in [SPECS.md](docs/internal/SPECS.md): i9-14900K (AVX2, AVX-VNNI), 64 GB RAM, Arch Linux, CUDA 13.4. |
 | **Models** | The Qwen4 family only. Another architecture belongs in its own fork (`halocline-<family>`). |
 | **Paths** | Sparse (Qwen3.8-Flash-Next: 512 experts, 10 routed plus 1 shared, expert offload; and Qwen4-35B-A3B: 256 experts, 8 plus 1) and dense (Qwen3.8-27B: 64 layers, no experts, no router). All three run. |
 | **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** Qwen4-35B-A3B: 40 layers, 30 Gated DeltaNet and 10 QSA, 256 experts (8 plus 1), hidden 2,048, the MTP head inside the quant. **Runs**, served through the console with vision. |
@@ -189,7 +189,7 @@ each numerics change is scored against the same bytes.
 
 ## Results
 
-Qwen3.8-Flash-Next UD-IQ4_XS v3.1 with the MTP drafter, `--kv int8 --spec 8`, on the [reference machine](SPECS.md).
+Qwen3.8-Flash-Next UD-IQ4_XS v3.1 with the MTP drafter, `--kv int8 --spec 8`, on the [reference machine](docs/internal/SPECS.md).
 The quality and draft-window tables are [`evals/2026-11-17/halocline-kv-kld/`](evals/2026-11-17/halocline-kv-kld/); the speed
 table is [`halocline-llama-swap`](evals/2026-11-17/halocline-llama-swap/) against the Strata column of
 [`halocline-p0-floors`](evals/2026-11-16/halocline-p0-floors/); identity is
@@ -374,9 +374,9 @@ size does to the expert pool, and what a row records.
 | [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
 | [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
 | `docs/research/` | the research notes behind the design, with sources |
-| [`SPECS.md`](SPECS.md) | the reference machine |
-| [`RESEARCH.md`](RESEARCH.md) | the recipe and the sources, applied or read |
-| [`LIFTS.md`](LIFTS.md) | the base snapshot's hashes and what came from where |
+| [`docs/internal/SPECS.md`](docs/internal/SPECS.md) | the reference machine |
+| [`docs/internal/RESEARCH.md`](docs/internal/RESEARCH.md) | the recipe and the sources, applied or read |
+| [`docs/internal/LIFTS.md`](docs/internal/LIFTS.md) | the base snapshot's hashes and what came from where |
 | `docs/` | user docs; the pages still carried over from Basalt are the next to rewrite (open work 6) |
 
 ## Sources
@@ -390,7 +390,7 @@ size does to the expert pool, and what a row records.
 | [arXiv 2606.19558](https://arxiv.org/abs/2606.19558), Displacement Is Not Direction | KLD tracks benchmark scores across a quant cohort and loses that link near the baseline, so each serve also runs needle retrieval at 36K and 137K |
 | [arXiv 2608.06564](https://arxiv.org/abs/2608.06564), Which Decisions Low-Bit Quantization Breaks | low-bit quantization flips whether to call a tool more often than which tool, so the smoke test keeps a tool-call check |
 
-[`RESEARCH.md`](RESEARCH.md) lists the papers read but not applied, with the reason for each.
+[`docs/internal/RESEARCH.md`](docs/internal/RESEARCH.md) lists the papers read but not applied, with the reason for each.
 
 ## Open work
 
@@ -432,7 +432,7 @@ Halocline starts from a one-time snapshot and has no upstream after it. Credit w
 - [Unsloth](https://huggingface.co/unsloth) for the GGUFs, and [Qwen](https://huggingface.co/Qwen) for the models, which
   carry their own licences.
 
-Original notices are kept in `LICENSE` and `THIRD_PARTY_LICENSES`; [`LIFTS.md`](LIFTS.md) records the snapshot.
+Original notices are kept in `LICENSE` and `THIRD_PARTY_LICENSES`; [`LIFTS.md`](docs/internal/LIFTS.md) records the snapshot.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 

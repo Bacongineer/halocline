@@ -15,7 +15,7 @@ what already constrains it.
 | Dense weights are Unsloth Dynamic v3.1 GGUFs, repacked losslessly, no requantization | roadmap D1 | the pack copies Unsloth's tensors as stored; a lossless re-layout of the same values is allowed when the profile shows the GEMV is the bottleneck |
 | UD-Q4_K_XL is the dense quant | roadmap D8 item 3 | the reference target of section 4 is Qwen3.8-27B UD-Q4_K_XL |
 | K8V4 is the served dense KV; the engine default for an unset `--kv` stays fp16 | roadmap D8, 2026-11-18 | KV changes are gated at depth (65,536 and 140,288), never at short context alone |
-| sm_89, one card | `SPECS.md`, `CMakeLists.txt` | no other architecture and no multi-GPU path (issue #2, closed not planned 2026-11-18) |
+| sm_89, one card | `docs/internal/SPECS.md`, `CMakeLists.txt` | no other architecture and no multi-GPU path (issue #2, closed not planned 2026-11-18) |
 | Every lever comes from cited research and runs both paths' gates when it touches shared code | roadmap, standing orders | the sparse path's gates run on any change to `src/kernels/` or the shared serve code |
 | A decode-kernel change may alter summation order if fp64 parity and the paired depth KLD hold | maintainer, 2026-11-18 | applies to the S1 decode kernel work below |
 
@@ -71,7 +71,7 @@ Identify:
 * Quantization support and quality validation.
 * KV-cache implementation and memory management.
 * Existing benchmarks, tests, and hardware constraints.
-* Planned work already documented in RESEARCH.md, roadmap, and other project documentation.
+* Planned work already documented in docs/internal/RESEARCH.md, roadmap, and other project documentation.
 
 Map every proposed improvement to existing functionality. Identify overlap, incomplete implementations, dependencies, and potential conflicts.
 

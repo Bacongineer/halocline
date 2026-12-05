@@ -1,6 +1,6 @@
 > [!NOTE]
 > Internal design note from 2026-11-16, kept as written apart from host, path and name scrubbing. It predates the
-> engine. `SPECS.md` and `RESEARCH.md` describe what was built, and the gates in `gates/` record each step.
+> engine. `docs/internal/SPECS.md` and `docs/internal/RESEARCH.md` describe what was built, and the gates in `gates/` record each step.
 
 # Audit log — basalt-ada-engine research artifacts
 

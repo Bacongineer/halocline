@@ -9,11 +9,11 @@ eval. Where it is a paper's result, it links the paper. Where the notes could no
 | Decision | What the research found | What the engine does | Evidence |
 |---|---|---|---|
 | Start from the `qwen4_exp` architecture | Qwen4-Max is API-only with no weights; the verified open artifact is Qwen3.8-Flash-Next | the adapter targets `qwen4_exp`; Qwen3.8-27B stands in for a dense model | [config at `de4b8e4d`](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/de4b8e4d43b917e7706784d8bb445c9af86a3540/config.json), [tech report](https://arxiv.org/abs/2608.30320) |
-| Keep Unsloth's quantized bytes, mixed encodings included | a 4-bit MoE cannot fit 24 GB at BF16; re-quantizing adds rounding the file does not have | the pack copies quantized tensors byte for byte; 195 `hc_*` tensors are cast to BF16 as an interim step | `SPECS.md`, [`evals/2026-11-17/halocline-kv-kld`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-kv-kld) |
+| Keep Unsloth's quantized bytes, mixed encodings included | a 4-bit MoE cannot fit 24 GB at BF16; re-quantizing adds rounding the file does not have | the pack copies quantized tensors byte for byte; 195 `hc_*` tensors are cast to BF16 as an interim step | `docs/internal/SPECS.md`, [`evals/2026-11-17/halocline-kv-kld`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-kv-kld) |
 | int8 KV | the literature gradient is int8, then E8-compressed formats; published costs put int8 and fp16 within noise | `--kv int8` on the sparse path; the dense path's formats and default are in [precision/qwen38-27b.md](../precision/qwen38-27b.md) | [KLD table](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-kv-kld), [arXiv 2610.15384](https://arxiv.org/abs/2610.15384) |
 | MTP drafter at window 8 | a drafted method is lossless only with a correct verifier; acceptance is workload-dependent | `--spec 8`; window 12 accepts no further than 8 | [draft window table](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-kv-kld) |
 | Experts in VRAM and page-locked RAM, none on SSD | placement is not math if the same bytes reach the same kernels | 18.2 GiB in VRAM, 38.0 to 41.3 GiB pinned in RAM, 0 on SSD | [`halocline-first-load`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-first-load), [`halocline-greedy-identity`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-greedy-identity) |
-| sm_89 kernels written for Ada | Ada has int8, BF16 and FP16 `mma.sync`, `cp.async` and 99 KB opt-in shared memory; it has no FP4 tensor cores, no clusters, no TMA and no PDL | the engine compiles sm_89 only, with Ada replacements for the cluster, TMA, FP4-convert and FP8 paths | `ADA_PORT_NOTES.md`, [arXiv 2608.10103](https://arxiv.org/abs/2608.10103) |
+| sm_89 kernels written for Ada | Ada has int8, BF16 and FP16 `mma.sync`, `cp.async` and 99 KB opt-in shared memory; it has no FP4 tensor cores, no clusters, no TMA and no PDL | the engine compiles sm_89 only, with Ada replacements for the cluster, TMA, FP4-convert and FP8 paths | `docs/internal/ADA_PORT_NOTES.md`, [arXiv 2608.10103](https://arxiv.org/abs/2608.10103) |
 | KLD plus canaries, not KLD alone | KLD ranks a quant cohort against a baseline but loses that link near the baseline | every serve also runs needle retrieval at 36K and 137K and a tool-call check | [arXiv 2606.19558](https://arxiv.org/abs/2606.19558), [arXiv 2608.06564](https://arxiv.org/abs/2608.06564) |
 
 ## Weight format
@@ -70,7 +70,7 @@ identity run compares the build from before the removals with the published buil
 The binding constraint on this machine is RAM, not VRAM: 41 GiB of experts are page-locked, and about 4 GiB of system
 RAM stays free with the model loaded. Under host memory pressure, the notes record prompt rates falling 30 to 40% and
 one run killed by the out-of-memory daemon. That is why every speed number in this repo comes from a quiet host and
-states its power limit, and why the reference machine's memory plan is in `SPECS.md`.
+states its power limit, and why the reference machine's memory plan is in `docs/internal/SPECS.md`.
 
 ## Kernels on Ada
 
@@ -85,7 +85,7 @@ notes record what that means per kernel:
 - `cp.async` pipelines cover the copies. Thread-block clusters, TMA, bulk async copies and programmatic dependent
   launch do not exist on sm_89, and their kernels are compiled out and never selected.
 
-The kernel-level evidence is in `ADA_PORT_NOTES.md` and the SASS hashes in `gates/`; each kernel has a parity test in
+The kernel-level evidence is in `docs/internal/ADA_PORT_NOTES.md` and the SASS hashes in `gates/`; each kernel has a parity test in
 `tests/` against a CPU or double-precision reference.
 
 ## Dense and sparse

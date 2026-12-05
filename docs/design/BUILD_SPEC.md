@@ -1,6 +1,6 @@
 > [!NOTE]
 > Internal design note from 2026-11-16, kept as written apart from host, path and name scrubbing. It predates the
-> engine. `SPECS.md` and `RESEARCH.md` describe what was built, and the gates in `gates/` record each step.
+> engine. `docs/internal/SPECS.md` and `docs/internal/RESEARCH.md` describe what was built, and the gates in `gates/` record each step.
 
 # BUILD SPEC — native sm_89 sparse + dense engine (BF16 next-token quality)
 
@@ -197,7 +197,7 @@ hardlock, bytes-unchanged and the phase order are unchanged.
   Strata repo, no submodule or vendored updater pointing at an engine, no `update.sh`, no cherry-pick stream. This
   replaces "upstream cherry-picks optional" in §6.1.
 - Later ideas from Basalt, Strata, NInfer or papers come in by reading and reimplementing. Each one gets a row in a
-  `LIFTS.md` ledger: source project, version, file, licence, what was taken, the A/B that justified it.
+  `docs/internal/LIFTS.md` ledger: source project, version, file, licence, what was taken, the A/B that justified it.
 - MIT still requires the copyright notices. Keep `LICENSE`, `THIRD_PARTY_LICENSES` and source headers (§8). That is
   attribution, not an upstream.
 
@@ -313,7 +313,7 @@ under `src/qwen35`, name-based feature selection (it silently ran MTP for a DFla
   sparse one (§9.5), the floor re-measurement (§9.4), the location of Strata's Q5_0 path (§9.3), the decision-6
   proposal, and the Inbox ticket.
 - **P1** adds: the empty repo and single import commit (§9.1), `deepseek41` and every sm_120-only target removed at
-  import, `LIFTS.md` started.
+  import, `docs/internal/LIFTS.md` started.
 - **P2** adds: the "all roundings off" switch set as the reference mode; the gate tool reading a `.kld` base.
 - **P3** adds: Strata-ancestor parity per §3 row; the rounding ledger; the profile and hash mechanism (§9.6).
 - **P4** gate adds: the dense floor in §9.4 and the llama.cpp gate in §9.5.
@@ -346,7 +346,7 @@ information should be presented all the same." This section wins over §§1 to 9
 ### 10.1 Correction: the fork does have an Ada port
 Review 2 (§9.2, §9.4) looked only at `basalt_ada` `main` and said no Ada work was visible. That was wrong. The work is
 on branch **`fork_4090`**. Verified from a full-history clone in `~/wt/basalt-upstream-lift` and from the branch's own
-`ADA_PORT_NOTES.md`:
+`docs/internal/ADA_PORT_NOTES.md`:
 
 | Fact | Value |
 |---|---|
@@ -373,7 +373,7 @@ Consequences for earlier sections:
 
 ### 10.2 The base: both, merged once, so nothing is lost
 - Import = `fork_4090` at `24362905` merged with upstream `v0.4.1` at `d3b75742`, conflicts resolved, as the single
-  import commit of §9.1. Record both hashes and the merge base in `LIFTS.md`. This answers §7.2 and review 2's pin item.
+  import commit of §9.1. Record both hashes and the merge base in `docs/internal/LIFTS.md`. This answers §7.2 and review 2's pin item.
 - The fork had Ada code, so the "start from the most recent version" fallback is not needed; taking both is strictly
   more than either.
 - The 44 upstream commits are mostly the two-card layer split for the 27B, serve fixes, the cgroup-aware RAM plan (#339
@@ -552,7 +552,7 @@ tools for a cuda C++ engine like strata and basalt but tuned for our sm_89 ada f
 - **Tuned for this footprint, not ported generic.** Every tool's defaults, fixtures and pass bands are set for one RTX 4090
   (sm_89, 24 GB, PCIe 4.0 x16), 64 GB host RAM inside the 55 GiB engine budget, NVMe artifacts, llama-swap and Berth as
   the front door. No multi-GPU, sm_120, Windows or DeepSeek paths in any tool (§10.4, §11.3). Strata and Basalt tools are
-  read and reimplemented, never copied (§9.1), each lift logged in `LIFTS.md`.
+  read and reimplemented, never copied (§9.1), each lift logged in `docs/internal/LIFTS.md`.
 
 | Tool | What it does | Starts from |
 |---|---|---|
