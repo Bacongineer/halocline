@@ -81,7 +81,7 @@ runs exactly as before.
   `404` with `unknown_request` or `unknown_session`; `400` `no_target` without a request id or session.
 
 ```sh
-curl -s localhost:8080/v1/answer_now -H 'Content-Type: application/json' -d '{"request_id": "chatcmpl-..."}'
+curl -s 127.0.0.1:8080/v1/answer_now -H 'Content-Type: application/json' -d '{"request_id": "chatcmpl-..."}'
 ```
 
 The call takes the API key like every `/v1` route. A page on another origin reads `X-Request-Id` through `--cors-origin`.
@@ -99,6 +99,10 @@ while video is on) that this model takes video parts now (image input on, a mode
 
 - **Loops:** when one token repeats 256 times inside the thinking, the server closes the thinking and the model answers
   (`thinking-loop-tokens`). Only the thinking is watched. `finish_reason` stays honest.
+- **Line loops:** when the thinking's last 128 non-blank lines hold 24 or fewer distinct lines ("OK." / "Let me run." / "Go."
+  over and over), the server closes the thinking the same way (`thinking-loop-lines`, the window; `0` turns it off). An
+  earlier assistant turn sent back with such a loop in its `reasoning_content` is cut where the loop starts and marked
+  `[repeated lines removed]`, so the loop is not read again on every later turn of a tool chain.
 
 ## The model file's defaults
 

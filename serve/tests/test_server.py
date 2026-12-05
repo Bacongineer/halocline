@@ -3063,6 +3063,67 @@ class ThinkingBudget(unittest.TestCase):
         self.assertEqual(b["choices"][0]["message"]["reasoning_content"], self.engine.THOUGHT)
         self.assertEqual(len(self.engine.prompts), 1)
 
+    LOOP = "OK.\n\nLet me run.\n\nGo.\n\n"       # 3 lines, the shape of the 2026-12-04 A3B loop
+
+    def test_a_loop_of_short_lines_in_the_thinking_ends_it(self):
+        """128 non-blank lines with at most 24 distinct: the thinking is ended at the line that completes the window."""
+        from serve.service import REASONING_CLOSE
+        head = "".join(f"Step {i}: check case {i}.\n" for i in range(40))
+        self.engine.THOUGHT = head + self.LOOP * 100
+        code, b = self.openai(max_tokens=3800)
+        self.assertEqual(code, 200, b)
+        msg = b["choices"][0]["message"]
+        self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
+        self.assertEqual(b["choices"][0]["finish_reason"], "stop")
+        thought = msg["reasoning_content"]
+        self.assertTrue(thought.startswith(head))
+        self.assertLess(len(thought), len(head) + len(self.LOOP) * 60)    # closed well before the 200 repeats end
+        first, second = self.engine.prompts
+        said = second[len(first):]
+        self.assertEqual(said[-len(self.tok.encode(REASONING_CLOSE, parse_special=True)):],
+                         self.tok.encode(REASONING_CLOSE, parse_special=True))
+
+    def test_varied_lines_and_an_answer_of_repeats_stay(self):
+        """A long thinking of distinct lines is not touched, and the answer is never watched."""
+        self.engine.THOUGHT = "".join(f"v{i}\n" for i in range(300))
+        self.engine.ANSWER = self.LOOP * 50
+        code, b = self.openai(max_tokens=3800)
+        self.assertEqual(code, 200, b)
+        msg = b["choices"][0]["message"]
+        self.assertEqual((msg["reasoning_content"], msg["content"]), (self.engine.THOUGHT, self.engine.ANSWER))
+        self.assertEqual(len(self.engine.prompts), 1)
+
+    def test_the_line_loop_safeguard_can_be_turned_off(self):
+        self.svc.thinking_loop_lines = 0
+        self.engine.THOUGHT = self.LOOP * 100
+        code, b = self.openai(max_tokens=3800)
+        self.assertEqual(code, 200, b)
+        self.assertEqual(b["choices"][0]["message"]["reasoning_content"], self.engine.THOUGHT)
+        self.assertEqual(len(self.engine.prompts), 1)
+
+    def test_a_looped_earlier_thinking_is_trimmed_in_the_prompt(self):
+        """An assistant turn sent back with a looped thinking is cut where the repeated window starts."""
+        from serve.service import LOOP_TRIMMED
+        head = "Plan: read the file, then run it."
+        msgs = [{"role": "user", "content": "go"},
+                {"role": "assistant", "content": "", "reasoning_content": head + "\n\n" + self.LOOP * 60,
+                 "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "c1", "content": "done"}]
+        code, b = self.openai(messages=msgs, max_tokens=2000)
+        self.assertEqual(code, 200, b)
+        prompt = self.tok.decode(self.engine.prompts[0])
+        self.assertIn(head, prompt)
+        self.assertIn(LOOP_TRIMMED, prompt)
+        self.assertLess(prompt.count("Let me run."), 3)
+
+    def test_trim_leaves_normal_and_short_thinking_alone(self):
+        from serve.service import trim_looped_reasoning
+        msgs = [{"role": "assistant", "content": "", "reasoning_content": "".join(f"L{i}\n" for i in range(300))},
+                {"role": "assistant", "content": "", "reasoning_content": self.LOOP * 5},
+                {"role": "user", "content": self.LOOP * 200}]
+        self.assertIs(trim_looped_reasoning(msgs, 128), msgs)
+        self.assertIs(trim_looped_reasoning(msgs, 0), msgs)
+
     def test_a_looped_thinking_that_fills_the_cap_is_length(self):
         """No room left after the end of the thinking: finish_reason stays "length"."""
         self.svc.answer_room = 0

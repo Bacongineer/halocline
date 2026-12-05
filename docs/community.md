@@ -69,7 +69,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python tools/convert/convert.py --gguf Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf \
     --no-vision --compat-bf16 --mtp-source mtp-qfn --out QFN-UD-IQ4_XS.halo
 
-./bin/halocline-bench --community --model QFN-UD-IQ4_XS.halo --submitter YOUR_NAME
+halocline-bench --community --model QFN-UD-IQ4_XS.halo --submitter YOUR_NAME
 ```
 
 The bench starts its own engine three times, once for the decode fixtures and once per prompt depth, so every number is

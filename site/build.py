@@ -73,7 +73,7 @@ def source_href(source: str) -> str | None:
         return None
     if source.startswith("computed:"):
         return None
-    m = re.match(r"^(evals/[^\s]+?|docs/[^\s]+?|README\.md|SPECS\.md|RESEARCH\.md|LICENSE|CONTRIBUTING\.md) line (\d+)$", source)
+    m = re.match(r"^(evals/[^\s]+?|docs/[^\s]+?|README\.md|LICENSE|CONTRIBUTING\.md) line (\d+)$", source)
     if m:
         return f"{REPO_URL}/blob/main/{m.group(1)}#L{m.group(2)}"
     if source.startswith("evals/"):
@@ -84,7 +84,7 @@ def source_href(source: str) -> str | None:
         if suffix in (".json", ".md", ".txt", ".err", ".tsv", ".xz", ".sh", ".py", ".ids", ".jinja", ".sha256"):
             target = str(path.parent)
         return f"{REPO_URL}/tree/main/{target.lstrip('/')}"
-    for prefix in ("docs/", "README.md", "SPECS.md", "RESEARCH.md", "LICENSE", "CONTRIBUTING.md"):
+    for prefix in ("docs/", "README.md", "LICENSE", "CONTRIBUTING.md"):
         if source.startswith(prefix):
             target = source
             if "#" in target:
@@ -97,7 +97,7 @@ def source_href(source: str) -> str | None:
 def source_label(source: str) -> str:
     if source.startswith("evals/"):
         return "eval"
-    if source.startswith(("docs/", "README.md", "SPECS.md", "RESEARCH.md", "LICENSE", "CONTRIBUTING.md")):
+    if source.startswith(("docs/", "README.md", "LICENSE", "CONTRIBUTING.md")):
         return "doc"
     if source.startswith("computed:"):
         return "computed"
@@ -978,9 +978,9 @@ DOC_LABELS = (
     ("docs/testing.md", "the gates"),
     ("docs/community/", "the community row"),
     ("docs/precision/", "the precision page"),
-    ("docs/research/", "the research notes"),
+    ("docs/internal/research/", "the research notes"),
     ("README.md", "the README"),
-    ("SPECS.md", "the reference machine"),
+    ("docs/internal/SPECS.md", "the reference machine"),
     ("CONTRIBUTING.md", "contributing"),
     ("LICENSE", "the licence"),
 )

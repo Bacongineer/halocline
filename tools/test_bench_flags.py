@@ -1,6 +1,6 @@
 """Every flag the engine lists in its help reaches the engine through halocline-bench.
 
-    HALO_BIN=bin/halocline HALO_BENCH_BIN=bin/halocline-bench python3 -m unittest tools.test_bench_flags
+    HALO_BIN=build/bin/halocline HALO_BENCH_BIN=build/bin/halocline-bench python3 -m unittest tools.test_bench_flags
 """
 import json
 import os
@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENGINE = Path(os.environ.get("HALO_BIN", ROOT / "bin" / "halocline"))
-BENCH = Path(os.environ.get("HALO_BENCH_BIN", ROOT / "bin" / "halocline-bench"))
+ENGINE = Path(os.environ.get("HALO_BIN", ROOT / "build" / "bin" / "halocline"))
+BENCH = Path(os.environ.get("HALO_BENCH_BIN", ROOT / "build" / "bin" / "halocline-bench"))
 # bench's own options that share an engine flag's name
 BENCH_OWNED = {"--help", "--model", "--engine", "--spec", "--set", "--seed", "--gpu"}
 
@@ -22,7 +22,7 @@ def engine_flags() -> list[str]:
     return sorted(set(re.findall(r"^\s+(--[a-z0-9][a-z0-9-]*)", out, re.M)))
 
 
-@unittest.skipUnless(ENGINE.is_file() and BENCH.is_file(), "build bin/halocline and bin/halocline-bench first")
+@unittest.skipUnless(ENGINE.is_file() and BENCH.is_file(), "build build/bin/halocline and halocline-bench first (or set HALO_BIN, HALO_BENCH_BIN)")
 class BenchFlags(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

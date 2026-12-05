@@ -8,7 +8,6 @@ on:
       - "assets/**"
       - "evals/**"
       - "docs/**"
-      - "SPECS.md"
       - "README.md"
       - ".github/workflows/site.yml"
   workflow_dispatch:

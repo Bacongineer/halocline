@@ -1,6 +1,6 @@
 # halocline-probe
 
-`bin/halocline-probe` starts `halocline --serve` as a child process, asks it for the machine's rates, measures cold
+`halocline-probe` starts `halocline --serve` as a child process, asks it for the machine's rates, measures cold
 decode speed on the three standard fixtures, tries a few settings, and prints a short report. It is manual: it writes
 no profile and saves no setting, and it stops the engine it started.
 
