@@ -161,9 +161,9 @@ void shared_expert(const uint8_t* x_q8_0, const uint8_t* x_q8k, const SForm& gat
                    int64_t n_embd, int64_t n_ff, int tpr, void* stream, const float* x_f32,
                    const NativeSharedWeights* native) {
     if (n_embd <= 0 || n_ff <= 0) return;
-    const bool native_gate = native && native->gate_data && native_mmvq_supported(native->gate_type);
-    const bool native_up = native && native->up_data && native_mmvq_supported(native->up_type);
-    const bool native_down = native && native->down_data && native_mmvq_supported(native->down_type);
+    const bool native_gate = native && native->gate_data && native_dense_supported(native->gate_type);
+    const bool native_up = native && native->up_data && native_dense_supported(native->up_type);
+    const bool native_down = native && native->down_data && native_dense_supported(native->down_type);
     const bool native_projection = native_gate || native_up || native_down;
     if (!x_f32) throw std::invalid_argument("shared_expert requires the unrounded x_f32");
     if (native_projection) {
