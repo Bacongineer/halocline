@@ -51,7 +51,7 @@
         "line": 275
       },
       "test": {
-        "text": "ctest --test-dir build -L cpu -j 16                          # host logic, formats, tokenizers\nctest --test-dir build -L gpu -j 1                           # kernels against CPU references; logs/ctest-gpu.sm89.log lists the sm_89 skips\n.venv/bin/python -m unittest discover -s serve/tests -t .    # the server",
+        "text": "ctest --test-dir build -L cpu -j 16                          # host logic, formats, tokenizers\nctest --test-dir build -L gpu -j 1                           # kernels against CPU references; the summary lists the sm_89 skips\n.venv/bin/python -m unittest discover -s serve/tests -t .    # the server",
         "line": 283
       },
       "convert": {
@@ -108,9 +108,9 @@
     "commands.serve_dense.text": "README.md line 312",
     "commands.test.line": "README.md line 283",
     "commands.test.text": "README.md line 283",
-    "credits.basalt_author": "README.md line 428",
-    "credits.infernix_author": "README.md line 430",
-    "credits.strata_author": "README.md line 426",
+    "credits.basalt_author": "README.md line 427",
+    "credits.infernix_author": "README.md line 429",
+    "credits.strata_author": "README.md line 425",
     "formats.bf16": "README.md line 49",
     "formats.q8_0": "evals/2026-11-17/halocline-dense-load/README.md line 23",
     "gates.build.result": "docs/testing.md line 10",

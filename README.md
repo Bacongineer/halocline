@@ -258,7 +258,7 @@ Every engine commit in this history passed these gates, and its logs and hash fi
 4. For numerics changes: paired KLD against the frozen BF16 base, and greedy identity against the previous build.
 
 The engine ships every test and the data behind every number: an `evals/` tree with the command, the raw JSON and the
-log that made each measurement, `gates/` with the SASS hashes per step, and `logs/` with the ctest and build logs.
+log that made each measurement, and `gates/` with the SASS hashes per step.
 
 ## Ada user?
 
@@ -282,7 +282,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ```sh
 ctest --test-dir build -L cpu -j 16                          # host logic, formats, tokenizers
-ctest --test-dir build -L gpu -j 1                           # kernels against CPU references; logs/ctest-gpu.sm89.log lists the sm_89 skips
+ctest --test-dir build -L gpu -j 1                           # kernels against CPU references; the summary lists the sm_89 skips
 .venv/bin/python -m unittest discover -s serve/tests -t .    # the server
 ```
 
@@ -368,7 +368,6 @@ size does to the expert pool, and what a row records.
 | `src/`, `include/halo/`, `serve/`, `tools/` | the engine, the Python server, the converter and the bench |
 | `evals/` | every measurement: command, raw JSON, logs, and the script that made it |
 | `gates/` | SASS hashes per step, whole objects and per function |
-| `logs/` | build and test logs per step |
 | `console/`, [`docs/console.md`](docs/console.md) | the console: one page and one API port for every model on the machine |
 | [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
 | [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
