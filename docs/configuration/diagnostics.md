@@ -29,7 +29,7 @@ as an unknown argument.
 | `--graph-only` | CLI | Flash-Next. Time the per-layer `pre` graphs only, not the GPU floor. |
 | `--gpu-only-full` | CLI | Flash-Next. Replay every graph and the head, no pool: the per-token GPU floor. |
 | `--gpu-stages` | CLI | Flash-Next. Time each layer's three graphs from outside the capture, print, exit. |
-| `--profile` | serve | GPU stage times of the decode windows. Both paths. It runs the window uncaptured with PDL off, so decode is 3 to 8% below the served build: compare shares and step changes, not absolute ms ([`halocline-dense-profile`](../../evals/2026-11-18/halocline-dense-profile/)). |
+| `--profile` | serve | GPU stage times of the decode windows. Both paths. It runs the window as launched, not as a graph, so decode is 3 to 8% below the served build: compare shares and step changes, not absolute ms ([`halocline-dense-profile`](../../evals/2026-11-18/halocline-dense-profile/)). |
 | `--wait-stats` | serve | Flash-Next. Host wait times in the decode loop. |
 | `--decode-timing` | serve | Flash-Next. One line per request on where decode time went. |
 | `--draft-log FILE` | serve | Both paths. One line per verify window (width, accepted, time). |
@@ -76,7 +76,7 @@ as an unknown argument.
 | `--hardware` | | Measure CPU, RAM and each GPU's link, then exit. |
 | `--community`, `--submitter NAME`, `--community-file PATH` | bench | The community preset and its row, which names the model ([community runs](../community.md)). |
 
-`halocline-device` (in the build folder, not shipped): `--list-devices`, `--link-rates`, `--selftest`.
+`build/bin/halocline-device` (built, not installed): `--list-devices`, `--link-rates`, `--selftest`.
 
 ## Experiment keys (`--exp`)
 

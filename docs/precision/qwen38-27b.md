@@ -2,8 +2,7 @@
 
 > [!NOTE]
 > Status 2026-11-18: measured. The KV formats below are scored against the BF16 reference at 36,864 tokens and at
-> depth (65,536 to 174,080); the dense default is the 262,144-token profile (`--long-context`). Basalt's NVFP4 numbers
-> are not reproduced here because Halocline does not use that pack.
+> depth (65,536 to 174,080); the dense default is the 262,144-token profile (`--long-context`).
 
 ## The reference
 
@@ -26,7 +25,7 @@ KLD, top-1 agreement, PPL, and a paired per-chunk difference with a 95% interval
 Both Unsloth quants were scored on the same 100-chunk gate with int8 KV. UD-Q4_K_XL scores 0.00582 mean KLD and 96.67%
 top-1; UD-IQ4_XS scores 0.01618 and 94.31%
 ([`halocline-dense-quality`](https://github.com/T-Crypt/halocline/tree/main/evals/2026-11-17/halocline-dense-quality/)).
-UD-Q4_K_XL is 2.8 times closer to BF16 and is the dense baseline, as BUILD_SPEC §11.6 fixes it.
+UD-Q4_K_XL is 2.8 times closer to BF16 and is the dense baseline.
 
 The dense path serves two profiles. The default is `--long-context`: rotated 4-bit K and V at 262,144 tokens with the
 drafter's int8 ring over 32,768 cells. That fits UD-Q4_K_XL on a 24 GB card with 53 MiB to spare; images

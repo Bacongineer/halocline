@@ -10,16 +10,22 @@ Every setting: server options, engine flags, and the sampling fields. Effects on
 
 ## How settings are given
 
+A server process serves one model. Give it the pack on the command line, or a config file:
+
 ```sh
-halocline serve --config examples/halo_config.json [options]
-halocline serve MODEL.halo [--python PY] [options]
+halocline serve PACK.halo --port 8080 --max-context 65536 --kv int8
+halocline serve --config examples/halo_config.json
 ```
+
+`--python PY` picks the Python that runs the server. Without it, `halocline serve` uses the `.venv` beside the
+installed server when there is one, else `python3` ([installing](../building.md#installing)).
 
 - **Server options** (the Python server): model, address, port, slots, vision, logging. `--name value` on the command line.
 - **Engine flags** (`halocline --help`): context, KV, expert cache, prefill, speculation. Given like any flag; the server passes them
   on in order and asks the engine which it accepts.
 
-A config file is one JSON object. `models` lists the models; `engine` applies to every model that takes it; `server` is shared:
+A config file is one JSON object. `models` holds the one model entry, `engine` holds engine settings, and `server`
+holds the server's own ([the model entry](models.md)):
 
 ```json
 { "version": 2, "models": [{ "model": "model.halo", "kv": "int8" }],
@@ -30,8 +36,11 @@ A config file is one JSON object. `models` lists the models; `engine` applies to
   `engine` (an engine flag) the same places, `model entry` a model entry only.
 - Keys are flag names without dashes. Switches are `true`. A repeatable option (`allowed-host`, `cors-origin`, `image-url-host`,
   `image-dir`) takes a list. `model` paths are relative to the file.
-- A row that names its models (Flash-Next only, Qwen3.8-27B only, ...) stops the start in a model entry or on the command line of another model; in the top-level `engine` it is left out for that model, with a start line ([checks at start](models.md#checks-at-start)).
-- Precedence: command line, then config file, then defaults; `--model` and `--alias` do not go with `--config` (its entries name the models).
+- A row marked for one model (Flash-Next only, Qwen3.8-27B only) stops the start when another model gets it in the model
+  entry or on the command line. In the top-level `engine` it is left out, with a start line
+  ([checks at start](models.md#checks-at-start)).
+- Precedence: command line, then config file, then defaults. `--model` and `--alias` do not go with `--config`; the
+  entry names the model.
   A wrong block or an unknown name stops the start. `api-key` cannot be in a file.
 - The defaults are the fastest settings that need no knowledge of the machine. The keys that change output or memory (8,192 context,
   fp16 KV) are kept for you to set.
@@ -64,7 +73,7 @@ Command line `--name`; the Where column says which config block takes it.
 | `open` | server | switch | off | Open the web page when ready. |
 | `lazy` | server | switch | off | Start unloaded; load on the first request. Drops a sidecar encoder. |
 | `idle-unload` | entry | seconds | off | Unload after this long idle. Frees VRAM for other programs. |
-| `idle-sleep` | entry | seconds | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. [running](../running.md#sleep---idle-sleep) |
+| `idle-sleep` | entry | seconds | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. [running](../running.md#sleep---idle-sleep) |
 | `min-free-vram-mib` | entry | integer | off | Load an unloaded model only when this much VRAM is free; else 503. |
 | `grammar` | entry | switch (`--no-grammar`) | on | Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400. |
 | `max-payload-mib` | server | MiB | `256` | Largest request body the server reads; a bigger one gets a 413. |
@@ -168,7 +177,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `vision` | entry | `off`, `dynamic`, `cpu`, GPU number | `off` | Image input. A GPU number runs a sidecar on that card (about 2.2 GiB while it runs). `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
+| `vision` | entry | `off`, `dynamic`, `cpu`, GPU number | `off` | Image input. A GPU number runs a sidecar encoder on that card. `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
 | `image-url-host` | server | `HOST` or `HOST:PORT`, repeatable | none | Allow `http(s)` image URLs on this host from other machines. [image sources](image-sources.md) |
 | `image-dir` | server | directory, repeatable | none | Allow image files under this directory from other machines. [image sources](image-sources.md) |
 | `image-remote-only` | server | switch | off | Treat this machine's requests as remote too. [image sources](image-sources.md) |
