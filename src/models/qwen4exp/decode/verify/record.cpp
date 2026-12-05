@@ -19,8 +19,7 @@ using namespace verify_detail;
 // itself; the combine runs as the wait kernel's programmatic dependent.  A QSA layer's K, V and the indexer key/query
 // run on branches of their own beside the query projection; its block scores skip a window whose selections are all
 // the identity; the head's hyper-connection read does every column in one launch; layer 1's PLE takes two launches;
-// the attention's merge also writes the output projection's q8_1 rows.  The attention's hc read writes the
-// projections' q8_1 rows, and a GDN layer's qkv and z projections are one dense_tc_pair launch.
+// the attention's merge also writes the output projection's q8_1 rows.
 
 // ================================ THE WINDOW, AS CAPTURED ================================
 //
