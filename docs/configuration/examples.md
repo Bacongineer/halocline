@@ -1,7 +1,7 @@
 # Example configurations
 
-Start with `halocline serve --config halo_config.json`. Model paths are relative to the file. Settings:
-[configuration](index.md). The repository's own `halo_config.json` is the sparse example below, byte for byte in its settings (`tools/test_config_examples.py` checks it).
+Start with `halocline serve --config examples/halo_config.json`. Model paths are relative to the file. Settings:
+[configuration](index.md). The repository's own `examples/halo_config.json` is the sparse example below, byte for byte in its settings (`tools/test_config_examples.py` checks it).
 
 ## Flash-Next on the reference machine
 
@@ -49,4 +49,4 @@ Lower the context and let the engine size the expert cache from the free VRAM:
 ```
 
 Placement and speed change with the card; re-run the quality gate before trusting a number from this repo
-([the reference machine](../../SPECS.md)).
+([the reference machine](../internal/SPECS.md)).

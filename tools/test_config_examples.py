@@ -1,4 +1,4 @@
-"""The sample configs stay true to the docs: the root halo_config.json is the sparse example of
+"""The sample configs stay true to the docs: examples/halo_config.json is the sparse example of
 docs/configuration/examples.md, and every example there and in examples/ loads through the server's own config reader
 with .halo packs (2026-11-18: the root file still named a pre-rename .basalt pack, on Strata's old settings)."""
 import json
@@ -20,12 +20,12 @@ def doc_blocks():
 
 
 def files():
-    return [ROOT / "halo_config.json", *sorted((ROOT / "examples").glob("*.json"))]
+    return sorted((ROOT / "examples").glob("*.json"))
 
 
 class ConfigExamples(unittest.TestCase):
-    def test_root_sample_is_the_documented_sparse_example(self):
-        self.assertEqual(json.loads((ROOT / "halo_config.json").read_text()), doc_blocks()[0])
+    def test_sample_is_the_documented_sparse_example(self):
+        self.assertEqual(json.loads((ROOT / "examples/halo_config.json").read_text()), doc_blocks()[0])
 
     def test_every_example_names_a_halo_pack(self):
         for cfg in [*doc_blocks(), *(json.loads(p.read_text()) for p in files())]:

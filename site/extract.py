@@ -420,7 +420,7 @@ def build_layers() -> Dataset:
 
 def build_machine() -> Dataset:
     ds = Dataset("machine")
-    spec = "SPECS.md"
+    spec = "docs/internal/SPECS.md"
     t = md_tables(spec)
     hw = t[0]
     sw = t[1]
@@ -527,10 +527,11 @@ def build_sparse() -> Dataset:
     lines = read_lines(readme)
 
     # architecture facts, from the SPECS paragraph (it wraps across three lines)
-    spec = read_lines("SPECS.md")
-    for n, line in enumerate(spec, 1):
+    spec = "docs/internal/SPECS.md"
+    spec_lines = read_lines(spec)
+    for n, line in enumerate(spec_lines, 1):
         if line.startswith("Model facts for the sparse path"):
-            para = " ".join(spec[n - 1 : n + 2])
+            para = " ".join(spec_lines[n - 1 : n + 2])
             m = re.search(
                 r"(\d+) layers, (\d+) cycles of three Gated DeltaNet layers and one Qwen Sparse Attention layer, "
                 r"hidden size ([\d,]+), (\d+) experts with (\d+) routed and (\d+) shared active per token, "
@@ -539,7 +540,7 @@ def build_sparse() -> Dataset:
             )
             if not m:
                 raise LookupError("SPECS architecture paragraph did not match")
-            src = f"SPECS.md line {n}"
+            src = f"{spec} line {n}"
             ds.add("facts.layers", float(m.group(1)), src, "int")
             ds.add("facts.cycles", float(m.group(2)), src, "int")
             ds.add("facts.hidden", float(m.group(3).replace(",", "")), src, "int")

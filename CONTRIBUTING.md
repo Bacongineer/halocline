@@ -31,7 +31,7 @@ this table, not a review.
 
 ## The reference configuration is protected
 
-The reference configuration is the machine in [`SPECS.md`](SPECS.md) and the profiles it serves: the dense
+The reference configuration is the machine in [`SPECS.md`](docs/internal/SPECS.md) and the profiles it serves: the dense
 UD-Q4_K_XL pack and the sparse UD-IQ4_XS pack, with the flags in [the README](README.md#build-and-run) and
 [`docs/models/`](docs/models/). A change merges only when, on that machine:
 
@@ -50,7 +50,7 @@ on the reference machine before the merge.
 
 - **CUDA on Ada (sm_89) only.** No ROCm, no Intel, no Apple, no CPU-only main path, no Blackwell, no Hopper. The build
   refuses any other compute capability, and pull requests adding another architecture are closed. The method for
-  another card is in [`RESEARCH.md`](RESEARCH.md): fork it as `halocline-<arch>`.
+  another card is in [`RESEARCH.md`](docs/internal/RESEARCH.md): fork it as `halocline-<arch>`.
 - **The Qwen4 family only.** Another model family belongs in `halocline-<family>`, with its adapter under
   `src/models/<family>/`.
 - **Linux x64.** Windows users run the Linux build under WSL2, which keeps every gate (the same binary and kernels); a
@@ -61,7 +61,7 @@ on the reference machine before the merge.
 - **No shims and no dead code.** A removed flag, option or code path is gone: no alias, no fallback, no "was retired"
   message. Code nothing uses is deleted in its own commit.
 - **Defaults are measured.** A default, or an automatic pick that replaces one, changes only after a measured run on
-  the reference machine (`SPECS.md`).
+  the reference machine (`docs/internal/SPECS.md`).
 - **No environment-variable knobs.** Everything the engine reads is a command-line flag or a config entry. Diagnostics
   are flags too, off by default.
 - **Decode comes first.** A prefill gain never costs decode speed, and every prefill change reports a decode number.
@@ -108,7 +108,7 @@ on the reference machine before the merge.
    change come out byte-identical, and inside a changed object only the functions the change targets may differ. A
    whole-object hash changes for reasons that have nothing to do with the code, so compare per function.
 5. **The eval, if the change makes a claim.** Command, raw output, logs and the script go in `evals/<date>/<name>/`.
-   Every number in the README, `RESEARCH.md` or a commit message cites the directory that produced it.
+   Every number in the README, `docs/internal/RESEARCH.md` or a commit message cites the directory that produced it.
 6. **Benchmark hygiene:**
    - Every performance number states the GPU power limit it was measured at.
    - A/B comparisons alternate the two builds in the same session (ABBA), with the expert tiers pinned to the same

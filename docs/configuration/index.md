@@ -11,7 +11,7 @@ Every setting: server options, engine flags, and the sampling fields. Effects on
 ## How settings are given
 
 ```sh
-halocline serve --config halo_config.json [options]
+halocline serve --config examples/halo_config.json [options]
 halocline serve MODEL.halo [--python PY] [options]
 ```
 

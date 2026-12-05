@@ -46,7 +46,7 @@ Two roundings enter at conversion:
 Prefill routes the same experts through MMQ with longer chunks, and gives the CPU 0.6 of the streamed experts. Ada has
 int8, BF16 and FP16 `mma.sync`, `cp.async` and 99 KB opt-in shared memory. It has no FP4 tensor cores, no thread-block
 clusters, no TMA and no programmatic dependent launch, so the Blackwell kernels were removed and their Ada replacements
-live in `src/kernels/cuda/`, `src/models/qwen4exp/kernels/` and `src/prefill/`. `ADA_PORT_NOTES.md` records what replaced
+live in `src/kernels/cuda/`, `src/models/qwen4exp/kernels/` and `src/prefill/`. `docs/internal/ADA_PORT_NOTES.md` records what replaced
 what and the development A/Bs.
 
 One kernel fact worth stating: FP8 W8A8 is not exact on Ada. The E4M3 `mma.sync` form loses too many bits in its sums at
