@@ -1,8 +1,8 @@
 # How quality is measured
 
 Halocline scores a model against a full-precision reference on the same text, through the decode path that generates
-tokens. Both paths use this method. Their numbers: [Qwen3.8-Flash-Next](qwen38-flash-next.md) and
-[Qwen3.8-27B](qwen38-27b.md).
+tokens. Both paths use this method. Their numbers: [Qwen3.8-Flash-Next](qwen38-flash-next.md),
+[Qwen4-35B-A3B](../models/qwen4-a3b.md#quality-against-bf16) and [Qwen3.8-27B](qwen38-27b.md).
 
 ## The gate
 
@@ -33,10 +33,11 @@ Every score is against the original model in BF16:
 | --- | --- | --- |
 | Qwen3.8-Flash-Next | Unsloth's BF16 GGUF through `llama-perplexity` (llama.cpp `436f6f89e`), 100 chunks of 512, `-b 8192 -ub 8192` | 3.2749 (3.2733 on the scored rows) |
 | Qwen3.8-27B | Unsloth's BF16 GGUF through `llama-perplexity` (llama.cpp `5676dfbe0`), wikitext-2, 100 chunks of 512, `-b 8192 -ub 8192` | 6.7437 (6.7411 on the scored rows) |
+| Qwen4-35B-A3B | Unsloth's BF16 GGUF through `llama-perplexity --kl-divergence-base`, wikitext-2, 100 chunks of 512 ([`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 7.5364 (7.5257 on the scored rows) |
 
 Each model has its own base because KLD is only comparable for the same model and tokenizer. The bases are published
-as the [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) dataset on Hugging Face, with
-checksums: pass one to `halocline-bench --quality --kld-base FILE` to score a build or a self-converted pack. The
+as the [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) dataset on Hugging Face (named
+for the code Halocline was forked from), with checksums: pass one to `halocline-bench --quality --kld-base FILE` to score a build or a self-converted pack. The
 dense base's hash is on [the 27B precision page](qwen38-27b.md).
 
 A quantized base is not a reference: a Q8_0 GGUF adds its own rounding, which is why the bases here are BF16.
@@ -49,16 +50,17 @@ identity.
 Different expert placement rounds differently, so pin it first: `--adapt-swaps 0` turns the adaptive tier off, and a
 fixed `--expert-cache N` pins the experts in VRAM. A dense pack has no experts and needs neither.
 
-`tools/greedy_identity.py` runs two engine builds as `--serve` on the bench fixtures (conv, struct, prose) at
-temperature 0 and compares every token:
+The tools below run from a source checkout. `tools/greedy_identity.py` runs two engine builds as `--serve` on the
+bench fixtures (conv, struct, prose) at temperature 0 and compares every token:
 
 ```sh
-python3 tools/greedy_identity.py REF_BIN NEW_BIN --model PACK.halo --tokens 300 \
+python3 tools/greedy_identity.py ~/opt/halocline-0.5.0/bin/halocline build/bin/halocline --model PACK.halo --tokens 300 \
     -- --spec 0 --expert-cache 7000 --prefill auto
 ```
 
-It pins `--adapt-swaps 0` and `--max-context 8192` itself, and prints `GREEDY IDENTICAL` or `GREEDY DIFFERS` with the
-first difference. The run from the pre-removal build (`901fd9c9`) to the published build read 900 of 900 tokens
+The first argument is the reference binary (here an installed release, [installing](../building.md#installing)), the
+second the build under test. It pins `--adapt-swaps 0` and `--max-context 8192` itself, and prints
+`GREEDY IDENTICAL` or `GREEDY DIFFERS` with the first difference. The run from the pre-removal build (`901fd9c9`) to the published build read 900 of 900 tokens
 ([`halocline-greedy-identity-final`](../../evals/2026-11-17/halocline-greedy-identity-final/)).
 
 Forced-window identity works on the gate's own rows: the same window width must give the same rows.
