@@ -32,6 +32,8 @@ add_library(platform STATIC
   ${HALO_CMAKE_ROOT}/src/platform/mapped_file.cpp ${HALO_CMAKE_ROOT}/src/platform/cpu.cpp
   ${HALO_CMAKE_ROOT}/src/platform/system.cpp ${HALO_CMAKE_ROOT}/src/platform/dynlib.cpp)
 target_include_directories(platform PUBLIC ${HALO_CMAKE_ROOT}/include)
+# install_root() falls back to this for a binary run from the build tree (an installed one finds lib/halocline)
+target_compile_definitions(platform PRIVATE HALO_SOURCE_DIR="${HALO_CMAKE_ROOT}")
 # dlopen (DynLib) lives in libdl before glibc 2.34
 target_link_libraries(platform PUBLIC warnings ${CMAKE_DL_LIBS})
 
@@ -42,9 +44,9 @@ add_library(model_file STATIC ${HALO_CMAKE_ROOT}/src/core/model_file.cpp)
 target_include_directories(model_file PUBLIC ${HALO_CMAKE_ROOT}/include)
 target_link_libraries(model_file PUBLIC platform warnings)
 
-# The executables a release ships go to <source>/bin for every generator. A plain RUNTIME_OUTPUT_DIRECTORY gets a
-# per-configuration subdirectory (bin/Release) from the multi-config generators (Visual Studio, Ninja Multi-Config),
-# and the engine finds data/ and its sibling programs relative to bin/; the generator expression stops that.
+# The executables a release ships go to <build>/bin for every generator (`cmake --install` puts them in <prefix>/bin).
+# A plain RUNTIME_OUTPUT_DIRECTORY gets a per-configuration subdirectory (bin/Release) from the multi-config generators,
+# and the engine finds its sibling programs beside itself; the generator expression stops that.
 function(halo_ship_to_bin target)
-  set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${HALO_CMAKE_ROOT}/bin>")
+  set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
 endfunction()

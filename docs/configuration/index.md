@@ -11,12 +11,12 @@ Every setting: server options, engine flags, and the sampling fields. Effects on
 ## How settings are given
 
 ```sh
-bin/halocline serve --config halo_config.json [options]
-bin/halocline serve MODEL.halo [--python PY] [options]
+halocline serve --config halo_config.json [options]
+halocline serve MODEL.halo [--python PY] [options]
 ```
 
 - **Server options** (the Python server): model, address, port, slots, vision, logging. `--name value` on the command line.
-- **Engine flags** (`bin/halocline --help`): context, KV, expert cache, prefill, speculation. Given like any flag; the server passes them
+- **Engine flags** (`halocline --help`): context, KV, expert cache, prefill, speculation. Given like any flag; the server passes them
   on in order and asks the engine which it accepts.
 
 A config file is one JSON object. `models` lists the models; `engine` applies to every model that takes it; `server` is shared:

@@ -181,7 +181,7 @@ windows and when the session ends; each line closes with the stages' sum against
 them, so the launch gaps and host-side accept are visible. The stages: per attention layer its norm and q/k/v, `attn_qk_prepare` (the cache
 write), `gqa_decode_attn` and the output projection; per GDN layer its projections, `dec_gdn_rec` and its output; the
 FFN's gate/up and down; the LM head; sampling; and the MTP drafter's draft (`mtp_window`) and history (settle). Run it as
-`bin/halocline serve PACK ... --profile`, or `halocline-bench ... -- --profile`; its numbers are not for A/B (uncaptured,
+`halocline serve PACK ... --profile`, or `halocline-bench ... -- --profile`; its numbers are not for A/B (uncaptured,
 PDL off) and the batch window of several sessions is not stamped.
 
 *Measured 2026-11-18 (`evals/2026-11-18/halocline-dense-profile`, served K8V4 flags, one server per workload):* under
@@ -403,7 +403,7 @@ These run beside P1 because they need GPU time, not converter work.
 Distributional distance near the baseline does not predict task outcomes, so the repo needs a task gate. SWE-bench is
 the right first one: long context, tool use and code editing in one loop.
 
-- **Harness:** mini-swe-agent, one scaffold for every arm, OpenAI-compatible endpoint against `bin/halocline serve`.
+- **Harness:** mini-swe-agent, one scaffold for every arm, OpenAI-compatible endpoint against `halocline serve`.
 - **Set:** SWE-bench Lite first (300 instances), then Verified (500). Pin the dataset revision and the images.
 - **Settings:** temperature 0, one attempt per instance, the 262K profile (`--long-context`), drafter on. Same flags for
   every arm.

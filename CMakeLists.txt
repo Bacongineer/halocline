@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures" FORCE)
 endif()
-project(halocline VERSION 0.1.0 LANGUAGES C CXX CUDA)
+project(halocline VERSION 0.5.0 LANGUAGES C CXX CUDA)
 add_compile_definitions(HALO_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
@@ -540,13 +540,8 @@ halo_ship_to_bin(halocline)
 target_include_directories(halocline PRIVATE ${_gpu_include_directories})
 target_link_libraries(halocline PRIVATE models serve_shared engine_session ${_gpu_runtime_target})
 halo_embed_manifest(halocline)
-# `halocline serve` runs the Python server from the directory above bin/; the engine reads its expert profiles from
-# data/profiles. bin/halo stays as a symlink to this binary so scripts that call the old name keep working.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_custom_command(TARGET halocline POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:halocline> $<TARGET_FILE_DIR:halocline>/halo
-    VERBATIM)
-endif()
+# `halocline serve` runs the Python server from install_root() (<prefix>/lib/halocline, or the source tree for a build);
+# the engine reads its expert profiles from data/profiles there.
 
 # The standard benchmark: a host-only program that drives the engine over its stdin/stdout protocol.
 # The commit stamp is refreshed on every build (not only at configure time), by a target that rewrites the header
@@ -1799,3 +1794,17 @@ if(BUILD_TESTING)
     halo_cpu_test(NAME direct_file_async_test COMMAND direct_file_async_test)
   endif()
 endif()
+
+# ---- install: `cmake --install build --prefix P` gives P/bin/halocline (and its siblings) and P/lib/halocline with
+# the server, the Python tools it runs, the expert profiles and bench fixtures; install_root() finds lib/halocline from
+# bin/. No CUDA libraries and no Python environment are installed (docs/building.md, "Installing").
+include(GNUInstallDirs)
+set(HALO_INSTALL_LIB "lib/halocline")   # fixed, not CMAKE_INSTALL_LIBDIR (lib64 on some distros): install_root() looks for lib/halocline
+install(TARGETS halocline halocline-bench halocline-probe halocline-vision RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY serve DESTINATION ${HALO_INSTALL_LIB}
+        PATTERN "__pycache__" EXCLUDE PATTERN "tests" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+install(DIRECTORY data/profiles data/bench DESTINATION ${HALO_INSTALL_LIB}/data)
+install(FILES tools/tokenizer.py tools/model_file.py DESTINATION ${HALO_INSTALL_LIB}/tools)
+install(FILES tools/migrations/config_v1_to_v2.py DESTINATION ${HALO_INSTALL_LIB}/tools/migrations)
+install(FILES requirements.txt DESTINATION ${HALO_INSTALL_LIB})
+install(FILES LICENSE THIRD_PARTY_LICENSES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})

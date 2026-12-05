@@ -41,7 +41,7 @@ uses, and the `hc8` section carries their 8-bit copies.
 ## Run
 
 ```sh
-bin/halocline serve Qwen4-35B-A3B-UD-IQ4_XS-vision.halo --host 127.0.0.1 --port 8099 \
+halocline serve Qwen4-35B-A3B-UD-IQ4_XS-vision.halo --host 127.0.0.1 --port 8099 \
     --spec 8 --prefill auto --max-context 262144 --kv int8 --vision dynamic \
     --expert-profile-save /var/tmp/halocline/a3b-learned.prof
 ```

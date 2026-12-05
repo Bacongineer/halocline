@@ -301,7 +301,7 @@ The sparse model needs 64 GiB of RAM and about 190 GiB of disk; its commands are
 [the precision page](docs/precision/qwen38-27b.md), and score your pack:
 
 ```sh
-bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL.halo --quality 100 --kld-base qwen38-27b-bf16-base.kld -- --kv int8
+halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL.halo --quality 100 --kld-base qwen38-27b-bf16-base.kld -- --kv int8
 ```
 
 The reference machine reads mean KLD 0.00582 and top-1 96.67%. The pack copies the GGUF's tensors as stored, so your
@@ -310,7 +310,7 @@ result should land close to that. A clear gap points at the conversion or a bug:
 **6. Serve.** `halocline serve` is a standalone server and needs nothing else:
 
 ```sh
-bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 --spec 8 --long-context --vision dynamic
+halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 --spec 8 --long-context --vision dynamic
 ```
 
 That is the default profile: 262,144 tokens on rotated 4-bit K and V. For the lower-KLD profile at 175,616 tokens,
@@ -321,7 +321,7 @@ It binds to loopback by default. To expose it, read [security](docs/configuratio
 it beside other models under [llama-swap](https://github.com/mostlygeek/llama-swap), add one entry whose `cmd` is that
 line and whose `proxy` is that port.
 
-**7. Post a bench.** `bin/halocline-bench --community --model PACK.halo --submitter YOUR_NAME` runs the fixed preset
+**7. Post a bench.** `halocline-bench --community --model PACK.halo --submitter YOUR_NAME` runs the fixed preset
 and adds one row to `docs/community/benchmarks.json`. The row records the card, its power limit, the PCIe link, the CPU
 and the RAM. Open a pull request with that file, and paste the step 5 summary lines in the description if you ran it.
 [docs/community.md](docs/community.md) explains the preset. The preset has only run on the sparse pack so far, so the
@@ -346,18 +346,18 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
     --no-vision --compat-bf16 --mtp-source mtp-qfn --out QFN-UD-IQ4_XS.halo
 
 # serve, with the settings the evals above used
-bin/halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
+halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
     --spec 8 --prefill auto --max-context 262144 --kv int8
 
 # the quality gate against the BF16 base
-bin/halocline-bench --model QFN-UD-IQ4_XS.halo --quality 100 --kld-base flashnext-bf16-base.kld -- --kv int8 --prefill auto
+halocline-bench --model QFN-UD-IQ4_XS.halo --quality 100 --kld-base flashnext-bf16-base.kld -- --kv int8 --prefill auto
 ```
 
 The pack format is version 2, the layout Halocline inherited (`.halo`, magic `HALOCLMF`). Every pack written before the
 rename carries `BASALTMF` and still loads; nothing rewrites a pack in place, so a `.basalt` file keeps its name and
 the engine reads it as it is.
 
-On any other Ada card, `bin/halocline-bench --community --model PACK.halo --submitter NAME` runs the fixed preset, checks the
+On any other Ada card, `halocline-bench --community --model PACK.halo --submitter NAME` runs the fixed preset, checks the
 card and prints one row for [the community table](docs/community.md). That page lists the supported cards, what each VRAM
 size does to the expert pool, and what a row records.
 
