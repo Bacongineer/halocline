@@ -614,6 +614,10 @@ endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
 if(BUILD_TESTING)
+# `halocline --version` prints the project version and needs no GPU
+halo_cpu_test(NAME cli_version_test COMMAND halocline --version)
+set_tests_properties(cli_version_test PROPERTIES PASS_REGULAR_EXPRESSION "^halocline ${PROJECT_VERSION}\n$")
+
 # closing the engine's stdin mid-request stops it (runs the real engine on a model pack:
 # -DHALO_STDIN_STOP_MODEL=<pack>, with python3)
 if(HALO_STDIN_STOP_MODEL AND Python3_Interpreter_FOUND)

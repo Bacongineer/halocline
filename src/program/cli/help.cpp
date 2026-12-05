@@ -6,7 +6,8 @@
 namespace halo::program::cli {
 
 void usage() {
-    halo::log::raw("halocline serve --config FILE [--python PY] [server args...]\n"
+    halo::log::raw("halocline --version\n"
+                 "halocline serve --config FILE [--python PY] [server args...]\n"
                  "halocline serve MODEL.halo [--python PY] [server args...]\n"
                  "    runs the Python server (serve/) over this binary: the server reads its options and the engine flags\n"
                  "    from the config file and the command line (the model is the config's or MODEL.halo, which stands\n"
