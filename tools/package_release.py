@@ -68,6 +68,17 @@ def members(prefix: Path) -> list[tuple[Path, str, bool]]:
     return out
 
 
+def leaks(prefix: Path, needles: list[bytes]) -> list[str]:
+    """Files under `prefix` that contain any of `needles` (absolute paths of the machine that built them)."""
+    found = []
+    for f in sorted(prefix.rglob("*")):
+        if f.is_file() and "__pycache__" not in f.parts:
+            data = f.read_bytes()
+            if any(n and n in data for n in needles):
+                found.append(f.relative_to(prefix).as_posix())
+    return found
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tag", required=True, help="the release tag, v<major>.<minor>.<patch>")
@@ -83,6 +94,13 @@ def main() -> int:
         sys.exit(f"package_release: tag {a.tag} does not match the CMakeLists version {version and version.group(1)}")
     prefix = a.prefix.resolve()
     files = members(prefix)
+    # a release names no path of this machine: build with -DHALO_PORTABLE=ON (the source tree's path, the home folder)
+    import getpass
+    needles = [str(a.root.resolve()).encode(), f"/home/{getpass.getuser()}/".encode()]
+    bad = leaks(prefix, needles)
+    if bad:
+        sys.exit("package_release: these files name a path of this machine (configure with -DHALO_PORTABLE=ON): "
+                 + ", ".join(bad[:8]))
     top = f"halocline-{a.tag}-linux-x64"
     a.out.mkdir(parents=True, exist_ok=True)
     path = a.out / f"{top}.tar.gz"

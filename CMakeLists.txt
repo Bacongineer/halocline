@@ -16,6 +16,13 @@ endif()
 option(BUILD_TESTING "Build the tests and parity programs" OFF)
 # Covers the project's own C++ and CUDA sources only; off by default so a newer compiler's new warning cannot break a user build.
 option(WERROR "Treat compiler warnings as errors" OFF)
+# HALO_PORTABLE: no absolute path of this machine is compiled in (a release archive). Off, a binary run from the build
+# tree finds serve/, data/ and its sibling programs in the source and build trees it came from; on, only beside itself
+# (<prefix>/bin) and in <prefix>/lib/halocline. tools/package_release.py wants a portable build.
+option(HALO_PORTABLE "Compile in no absolute source or build paths (release builds)" OFF)
+# __FILE__ and debug paths relative to the source tree in every build, so no machine's paths reach a binary
+add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>
+                    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>)
 if(BUILD_TESTING)
   enable_testing()
 endif()
@@ -582,21 +589,26 @@ add_dependencies(halocline-bench halocline halocline-device git_stamp)
 target_include_directories(halocline-bench PRIVATE ${CMAKE_BINARY_DIR}/stamp)
 target_link_libraries(halocline-bench PRIVATE engine_session platform warnings ${CMAKE_DL_LIBS})
 target_compile_definitions(halocline-bench PRIVATE
-  HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
-  HALO_BENCH_DEVICE="$<TARGET_FILE:halocline-device>"
-  HALO_BENCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/bench"
-  HALO_BENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   HALO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
   HALO_BENCH_CUDA="${CMAKE_CUDA_COMPILER_VERSION}")
+if(NOT HALO_PORTABLE)   # a portable bench finds the engine, halocline-device and data/bench beside itself
+  target_compile_definitions(halocline-bench PRIVATE
+    HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
+    HALO_BENCH_DEVICE="$<TARGET_FILE:halocline-device>"
+    HALO_BENCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/bench"
+    HALO_BENCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 # halocline-probe: starts the engine, measures its rates and cold decode speed, prints a report
 add_executable(halocline-probe src/program/probe_main.cpp)
 halo_ship_to_bin(halocline-probe)
 add_dependencies(halocline-probe halocline)
 target_link_libraries(halocline-probe PRIVATE engine_session platform warnings ${CMAKE_DL_LIBS})
-target_compile_definitions(halocline-probe PRIVATE
-  HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
-  HALO_BENCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/bench")
+if(NOT HALO_PORTABLE)
+  target_compile_definitions(halocline-probe PRIVATE
+    HALO_BENCH_ENGINE="$<TARGET_FILE:halocline>"
+    HALO_BENCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/bench")
+endif()
 
 # the model-pack tests below and the i-quant fixtures need python3; looked up before the first of them
 find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -1675,7 +1687,7 @@ endif()
 # bin/. No CUDA libraries and no Python environment are installed (docs/building.md, "Installing").
 include(GNUInstallDirs)
 set(HALO_INSTALL_LIB "lib/halocline")   # fixed, not CMAKE_INSTALL_LIBDIR (lib64 on some distros): install_root() looks for lib/halocline
-install(TARGETS halocline halocline-bench halocline-probe halocline-vision RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS halocline halocline-bench halocline-probe halocline-vision halocline-device RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY serve DESTINATION ${HALO_INSTALL_LIB}
         PATTERN "__pycache__" EXCLUDE PATTERN "tests" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 install(DIRECTORY data/profiles data/bench DESTINATION ${HALO_INSTALL_LIB}/data)

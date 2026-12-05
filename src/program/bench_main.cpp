@@ -45,6 +45,12 @@
 #ifndef HALO_BENCH_FIXTURES
 #define HALO_BENCH_FIXTURES "data/bench"
 #endif
+#ifndef HALO_BENCH_DEVICE
+#define HALO_BENCH_DEVICE ""
+#endif
+#ifndef HALO_BENCH_SOURCE_DIR
+#define HALO_BENCH_SOURCE_DIR ""
+#endif
 #if __has_include("halo_git.h")
 #include "halo_git.h"
 #include "halo/log.hpp"
@@ -664,7 +670,12 @@ Hardware measure_hardware() {
     const halo::platform::CpuInfo c = halo::platform::cpu_info();
     h.cpu = halo::program::cpu_label(c.name, c.physical_cores);
     h.ram_gbps = halo::program::measure_ram_read_gbps();
-    const std::string dev = HALO_BENCH_DEVICE;
+    // the build's halocline-device, else the one beside this program (an install, a release archive)
+    std::string dev = HALO_BENCH_DEVICE;
+    if (dev.empty() || !fs::exists(dev)) {
+        const std::string self = halo::platform::module_path();
+        dev = self.empty() ? std::string() : (fs::path(self).parent_path() / "halocline-device").string();
+    }
     if (!dev.empty() && fs::exists(dev))
         if (const auto out = halo::platform::capture_output({dev, "--link-rates"}, false)) h.h2d = halo::program::parse_link_rates(*out);
     return h;
@@ -1536,8 +1547,9 @@ int main(int argc, char** argv) {
     }
     std::fputs(rep.c_str(), stdout);
     if (!community_row.empty()) {
-        const std::string path = o.community_file.empty() ? std::string(HALO_BENCH_SOURCE_DIR) + "/docs/community/benchmarks.json"
-                                                          : o.community_file;
+        const std::string src = HALO_BENCH_SOURCE_DIR;
+        const std::string path = !o.community_file.empty() ? o.community_file
+                                 : (src.empty() ? std::string("docs/community") : src + "/docs/community") + "/benchmarks.json";
         std::string why;
         halo::program::CommunityEdit edit;
         const bool added = halo::program::community_add_row_file(path, crow, why, &edit);

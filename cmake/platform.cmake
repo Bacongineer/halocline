@@ -25,7 +25,9 @@ add_library(platform STATIC
   ${HALO_CMAKE_ROOT}/src/platform/system.cpp ${HALO_CMAKE_ROOT}/src/platform/dynlib.cpp)
 target_include_directories(platform PUBLIC ${HALO_CMAKE_ROOT}/include)
 # install_root() falls back to this for a binary run from the build tree (an installed one finds lib/halocline)
-target_compile_definitions(platform PRIVATE HALO_SOURCE_DIR="${HALO_CMAKE_ROOT}")
+if(NOT HALO_PORTABLE)
+  target_compile_definitions(platform PRIVATE HALO_SOURCE_DIR="${HALO_CMAKE_ROOT}")
+endif()
 # dlopen (DynLib) lives in libdl before glibc 2.34
 target_link_libraries(platform PUBLIC warnings ${CMAKE_DL_LIBS})
 
