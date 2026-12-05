@@ -405,8 +405,8 @@ is missing is in [`docs/testing.md`](docs/testing.md). The short list:
 3. **Gaps in the current gates.** Strata KLD, sampling distribution, KLD at 64K to 200K of context, a broader tool-call
    set.
 4. **Remove the last sm_90+ code:** the decode cluster kernels (sampler, QSA top-k), the fused-verify chain (GDN cluster
-   recurrence, mid chain, dense tensor-core path, gated-residual fusion), the in-engine model router, the Windows and
-   Docker files.
+   recurrence, mid chain, dense tensor-core path, gated-residual fusion), the Windows and Docker files. (The in-engine
+   model router is gone: one model per server process, several behind the console.)
 5. A DFlash2 drafter A/B against MTP, and the `hc_*` BF16 cast revisited against the KLD numbers.
 6. Rewrite the carried-over docs.
 

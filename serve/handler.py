@@ -568,8 +568,7 @@ def make_handler(target: Service | Router):
                 self._json(404, {"error": {"message": "model not found"}})
                 return
             try:
-                if not router.multi:
-                    svc.wait_load()                          # a load in progress is waited for, not refused
+                svc.wait_load()                              # a load in progress is waited for, not refused
             except (GpuBusy, EngineDied) as e:
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                 return

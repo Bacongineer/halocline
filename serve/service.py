@@ -382,15 +382,6 @@ class Service:
         if self.loading:
             self.load()
 
-    def swap_out(self):
-        """End the engine for another model's turn: no request runs (the router drained them). A sleeping engine gets
-        its GPU state back for its exit, without refilling its caches."""
-        with self.fifo:
-            if hasattr(self.engine, "unload"):
-                self.engine.unload()
-            if self.vision is not None and hasattr(self.vision, "unload"):
-                self.vision.unload()
-
     def _wake(self):
         """Wake a sleeping engine (caller holds fifo); a failed wake ends it and the next start loads it again."""
         t = time.time()
