@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
+#include <unordered_set>
 #include <unordered_map>
 
 namespace halo::kernels {
@@ -128,6 +129,19 @@ __global__ void hc8_dequant_bf16_kernel(const int8_t* q, const uint16_t* s, int 
 bool hc8_enabled() { return true; }
 
 bool hc8_only() { return true; }
+
+namespace {
+std::mutex g_b16_mu;
+std::unordered_set<const void*> g_b16;   // up matrices read as BF16 (hc8_keep_bf16)
+}  // namespace
+void hc8_keep_bf16(const void* w) {
+    std::lock_guard<std::mutex> lk(g_b16_mu);
+    if (w != nullptr) g_b16.insert(w);
+}
+bool hc8_up_bf16(const void* w) {
+    std::lock_guard<std::mutex> lk(g_b16_mu);
+    return w != nullptr && g_b16.count(w) != 0;
+}
 
 void hc8_prepare(const uint16_t* w, int rows, int cols) {
     if (w == nullptr || rows <= 0 || cols <= 0 || cols % G8 != 0) return;

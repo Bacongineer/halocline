@@ -77,6 +77,10 @@ struct HcFusedArgs {
 /// The hyper-connection reads use 8-bit copies of their matrices (every token's outputs stay independent of T and
 /// column).
 bool hc8_enabled();
+/// A hyper-connection up matrix that the source stores in BF16 (the UD-Q8_K_XL tiers): no 8-bit copy is made of it,
+/// and hc8_gr's read takes its BF16 rows (the 8-bit copy of a BF16 matrix rounds it; of a Q8_0 one it does not).
+void hc8_keep_bf16(const void* w);
+bool hc8_up_bf16(const void* w);
 /// Quantize the bf16 matrix w [rows][cols] (cols a multiple of 32) to an 8-bit copy on the current device, once per
 /// pointer, outside any stream capture.  The engine loads the model file's copies (hc8_upload); this quantizer is the
 /// tests' and the reference tools/convert/hc8.py matches bit for bit.  A row's scales start every (cols / 32 rounded up to 8) f16; the copy and its

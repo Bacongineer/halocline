@@ -1,5 +1,9 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+#include "halo/artifact/gguf_reader.hpp"
+#include "halo/models/qwen4exp/decode/verify.hpp"
+#include "halo/log.hpp"
+#include <exception>
 
 namespace halo::models::qwen4exp::generate {
 
@@ -33,6 +37,21 @@ int layer_plan(Context& context) {
                               n.ends_with(".hc_ffn_down.weight") || n.ends_with(".hc_ffn_up.weight"));
             if (blk || n == "output_hc_down.weight" || n == "output_hc_up.weight") hc8_names.insert(n);
         });
+        // an up matrix the source stores in BF16 (UD-Q8_K_XL) stays BF16: its 8-bit copy would round it, while a
+        // Q8_0 source's copy is the matrix value for value (evals/2026-12-05/hc-cast)
+        std::set<std::string> b16;
+        try {
+            for (const auto& path : o.native_shards)
+                for (const auto& t : halo::GgufFile(path).tensors())
+                    if (t.type == 30 && t.name.find("hc_") != std::string::npos && t.name.ends_with("_up.weight"))
+                        b16.insert(t.name);
+        } catch (const std::exception& e) {
+            return fatal_start_error(std::string("hc: reading the source tensor types: ") + e.what());
+        }
+        for (const std::string& n : b16) hc8_names.erase(n);
+        halo::core::hc8_set_bf16_names(b16);
+        if (!b16.empty())
+            halo::log::info("halo hc8", "%zu hyper-connection up matrices kept in BF16 (the source's type)", b16.size());
         for (const std::string& n : hc8_names) skip.insert(n);
     }
     uint64_t pool_bytes = 0;
