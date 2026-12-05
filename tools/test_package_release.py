@@ -62,6 +62,12 @@ class PackageRelease(unittest.TestCase):
         line = (self.out / "halocline-v0.5.0-linux-x64.tar.gz.sha256").read_text()
         self.assertEqual(line, f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
 
+    def test_a_file_naming_the_source_tree_is_refused(self):
+        (self.prefix / "bin" / "halocline").write_bytes(b"\x7fELF..." + str(self.root).encode() + b"/src/x.cu")
+        with self.assertRaises(SystemExit) as e:
+            self.pack()
+        self.assertIn("HALO_PORTABLE", str(e.exception))
+
     def test_a_tag_that_is_not_the_cmake_version_is_refused(self):
         with self.assertRaises(SystemExit):
             self.pack("v0.4.1")
