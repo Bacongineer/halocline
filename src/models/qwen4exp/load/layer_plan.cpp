@@ -41,10 +41,13 @@ int layer_plan(Context& context) {
         // Q8_0 source's copy is the matrix value for value (evals/2026-12-05/hc-cast)
         std::set<std::string> b16;
         try {
-            for (const auto& path : o.native_shards)
-                for (const auto& t : halo::GgufFile(path).tensors())
+            for (const auto& path : o.native_shards) {
+                // named: a range-for over a temporary's tensors() dangles in C++20 (the file is closed first)
+                const halo::GgufFile src(path);
+                for (const auto& t : src.tensors())
                     if (t.type == 30 && t.name.find("hc_") != std::string::npos && t.name.ends_with("_up.weight"))
                         b16.insert(t.name);
+            }
         } catch (const std::exception& e) {
             return fatal_start_error(std::string("hc: reading the source tensor types: ") + e.what());
         }
