@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<main id="main" class="model-page">
+  <header class="model-head">
+    <div class="layer-inner">
+      <p class="crumb"><a href="../index.html">The dive</a> · Kernels</p>
+      <h1>The {{ v('kernels.word.sm') }} hot paths</h1>
+      <p class="tagline">One card's kernels, taken one at a time, each checked bit for bit before it counts.</p>
+      <p class="lede">Halocline's decode runs on fused kernels written for one architecture. This page follows the kernels that brought {{ v('qwen4.facts.name') }} onto those paths: what each one changed, what proves it changed nothing else, and which shapes and types each fused kernel takes, read from the source lines that decide it.</p>
+      <ul class="fact-row">
+        <li><span>Hyper-connection read</span><strong>{{ m.num('kernels.arms.hc.gain') }}</strong></li>
+        <li><span>Heads and draft vocabulary</span><strong>{{ m.num('kernels.arms.heads.gain') }}</strong></li>
+        <li><span>Both</span><strong>{{ m.num('kernels.arms.all.gain') }}</strong></li>
+        <li><span>Parity checks</span><strong>{{ m.num('kernels.parity.count') }}</strong></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="layer layer-sunlit">
+    <div class="layer-inner">
+      <div class="split-head"><h2>One kernel at a time</h2><p>The same engine, pack ({{ v('qwen4.tiers.q6kxl.label') }}), flags and fixtures; each arm adds one change, so each step's gain belongs to that kernel. Gains are on the conversation fixture against the first arm.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Arm</th><th scope="col">What it adds</th><th scope="col">Draft vocabulary</th><th scope="col">Conversation</th><th scope="col">Structured</th><th scope="col">Prose</th></tr></thead>
+          <tbody>
+            {% for k in ['main', 'hc', 'heads', 'all'] %}
+            <tr><th scope="row">{{ v('kernels.arms.' ~ k ~ '.label') }}</th><td>{{ v('kernels.arms.' ~ k ~ '.adds') }}</td><td>{{ v('kernels.arms.' ~ k ~ '.draft_vocab') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.conv') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.struct') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.prose') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The {{ v('qwen4.facts.name') }} pack carries no draft vocabulary, so the drafter scored every row of the head on every draft step until the vocabulary option reached this model. The head arm's gain is mostly that.</p>
+
+      <div class="split-head"><h2>Where the time goes</h2><p>The mean time of one verify pass by the number of tokens it checks (the first token pays the whole pass, each token after it costs the slope), then the whole window with its draft step, on the conversation fixture.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Arm</th><th scope="col">Verify, one token</th><th scope="col">Two</th><th scope="col">Three</th><th scope="col">Whole window, draft and verify</th><th scope="col">Tokens a window</th></tr></thead>
+          <tbody>
+            {% for k in ['main', 'hc', 'heads', 'all'] %}
+            <tr><th scope="row">{{ v('kernels.arms.' ~ k ~ '.label') }}</th><td>{{ m.num('kernels.arms.' ~ k ~ '.t1') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.t2') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.t3') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.window') }}</td><td>{{ m.num('kernels.arms.' ~ k ~ '.per_window') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The hyper-connection read takes time off every window, because every layer reads twice per token. The head change barely moves the verify pass and leaves the tokens per window where they were; it cuts the draft step, which no longer scores the whole head, so the whole window gets shorter.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-twilight">
+    <div class="layer-inner">
+      <div class="split-head"><h2>Parity before speed</h2><p>A kernel counts only when its output matches the code it replaces. Each test runs at both shapes the engine serves.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Test</th><th scope="col">Shape</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            {% for i in range(7) %}
+            <tr><th scope="row">{{ v('kernels.parity.r' ~ i ~ '.test') }}</th><td>{{ v('kernels.parity.r' ~ i ~ '.shape') }}</td><td>{{ m.num('kernels.parity.r' ~ i ~ '.result') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The fused hyper-connection read runs {{ m.num('kernels.hc.ctas') }} blocks of {{ m.num('kernels.hc.threads') }} threads, one per multiprocessor, with {{ m.num('kernels.hc.smem') }} bytes of shared memory for the shortest windows. Its parity test compares it with the three kernels it replaces at every window size and finds no differing byte.</p>
+
+      <div class="split-head"><h2>Which kernel takes what</h2><p>Each fact below is the source line that decides it, so the page changes when the code does.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Kernel</th><th scope="col">Takes</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Fused mid-layer chain (GDN layers)</th><td>projection type ids {{ m.num('kernels.paths.mid.q8') }} or {{ m.num('kernels.paths.mid.q6') }} (all eight-bit or all six-bit K-quant); any other mix runs the unfused sequence</td></tr>
+            <tr><th scope="row">Grouped expert glue</th><td>expert width {{ m.num('kernels.paths.glue.ff') }} only; other widths run the device-planned tail without it</td></tr>
+            <tr><th scope="row">Expert tail, six-bit down projection</th><td>gate/up and down pairs {{ m.num('kernels.paths.tail.q6pairs') }}</td></tr>
+            <tr><th scope="row">Dense tensor-core projection</th><td>integer tensor cores, {{ m.num('kernels.paths.dense_tc.mma') }}</td></tr>
+            <tr><th scope="row">The {{ v('machine.formats.bf16') }} tensor-core option</th><td>{{ m.num('kernels.paths.bf16_tc.mma') }}, after rounding the activations</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The mid chain's type rule is why {{ v('qwen4.tiers.q8kxl.label') }}, whose projections are all {{ v('machine.formats.bf16') }}, runs its GDN layers unfused today. A {{ v('machine.formats.bf16') }} chain on full-precision activations is the open kernel for that tier.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-deep">
+    <div class="layer-inner">
+      <div class="split-head"><h2>The {{ v('machine.formats.bf16') }} product</h2><p>Window time by token count for the six-bit tier, the eight-bit tier on its default product, and the eight-bit tier on tensor cores.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Arm</th><th scope="col">One token</th><th scope="col">Two</th><th scope="col">Three</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">{{ v('qwen4.tiers.q6kxl.label') }}</th><td>{{ m.num('kernels.bf16.q6.t1') }}</td><td>{{ m.num('kernels.bf16.q6.t2') }}</td><td>{{ m.num('kernels.bf16.q6.t3') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}</th><td>{{ m.num('kernels.bf16.q8.t1') }}</td><td>{{ m.num('kernels.bf16.q8.t2') }}</td><td>{{ m.num('kernels.bf16.q8.t3') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}, tensor cores</th><td>{{ m.num('kernels.bf16.q8tc.t1') }}</td><td>{{ m.num('kernels.bf16.q8tc.t2') }}</td><td>{{ m.num('kernels.bf16.q8tc.t3') }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The eight-bit tier's extra time at one token is its {{ v('machine.formats.bf16') }} weights' bytes, read once per pass. The tensor-core product adds time at every window size: these products wait on memory, so rounding the activations buys nothing here.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -1,0 +1,149 @@
+q80_vhead_parity: n_in 2560
+planes: pack + unpack bitwise the Q8_0 rows
+native_mmvq vs CPU reference (3072 rows x 8 columns): max abs 2.365e-06, max rel 2.596e-03
+q80p_mmvq ncols 1: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 2: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 3: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 4: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 5: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 6: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 7: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq ncols 8: vs native_mmvq bitwise, vs one column each bitwise
+q80p_mmvq rows 198656 + 49664 ncols 1: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 2: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 3: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 4: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 5: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 6: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 7: bitwise the whole head's
+q80p_mmvq rows 198656 + 49664 ncols 8: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 1: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 2: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 3: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 4: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 5: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 6: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 7: bitwise the whole head's
+q80p_mmvq rows 201984 + 46336 ncols 8: bitwise the whole head's
+q80p_vhead K  1 ncols 1: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 9)
+q80p_vhead K  1 ncols 2: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+q80p_vhead K  1 ncols 3: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+q80p_vhead K  1 ncols 4: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+q80p_vhead K  1 ncols 5: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+q80p_vhead K  1 ncols 6: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+q80p_vhead K  1 ncols 7: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 9)
+q80p_vhead K  1 ncols 8: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 10)
+sampler K  1: 384 draws (greedy, top_k 1..1 with top_p / min_p / temperature), 0 differ
+q80p_vhead K 20 ncols 1: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 26)
+q80p_vhead K 20 ncols 2: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 30)
+q80p_vhead K 20 ncols 3: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 30)
+q80p_vhead K 20 ncols 4: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 30)
+q80p_vhead K 20 ncols 5: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 30)
+q80p_vhead K 20 ncols 6: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 31)
+q80p_vhead K 20 ncols 7: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 31)
+q80p_vhead K 20 ncols 8: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 30)
+sampler K 20: 384 draws (greedy, top_k 1..20 with top_p / min_p / temperature), 0 differ
+q80p_vhead K 64 ncols 1: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 13169)
+q80p_vhead K 64 ncols 2: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 14656)
+q80p_vhead K 64 ncols 3: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 12507)
+q80p_vhead K 64 ncols 4: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 13932)
+q80p_vhead K 64 ncols 5: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 15067)
+q80p_vhead K 64 ncols 6: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 15208)
+q80p_vhead K 64 ncols 7: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 15159)
+q80p_vhead K 64 ncols 8: ok (top-K entries differing 0, entries below the exact logit 0, inexact entries reaching the K-th 0, column differs from one column 0; exact entries per column 15230)
+sampler K 64: 384 draws (greedy, top_k 1..64 with top_p / min_p / temperature), 0 differ
+q80p_vhead K 0 ncols 1: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 2: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 3: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 4: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 5: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 6: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 7: ok (columns not the exact head 0, column differs from one column 0)
+q80p_vhead K 0 ncols 8: ok (columns not the exact head 0, column differs from one column 0)
+split head K  1 ncols 1 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 2)
+split head K  1 ncols 2 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 3 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 4 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 5 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 6 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 7 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 8 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head sampler K  1: 384 draws (greedy, top_k 1..1 with top_p / min_p / temperature), 0 differ
+split head K 20 ncols 1 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 2 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 8)
+split head K 20 ncols 3 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 4 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 5 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 6)
+split head K 20 ncols 6 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 7 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 8 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 8)
+split head sampler K 20: 384 draws (greedy, top_k 1..20 with top_p / min_p / temperature), 0 differ
+split head K 64 ncols 1 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 400)
+split head K 64 ncols 2 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 397)
+split head K 64 ncols 3 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 390)
+split head K 64 ncols 4 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 402)
+split head K 64 ncols 5 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 392)
+split head K 64 ncols 6 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 392)
+split head K 64 ncols 7 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 404)
+split head K 64 ncols 8 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 408)
+split head sampler K 64: 384 draws (greedy, top_k 1..64 with top_p / min_p / temperature), 0 differ
+split head K  0 ncols 1 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 2 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 3 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 4 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 5 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 6 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 7 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 8 (rows 198656 + 49664): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 1 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 2)
+split head K  1 ncols 2 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 3 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 4 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 5 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 6 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  1 ncols 7 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head K  1 ncols 8 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 1)
+split head sampler K  1: 384 draws (greedy, top_k 1..1 with top_p / min_p / temperature), 0 differ
+split head K 20 ncols 1 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 2 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 3 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head K 20 ncols 4 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 6)
+split head K 20 ncols 5 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 6)
+split head K 20 ncols 6 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 6)
+split head K 20 ncols 7 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 6)
+split head K 20 ncols 8 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 7)
+split head sampler K 20: 384 draws (greedy, top_k 1..20 with top_p / min_p / temperature), 0 differ
+split head K 64 ncols 1 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 372)
+split head K 64 ncols 2 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 371)
+split head K 64 ncols 3 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 361)
+split head K 64 ncols 4 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 375)
+split head K 64 ncols 5 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 364)
+split head K 64 ncols 6 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 364)
+split head K 64 ncols 7 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 358)
+split head K 64 ncols 8 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 350)
+split head sampler K 64: 384 draws (greedy, top_k 1..64 with top_p / min_p / temperature), 0 differ
+split head K  0 ncols 1 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 2 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 3 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 4 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 5 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 6 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 7 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+split head K  0 ncols 8 (rows 201984 + 46336): ok (top-K entries differing 0, entries neither exact, an upper bound below the K-th nor -inf past the split 0; share rows listed per column 0)
+cold ncols 1: native_mmvq Q8_0  767.3 us ( 880 GB/s) | planes exact  772.4 us ( 874 GB/s) | two-stage K1  574.1 K20  574.1 K64  616.7 us (screen  900 GB/s at K20)
+cold ncols 2: native_mmvq Q8_0  771.9 us ( 875 GB/s) | planes exact  777.2 us ( 869 GB/s) | two-stage K1  580.2 K20  581.3 K64  686.7 us (screen  889 GB/s at K20)
+cold ncols 3: native_mmvq Q8_0  775.7 us ( 871 GB/s) | planes exact  786.1 us ( 859 GB/s) | two-stage K1  587.1 K20  585.4 K64  722.9 us (screen  882 GB/s at K20)
+cold ncols 4: native_mmvq Q8_0  779.3 us ( 867 GB/s) | planes exact  787.7 us ( 857 GB/s) | two-stage K1  592.2 K20  593.2 K64  784.0 us (screen  871 GB/s at K20)
+cold ncols 5: native_mmvq Q8_0  782.4 us ( 863 GB/s) | planes exact  791.5 us ( 853 GB/s) | two-stage K1  602.2 K20  601.8 K64  839.3 us (screen  858 GB/s at K20)
+cold ncols 6: native_mmvq Q8_0  782.7 us ( 863 GB/s) | planes exact  794.2 us ( 850 GB/s) | two-stage K1  607.8 K20  608.5 K64  880.3 us (screen  849 GB/s at K20)
+cold ncols 7: native_mmvq Q8_0  785.2 us ( 860 GB/s) | planes exact  797.0 us ( 847 GB/s) | two-stage K1  612.7 K20  611.3 K64  916.0 us (screen  845 GB/s at K20)
+cold ncols 8: native_mmvq Q8_0  786.2 us ( 859 GB/s) | planes exact  801.5 us ( 843 GB/s) | two-stage K1  615.0 K20  615.8 K64  948.2 us (screen  839 GB/s at K20)
+cold ncols 1 split K20: first 198656 rows  465.2 us + merge   5.8 us | last 49664 rows screened + listed  161.1 us (list  16.1 us, 7 listed per column)
+cold ncols 2 split K20: first 198656 rows  470.0 us + merge   6.8 us | last 49664 rows screened + listed  164.1 us (list  17.0 us, 8 listed per column)
+cold ncols 3 split K20: first 198656 rows  476.2 us + merge   6.8 us | last 49664 rows screened + listed  171.7 us (list  21.5 us, 7 listed per column)
+cold ncols 4 split K20: first 198656 rows  480.9 us + merge   7.5 us | last 49664 rows screened + listed  174.4 us (list  21.7 us, 7 listed per column)
+cold ncols 5 split K20: first 198656 rows  487.9 us + merge   7.2 us | last 49664 rows screened + listed  182.7 us (list  25.0 us, 6 listed per column)
+cold ncols 6 split K20: first 198656 rows  491.9 us + merge   8.3 us | last 49664 rows screened + listed  183.6 us (list  24.2 us, 7 listed per column)
+cold ncols 7 split K20: first 198656 rows  497.0 us + merge   8.5 us | last 49664 rows screened + listed  190.1 us (list  28.0 us, 7 listed per column)
+cold ncols 8 split K20: first 198656 rows  499.9 us + merge   9.6 us | last 49664 rows screened + listed  192.7 us (list  27.6 us, 8 listed per column)
+q80_vhead_parity: OK
