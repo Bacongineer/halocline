@@ -1344,6 +1344,85 @@ def build_qwen4() -> Dataset:
     return ds
 
 
+def build_kernels() -> Dataset:
+    """The sm_89 hot paths: the E0 kernels one arm at a time on the A3B, their parity, which shapes and types each
+    fused kernel takes (from the source lines that decide it), and the BF16 product."""
+    ds = Dataset("kernels")
+    e0 = "evals/2026-12-05/a3b-e0-kernels"
+    q8 = "evals/2026-12-05/a3b-q8kxl"
+    ds.add("word.sm", text_at("README.md", "sm_89", r"(sm_89)")[0], line_with("README.md", "sm_89"))
+    # the arms, each one change on the same engine, pack and flags
+    t = table_with(f"{e0}/README.md", "what it adds")
+    for key, arm, rel in [("main", "main", "bench-main.json"), ("hc", "hc read", "bench-hc-read.json"),
+                          ("heads", "heads", "bench-heads-draft-vocab.json"), ("all", "all", "bench-all.json")]:
+        row = next(r for r in t["rows"] if r["by_header"]["arm"] == arm)
+        rs = f"{e0}/README.md line {row['line']}"
+        ds.add(f"arms.{key}.label", arm, rs)
+        ds.add(f"arms.{key}.branch", row["by_header"]["branch"].split(" ")[0], rs)
+        ds.add(f"arms.{key}.adds", row["by_header"]["what it adds"], rs)
+        b = read_json(f"{e0}/{rel}")
+        for r in b["summary"]:
+            name = r["test"].split()[-1]
+            ds.add(f"arms.{key}.{name}", r["tok_s_mean"], f"{e0}/{rel}#summary[{r['test']}].tok_s_mean", "tps")
+        vt = b["results"][0]["verify_ms_by_t"]
+        for k in ("1", "2", "3"):
+            ds.add(f"arms.{key}.t{k}", vt[k], f"{e0}/{rel}#results[0].verify_ms_by_t.{k}", "ms")
+        ds.add(f"arms.{key}.window", b["results"][0]["ms_per_window"], f"{e0}/{rel}#results[0].ms_per_window", "ms")
+        ds.add(f"arms.{key}.per_window", b["results"][0]["tokens_per_window"], f"{e0}/{rel}#results[0].tokens_per_window", "num2")
+        ds.add(f"arms.{key}.draft_vocab", "yes" if "--draft-vocab" in b.get("engine_args", "") else "no",
+               f"{e0}/{rel}#engine_args")
+    # each arm's gain over main on the conversation fixture
+    base = read_json(f"{e0}/bench-main.json")
+    conv0 = next(r["tok_s_mean"] for r in base["summary"] if r["test"] == "tg conv")
+    for key, rel in [("hc", "bench-hc-read.json"), ("heads", "bench-heads-draft-vocab.json"), ("all", "bench-all.json")]:
+        conv = next(r["tok_s_mean"] for r in read_json(f"{e0}/{rel}")["summary"] if r["test"] == "tg conv")
+        ds.add(f"arms.{key}.gain", (conv / conv0 - 1) * 100,
+               f"computed: tg conv in {e0}/{rel} over {e0}/bench-main.json", "pct")
+    # parity, from the README's table and each test's own last line
+    t = table_with(f"{e0}/README.md", "result")
+    for i, row in enumerate(r for r in t["rows"] if r["by_header"]["test"]):
+        rs = f"{e0}/README.md line {row['line']}"
+        f = row["by_header"]["file"]
+        verdict_line = read_lines(f"{e0}/{f}")[-1]
+        verdict = verdict_line.split(":", 1)[1].strip()
+        ds.add(f"parity.r{i}.test", row["by_header"]["test"], rs)
+        ds.add(f"parity.r{i}.shape", row["by_header"]["shape"], rs)
+        ds.add(f"parity.r{i}.result", verdict, f"{e0}/{f} line {len(read_lines(f'{e0}/{f}'))}")
+    ds.add("parity.count", i + 1, f"computed: the rows of the parity table in {e0}/README.md", "int")
+    # the hc read's launch, from its parity run's own log
+    rel = f"{e0}/parity-hc_read_ada_parity_3_--a3b.txt"
+    text, src = text_at(rel, "hc read: sm_89 kernel", r"(\d+) CTAs of (\d+) threads")
+    ds.add("hc.ctas", int(text), src, "int")
+    ds.add("hc.threads", int(text_at(rel, "hc read: sm_89 kernel", r"CTAs of (\d+) threads")[0]), src, "int")
+    text, src = text_at(rel, "T=1: 1 CTA(s) per SM", r"at (\d+) bytes")
+    ds.add("hc.smem", int(text), src, "bytes")
+    # which shapes and types each fused kernel takes, read from the lines that decide it
+    mid = "src/models/qwen4exp/kernels/mid_chain_ada.cu"
+    ds.add("paths.mid.q8", text_at(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>", r"<(8, 8, 8),")[0],
+           line_with(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>"))
+    ds.add("paths.mid.q6", text_at(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>", r"<(14, 14, 14),")[0],
+           line_with(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>"))
+    glue = "src/models/qwen4exp/kernels/dec_moe_host.cuh"
+    ds.add("paths.glue.ff", int(text_at(glue, "L.n_ff == 640 && native_grouped_gu2", r"L\.n_ff == (\d+)")[0]),
+           line_with(glue, "L.n_ff == 640 && native_grouped_gu2"), "int")
+    tail = "src/models/qwen4exp/kernels/dec_moe.cuh"
+    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14)", r"(X\(12, 14\) X\(13, 14\) X\(14, 14\))")[0],
+           line_with(tail, "X(12, 14) X(13, 14) X(14, 14)"))
+    dtc = "src/models/qwen4exp/kernels/dense_tc.cu"
+    ds.add("paths.dense_tc.mma", text_at(dtc, "mma.sync.aligned.m16n8k32", r"mma\.sync\.aligned\.(m16n8k32\.row\.col\.s32\.s8\.s8\.s32)")[0],
+           line_with(dtc, "mma.sync.aligned.m16n8k32"))
+    tc = "src/kernels/cuda/bf16_proj.cu"
+    ds.add("paths.bf16_tc.mma", text_at(tc, "mma.sync.aligned.m16n8k16", r"mma\.sync\.aligned\.(m16n8k16\.row\.col\.f32\.bf16\.bf16\.f32)")[0],
+           line_with(tc, "mma.sync.aligned.m16n8k16"))
+    # the BF16 product: window time by token count, UD-Q6_K_XL against UD-Q8_K_XL and Q8_K_XL with --bf16-tc
+    for key, rel in [("q6", f"{q8}/bench-q6kxl-same-build.json"), ("q8", f"{q8}/bench-q8kxl.json"),
+                     ("q8tc", f"{q8}/bench-q8kxl-bf16tc.json")]:
+        vt = read_json(rel)["results"][0]["verify_ms_by_t"]
+        for k in ("1", "2", "3"):
+            ds.add(f"bf16.{key}.t{k}", vt[k], f"{rel}#results[0].verify_ms_by_t.{k}", "ms")
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1354,6 +1433,7 @@ BUILDERS = {
     "boundary": build_boundary,
     "runs": build_runs,
     "qwen4": build_qwen4,
+    "kernels": build_kernels,
 }
 
 

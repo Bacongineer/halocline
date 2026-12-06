@@ -1333,6 +1333,18 @@ def build() -> int:
             ),
             "qwen4.html",
         ),
+        (
+            "models/kernels.html",
+            page(
+                f"The {v('kernels.word.sm')} hot paths",
+                "Halocline's fused decode kernels one at a time: what each changed, the parity that proves it, which shapes and types each takes, and the BF16 product.",
+                SITE_URL + "models/kernels.html",
+                "../",
+                "page-model",
+                "kernels",
+            ),
+            "kernels.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:
