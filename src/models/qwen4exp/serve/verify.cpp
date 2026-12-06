@@ -23,6 +23,7 @@ int QfnRuntime::init_verify() {
 
     ver.set_route_tail_skip(o.route_tail_skip);
     ver.set_route_prior(o.route_prior);
+    ver.set_stage_rates(o.ram_gbps, o.pcie_gbps);
     ver.set_main_priority(o.batch > 0);   // beside a prompt read the slots' windows must win the SMs
     ver.set_cpu_warm(drive.d.pool, drive.d.src);
     if (!ver.init(wt, g, ss, vh, native_head.loaded() ? &native_head : nullptr, std::max({o.spec, o.batch, 2}), err) ||

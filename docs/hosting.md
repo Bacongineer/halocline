@@ -31,9 +31,8 @@ A low probe reading therefore does not move decode work onto your CPU on this pa
 `pcie_frac` applies only when the device-planned tail is off: the engine logs `the device-planned MoE tail is off:` with
 the reason (a non-native pack, every expert resident, an expert format the kernels do not cover, a window too large).
 
-Batch windows (`--parallel`) have their own PCIe share on the device-planned tail. It does not read the probe: it
-balances fixed rates in `src/models/qwen4exp/decode/verify/expert_resources.cpp` (45 GB/s for the pool, 18 GB/s for
-the link).
+Batch windows (`--parallel`) have their own PCIe share on the device-planned tail. It balances the measured host RAM
+read rate against the startup link probe; below 8 GB/s it stages nothing. The rates are logged at start.
 
 ## A low PCIe reading
 
