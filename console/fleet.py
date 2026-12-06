@@ -23,6 +23,7 @@ its own release, so builds from different branches run side by side, one at a ti
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import tomllib
 from dataclasses import dataclass, field
@@ -66,12 +67,52 @@ class Model:
             argv += ["--alias", self.name]
         return argv
 
+    def flag(self, name: str) -> str | None:
+        """The value given to an engine flag in args (the last one wins), or None."""
+        v = None
+        for i, a in enumerate(self.args):
+            if a == name and i + 1 < len(self.args):
+                v = self.args[i + 1]
+            elif a.startswith(name + "="):
+                v = a.split("=", 1)[1]
+        return v
+
+    def specs(self) -> dict:
+        """The setup every card shows in one order, read from the fleet entry so an unloaded model shows it too: quant
+        and parameters from the pack's file name (meta.quant / meta.params win where the name does not say), context,
+        KV format, vision, speculative decoding.  None where nothing says."""
+        pack = next((Path(a).name for a in self.args if a.endswith((".halo", ".basalt", ".gguf"))), "")
+        meta = self.meta or {}
+        quant = meta.get("quant")
+        if not quant:
+            q = re.search(r"(?:^|[-_.])((?:UD-)?(?:IQ\d_[A-Z]+|Q\d_K(?:_[A-Z]+)?|Q\d_\d|BF16|F16|FP8|NVFP4))(?=[-_.]|$)", pack)
+            quant = q.group(1) if q else None
+        params = meta.get("params")
+        if not params:
+            p = re.search(r"(\d+(?:\.\d+)?B(?:-A\d+(?:\.\d+)?B)?)(?=[-_.]|$)", pack)
+            params = p.group(1) if p else None
+        moe = meta.get("arch") or (("MoE" if re.search(r"-A\d", params or "") else "dense") if params else None)
+        long_ctx = "--long-context" in self.args
+        ctx = self.flag("--max-context") or meta.get("context") or (262144 if long_ctx else None)
+        kv = self.flag("--kv") or ("q4_0" if long_ctx else "fp16")
+        mtp_kv = self.flag("--mtp-kv") or ("int8" if long_ctx else None)
+        vision = self.flag("--vision")
+        vis = bool(meta.get("vision")) if vision is None else vision not in ("off", "none", "0")
+        spec = self.flag("--spec")
+        dv = self.flag("--draft-vocab")
+        dvn = re.search(r"-n(\d+)\.bin$", dv or "")
+        return {"quant": quant, "params": params, "arch": moe, "context": int(ctx) if ctx else None, "kv": kv,
+                "mtp_kv": mtp_kv, "vision": vis, "vision_mode": vision, "tools": bool(meta.get("tools")),
+                "spec": int(spec) if spec and spec.isdigit() else None,
+                "draft_vocab": int(dvn.group(1)) if dvn else (True if dv else None),
+                "pack": pack, "gated": meta.get("gated", True)}
+
     def public(self) -> dict:
         """What the page shows about the model's setup (no environment, which may hold paths a user keeps private)."""
         return {"name": self.name, "label": self.label or self.name, "release": Path(self.release).name,
                 "aliases": list(self.aliases),
                 "branch": self.branch, "port": self.port, "lease": self.lease, "notes": self.notes,
-                "args": shlex.join(self.args)}
+                "args": shlex.join(self.args), "specs": self.specs()}
 
 
 @dataclass
