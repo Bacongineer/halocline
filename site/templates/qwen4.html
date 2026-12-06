@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<main id="main" class="model-page">
+  <header class="model-head">
+    <div class="layer-inner">
+      <p class="crumb"><a href="../index.html">The dive</a> · {{ v('qwen4.word.family') }} sparse</p>
+      <h1>{{ v('qwen4.facts.name') }}</h1>
+      <p class="tagline">Three Unsloth tiers on one card, each scored against the same full-precision base.</p>
+      <p class="lede">Qwen's first {{ v('qwen4.word.family') }} release runs on the sparse path as a second shape of the same model code. This page follows it from {{ v('qwen4.tiers.iq4xs.label') }} to {{ v('qwen4.tiers.q8kxl.label') }}: what each tier costs in memory and speed, and how far each sits from the {{ v('machine.formats.bf16') }} weights.</p>
+      <ul class="fact-row">
+        <li><span>Parameters</span><strong>{{ m.num('qwen4.facts.total') }}</strong></li>
+        <li><span>Active</span><strong>{{ m.num('qwen4.facts.active') }}</strong></li>
+        <li><span>Experts</span><strong>{{ m.num('qwen4.facts.experts') }}</strong></li>
+        <li><span>Base perplexity</span><strong>{{ m.num('qwen4.base.ppl') }}</strong></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="layer layer-sunlit">
+    <div class="layer-inner">
+      <div class="split-head"><h2>The tiers</h2><p>KLD to the {{ v('machine.formats.bf16') }} base: {{ m.num('qwen4.base.chunks') }} wikitext chunks of {{ m.num('qwen4.base.chunk_tokens') }} tokens, Halocline with its {{ v('qwen4.word.int8') }} cache. The share of experts the card holds is at the full served context.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Tier</th><th scope="col">Pack</th><th scope="col">Experts on the card</th><th scope="col">Mean KLD</th><th scope="col">Tail ({{ v('qwen4.word.p99') }})</th><th scope="col">Same first choice</th><th scope="col">PPL</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">{{ v('qwen4.tiers.iq4xs.label') }}</th><td>{{ m.num('qwen4.tiers.iq4xs.gib') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.on_card') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.kld_mean') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.kld_p99') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.top1') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.ppl') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q6kxl.label') }}</th><td>{{ m.num('qwen4.tiers.q6kxl.gib') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.on_card') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.kld_mean') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.kld_p99') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.top1') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.ppl') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}</th><td>{{ m.num('qwen4.tiers.q8kxl.gib') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.on_card') }}</td><td colspan="4">scheduled: the same gate, next run</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">{{ v('qwen4.tiers.q6kxl.label') }} cuts the mean KLD of {{ v('qwen4.tiers.iq4xs.label') }} by more than half and keeps its tail under two fifths of it. {{ v('qwen4.tiers.q8kxl.label') }} stores every attention, GDN and shared-expert projection in {{ v('machine.formats.bf16') }}, and the engine reads them on their full-precision activations; its row fills in when its gate runs.</p>
+
+      <div class="split-head"><h2>Halocline against llama.cpp</h2><p>One base, one GGUF ({{ v('qwen4.tiers.q6kxl.label') }}), two engines. Unsloth's own figure for this tier comes from a different evaluation mix, so it is left out of the comparison.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Engine</th><th scope="col">Mean KLD</th><th scope="col">Tail ({{ v('qwen4.word.p99') }})</th><th scope="col">Same first choice</th><th scope="col">PPL</th></tr></thead>
+          <tbody>
+            {% for k in ['llamacpp', 'halo_int8', 'halo_fp16'] %}
+            <tr><th scope="row">{{ v('qwen4.engines.' ~ k ~ '.label') }} ({{ v('qwen4.engines.' ~ k ~ '.kv') }} cache)</th><td>{{ m.num('qwen4.engines.' ~ k ~ '.kld_mean') }}</td><td>{{ m.num('qwen4.engines.' ~ k ~ '.kld_p99') }}</td><td>{{ m.num('qwen4.engines.' ~ k ~ '.top1') }}</td><td>{{ m.num('qwen4.engines.' ~ k ~ '.ppl') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">On the same weights Halocline lands closer to the base than llama.cpp, and its {{ v('qwen4.word.int8') }} and {{ v('qwen4.word.fp16') }} caches differ by about one standard error of llama.cpp's mean.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-twilight">
+    <div class="layer-inner">
+      <div class="split-head"><h2>Decode</h2><p>The bench's three fixtures, tokens per second with the drafter on. Each table compares arms built from one tree.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <caption>Release builds, alternating runs</caption>
+          <thead><tr><th scope="col">Tier</th><th scope="col">Conversation</th><th scope="col">Structured</th><th scope="col">Prose</th><th scope="col">Prefill</th></tr></thead>
+          <tbody>
+            {% for k in ['iq4xs', 'q6kxl'] %}
+            <tr><th scope="row">{{ v('qwen4.tiers.' ~ k ~ '.label') }}</th><td>{{ m.num('qwen4.abba.' ~ k ~ '.conv') }}</td><td>{{ m.num('qwen4.abba.' ~ k ~ '.struct') }}</td><td>{{ m.num('qwen4.abba.' ~ k ~ '.prose') }}</td><td>{{ m.num('qwen4.abba.' ~ k ~ '.pp16k') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <caption>One branch with the fused paths at this shape</caption>
+          <thead><tr><th scope="col">Arm</th><th scope="col">Conversation</th><th scope="col">Structured</th><th scope="col">Prose</th><th scope="col">One-token window</th><th scope="col">Lossy flags</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">{{ v('qwen4.tiers.q6kxl.label') }}</th><td>{{ m.num('qwen4.branch.q6kxl.conv') }}</td><td>{{ m.num('qwen4.branch.q6kxl.struct') }}</td><td>{{ m.num('qwen4.branch.q6kxl.prose') }}</td><td>{{ m.num('qwen4.branch.q6kxl.t1_ms') }}</td><td>{{ v('qwen4.branch.q6kxl.lossy') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}</th><td>{{ m.num('qwen4.branch.q8kxl.conv') }}</td><td>{{ m.num('qwen4.branch.q8kxl.struct') }}</td><td>{{ m.num('qwen4.branch.q8kxl.prose') }}</td><td>{{ m.num('qwen4.branch.q8kxl.t1_ms') }}</td><td>{{ v('qwen4.branch.q8kxl.lossy') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}, tensor cores</th><td>{{ m.num('qwen4.branch.q8kxl_tc.conv') }}</td><td>{{ m.num('qwen4.branch.q8kxl_tc.struct') }}</td><td>{{ m.num('qwen4.branch.q8kxl_tc.prose') }}</td><td>{{ m.num('qwen4.branch.q8kxl_tc.t1_ms') }}</td><td>{{ v('qwen4.branch.q8kxl_tc.lossy') }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Each step up in tier trades speed for fidelity. {{ v('qwen4.tiers.q8kxl.label') }}'s extra cost is its {{ v('machine.formats.bf16') }} projections: nearly twice the bytes of the eight-bit ones, read on every pass, which the one-token window shows as a fixed extra time. The tensor-core option rounds the activations to {{ v('machine.formats.bf16') }} and still decodes slower here, because these products wait on memory, not arithmetic. It stays an option, off by default.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-deep">
+    <div class="layer-inner">
+      <div class="split-head"><h2>Long context</h2><p>{{ v('qwen4.tiers.q8kxl.label') }} on the long profile: {{ m.num('qwen4.needle.max_context') }} cells of {{ v('qwen4.needle.kv') }} cache.</p></div>
+      <p>A prompt of {{ m.num('qwen4.needle.prompt_tokens') }} tokens of source code hides one passphrase at {{ m.num('qwen4.needle.at') }} of its length. The answer is {{ v('qwen4.needle.exact') }}. Prefill runs at {{ m.num('qwen4.needle.prefill') }} tokens a second and decode at {{ m.num('qwen4.needle.decode') }} at that depth.</p>
+
+      <div class="split-head"><h2>Cache formats</h2><p>Measured on the {{ v('qwen4.kv.pack') }} pack. Memory and expert residency at the long profile, then how far each format moves the next-token distribution from the most precise cache that fits.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Cache</th><th scope="col">Cache size</th><th scope="col">Experts on the card</th><th scope="col">Decode at the long profile</th><th scope="col">Cache hit</th></tr></thead>
+          <tbody>
+            {% for f in ['int8', 'k8v4', 'q4_0'] %}
+            <tr><th scope="row">{{ v('qwen4.kv.mem.' ~ f ~ '.label') }}</th><td>{{ m.num('qwen4.kv.mem.' ~ f ~ '.kv_gib') }}</td><td>{{ m.num('qwen4.kv.mem.' ~ f ~ '.on_card') }}</td><td>{{ m.num('qwen4.kv.speed.' ~ f ~ '.d500_decode') }}</td><td>{{ m.num('qwen4.kv.speed.' ~ f ~ '.d500_hit') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Depth</th><th scope="col">Against</th><th scope="col">Cache</th><th scope="col">Same argmax</th><th scope="col">Mean KL</th></tr></thead>
+          <tbody>
+            {% for k in ['d250k_int8', 'd250k_k8v4', 'd250k_q4_0', 'd500k_k8v4', 'd500k_q4_0'] %}
+            <tr><th scope="row">{{ v('qwen4.kv.div.' ~ k ~ '.depth') }}</th><td>{{ v('qwen4.kv.div.' ~ k ~ '.ref') }}</td><td>{{ v('qwen4.kv.div.' ~ k ~ '.format') }}</td><td>{{ m.num('qwen4.kv.div.' ~ k ~ '.argmax') }}</td><td>{{ m.num('qwen4.kv.div.' ~ k ~ '.mean_kl') }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">{{ v('qwen4.kv.mem.int8.label') }} and {{ v('qwen4.kv.mem.k8v4.label') }} sit within noise of each other; the rotated four-bit format costs two to three times their divergence and buys the most residency. The long profile serves {{ v('qwen4.needle.kv') }}.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -1321,6 +1321,18 @@ def build() -> int:
             ),
             "dense.html",
         ),
+        (
+            "models/qwen4.html",
+            page(
+                f"Qwen4 sparse: {v('qwen4.facts.name')}",
+                "Qwen4's first release from the four-bit to the eight-bit tier: KLD to the full-precision base, the engine comparison, cache formats, speed and long context.",
+                SITE_URL + "models/qwen4.html",
+                "../",
+                "page-model",
+                "qwen4",
+            ),
+            "qwen4.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:
