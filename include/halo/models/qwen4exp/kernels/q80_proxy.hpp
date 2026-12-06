@@ -12,7 +12,7 @@ namespace halo::kernels {
 /// The 2-bit copy (q5k_proxy_bytes(n_cap) bytes) packed from the head's rows (row r at r * 2720 bytes): copy rows
 /// [row0, row0 + n).  With `rows`, copy row r is packed from head row rows[r]; a negative entry leaves the row as it is.
 void q80_proxy_pack(const void* q80_rows, int64_t row0, int64_t n, void* proxy, int64_t n_cap, void* stream,
-                    const int32_t* rows = nullptr, int n_in = 2560);
+                    const int32_t* rows, int n_in);   // n_in: the head width (no default: 2048 rows read as 2560 overrun)
 /// The 2-bit copy's bytes for n_cap rows of n_in values (q5k_proxy_bytes at n_in 2560; less at 2048).
 size_t q80_proxy_bytes(int64_t n_cap, int n_in);
 
@@ -21,7 +21,7 @@ size_t q80_proxy_bytes(int64_t n_cap, int n_in);
 /// `rows_by_map`: q80_rows is the whole head and the copy's row r is its row map[r].
 bool q80_proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
                     const int32_t* map, int* out_id, float* out_prob, void* scratch, void* stream,
-                    bool rows_by_map = false, int n_in = 2560);
+                    bool rows_by_map, int n_in);
 
 /// One column: y[r] = row rows[r] of `weights` (Q8_0, n_in 2560 or 2048) . x_q8_1, the bits of native_q8_0_mmvq on the
 /// gathered rows, the weights read cache-streaming.  A negative entry reads row 0 (its logit is masked afterwards).

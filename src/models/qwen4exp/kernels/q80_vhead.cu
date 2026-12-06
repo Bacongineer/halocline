@@ -740,6 +740,10 @@ bool q80p_supported(int n_in, int ncols) { return (n_in == 80 * 32 || n_in == 64
 
 void q80p_pack(void* rows, int64_t n, void* stream, int n_in) {
     if (n <= 0) return;
+    if (!q80p_supported(n_in, 1)) {   // another width would be read as 80 blocks per row: past each row's end
+        halo::log::error("halo", "q80p_pack: unsupported n_in %d", n_in);
+        std::exit(1);
+    }
     if (n_in == 64 * 32) q80p_pack_kernel<64><<<(unsigned) n, 64, 0, (cudaStream_t) stream>>>((uint8_t*) rows);
     else q80p_pack_kernel<80><<<(unsigned) n, 80, 0, (cudaStream_t) stream>>>((uint8_t*) rows);
     check("q80p_pack");
@@ -747,6 +751,10 @@ void q80p_pack(void* rows, int64_t n, void* stream, int n_in) {
 
 void q80p_unpack(void* rows, int64_t n, void* stream, int n_in) {
     if (n <= 0) return;
+    if (!q80p_supported(n_in, 1)) {   // another width would be read as 80 blocks per row: past each row's end
+        halo::log::error("halo", "q80p_unpack: unsupported n_in %d", n_in);
+        std::exit(1);
+    }
     if (n_in == 64 * 32) q80p_unpack_kernel<64><<<(unsigned) n, 64, 0, (cudaStream_t) stream>>>((uint8_t*) rows);
     else q80p_unpack_kernel<80><<<(unsigned) n, 80, 0, (cudaStream_t) stream>>>((uint8_t*) rows);
     check("q80p_unpack");

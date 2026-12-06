@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "halo/models/qwen4exp/kernels/q80_vhead.hpp"
 
 namespace halo::core {
 
@@ -148,7 +149,9 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
             n_tier1_ = n_base + n_xcap_;
             // the 2-bit copy of the leading rows: a fraction of the bytes (the Q5_K/Q6_K copies are built for n_in 2560;
             // the Q8_0 one also for the A3B's 2048)
-            if (draft_proxy(head->type()) && (head->type() == GGML_Q8_0 || g_->n_embd == 2560)) {
+            // (another width runs without the proxy: the full draft head is the same answer, slower)
+            if (draft_proxy(head->type()) &&
+                (head->type() == GGML_Q8_0 ? halo::kernels::q80p_supported((int) g_->n_embd, 1) : g_->n_embd == 2560)) {
                 const size_t pb = halo::kernels::q5k_proxy_bytes(n_tier1_);
                 const size_t sb = halo::kernels::q5k_proxy_scratch_bytes(n_tier1_);
                 if (cudaMalloc((void**) &proxy_, pb) == cudaSuccess && cudaMalloc(&proxy_scratch_, sb) == cudaSuccess) {
