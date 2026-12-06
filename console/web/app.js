@@ -228,11 +228,33 @@
       if (sp && rec.length > 1) HC.spark(sp, rec, color(m.name));
     }
   }
+  // the same badges, in the same order, on every card: read from the fleet entry (m.specs), so an unloaded model shows
+  // them too; the live engine's context and KV win while it runs
+  function specBadges(m, last) {
+    const sp = m.specs || {};
+    const ctx = last?.max_context || m.max_context || sp.context;
+    const kv = last?.kv || sp.kv;
+    const vis = last?.vision ?? m.images ?? sp.vision;
+    return [
+      { k: "quant", v: sp.quant || "?", cls: "q", title: sp.pack || "" },
+      { k: "params", v: sp.params ? `${sp.params}${sp.arch ? " " + sp.arch : ""}` : "?" },
+      { k: "ctx", v: ctx ? tok(ctx) : "?" },
+      { k: "KV", v: kv || "?", title: "the main cache" },
+      { k: "draft KV", v: sp.mtp_kv || (sp.spec ? "= KV" : "-"), title: "the MTP drafter's cache" },
+      { k: "vision", v: vis ? "yes" : "no", cls: vis ? "yes" : "no", title: sp.vision_mode ? `--vision ${sp.vision_mode}` : "" },
+      { k: "MTP", v: sp.spec ? `spec ${sp.spec}` : "off" },
+      { k: "draft vocab", v: sp.draft_vocab ? (sp.draft_vocab === true ? "on" : `${Math.round(sp.draft_vocab / 1024)}K`) : "full" },
+      { k: "tools", v: sp.tools ? "yes" : "no", cls: sp.tools ? "yes" : "no" },
+      sp.gated === false ? { k: "gate", v: "ungated", cls: "warn", title: "not yet through the KLD and greedy-identity gates" } : { k: "gate", v: "passed", cls: "yes" },
+      { k: "release", v: m.release || "-", title: m.release || "" },
+      { k: "branch", v: m.branch || "-", title: m.branch || "" },
+    ];
+  }
   function card(m, st, full) {
     const s = S.stats[m.name] || {};
     const on = st.active === m.name;
     const last = on ? st.metrics?.engine : null;
-    const tags = [m.release && `release ${m.release}`, m.branch, (last?.max_context || m.max_context) && `${tok(last?.max_context || m.max_context)} ctx`, last?.kv && `KV ${last.kv}`, last?.quant, m.images && "vision"].filter(Boolean);
+    const badges = specBadges(m, last);
     const busy = ["loading", "starting", "stopping"].includes(m.state);
     const canLoad = !busy && m.state !== "ready" && m.state !== "external";
     const btn = m.state === "ready" ? `<button class="btn danger" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
@@ -241,7 +263,7 @@
     return `<div class="mcard ${on ? "on" : ""}" style="--c:${color(m.name)}" aria-busy="${busy}">
       <div class="mh"><span class="mn">${esc(m.label)}</span><span class="pill"><i class="dot" data-s="${esc(m.state)}"></i>${esc(m.state === "loading" && m.percent != null ? `Loading ${Math.round(m.percent)}%` : m.state === "external" ? "External" : STATE_TEXT[m.state] || m.state)}</span></div>
       <div class="mid">${esc(m.name)}<span class="mport"> :${m.port}${full && m.lease ? " · lease " + esc(m.lease) : ""}</span></div>
-      <div class="tags">${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+      <div class="badges">${badges.map((b) => `<span class="badge${b.cls ? " " + b.cls : ""}" title="${esc(b.title || "")}"><em>${esc(b.k)}</em>${esc(b.v)}</span>`).join("")}</div>
       ${(s.recent || []).length > 1 ? `<div class="spark" data-spark="${esc(m.name)}"></div>` : `<div class="spark-empty">${m.state === "external" ? "history starts now" : m.state === "ready" ? "waiting for its first request" : "no requests yet · load it to start its history"}</div>`}
       <div class="mstats"><span>decode<b>${n1(s.decode_mean)}</b></span><span>best<b>${n1(s.decode_best)}</b></span><span>requests<b>${n0(s.requests)}</b></span>
         ${full ? `<span>mean prefill<b>${n0(s.prefill_mean)}</b></span><span>mean load<b>${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</b></span><span>last used<b>${esc(ago(s.last))}</b></span>
@@ -271,11 +293,11 @@
     const names = st.models.map((m) => m.name);
     HC.bars($("f-compare"), { name: "mean decode", unit: "t/s", labels: names.map(label), values: names.map((n) => S.stats[n]?.decode_mean || 0),
       colors: names.map(color), sub: names.map((n) => S.stats[n]?.requests ? `${n0(S.stats[n].requests)} req` : "no requests") });
-    const rows = names.map((n) => { const s = S.stats[n] || {};
-      return `<tr><td><i class="swatch" style="--c:${color(n)}"></i>${esc(label(n))}</td><td class="n">${n0(s.requests)}</td><td class="n">${n1(s.decode_mean)}</td><td class="n">${n1(s.decode_best)}</td>
+    const rows = names.map((n) => { const s = S.stats[n] || {}; const sp = modelOf(n)?.specs || {};
+      return `<tr><td><i class="swatch" style="--c:${color(n)}"></i>${esc(label(n))}</td><td>${esc(sp.quant || "?")}</td><td>${esc(sp.params || "?")}</td><td>${esc(sp.kv || "?")}</td><td class="n">${sp.context ? tok(sp.context) : "?"}</td><td>${sp.vision ? "yes" : "no"}</td><td class="n">${n0(s.requests)}</td><td class="n">${n1(s.decode_mean)}</td><td class="n">${n1(s.decode_best)}</td>
       <td class="n">${n0(s.prefill_mean)}</td><td class="n">${n0(s.prefill_best)}</td><td class="n">${secs(s.ttft_mean)}</td><td class="n">${s.drafts_offered ? pct(s.drafts_accepted / s.drafts_offered) : "-"}</td>
       <td class="n">${s.prompt_tokens ? pct((s.reused || 0) / s.prompt_tokens) : "-"}</td><td class="n">${tok(s.output_tokens)}</td><td class="n">${n0(s.load_count)}</td><td class="n">${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</td><td>${esc(ago(s.last))}</td></tr>`; }).join("");
-    $("f-table").innerHTML = `<div class="tscroll"><table><thead><tr><th>Model</th><th class="n">Requests</th><th class="n">Decode mean</th><th class="n">Best</th><th class="n">Prefill mean</th><th class="n">Best</th><th class="n">TTFT</th><th class="n">Drafts kept</th><th class="n">Prefix reuse</th><th class="n">Tokens out</th><th class="n">Loads</th><th class="n">Load time</th><th>Last used</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    $("f-table").innerHTML = `<div class="tscroll"><table><thead><tr><th>Model</th><th>Quant</th><th>Params</th><th>KV</th><th class="n">Context</th><th>Vision</th><th class="n">Requests</th><th class="n">Decode mean</th><th class="n">Best</th><th class="n">Prefill mean</th><th class="n">Best</th><th class="n">TTFT</th><th class="n">Drafts kept</th><th class="n">Prefix reuse</th><th class="n">Tokens out</th><th class="n">Loads</th><th class="n">Load time</th><th>Last used</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   async function loadStats() {
@@ -427,7 +449,7 @@
       <span><i class="swatch" style="--c:${color(e.model)}"></i>${esc(label(e.model))} ${esc(evText[e.kind] || e.kind)}${e.detail?.load_s ? ` in ${secs(e.detail.load_s)}` : ""}${e.detail?.to ? ` for ${esc(label(e.detail.to))}` : ""}${e.detail?.exit != null && e.kind !== "stopped" ? ` (exit ${e.detail.exit})` : ""}</span></div>`).join("") : '<div class="empty">No events in this range</div>';
     const st = h.stats || {};
     $("h-stats-note").textContent = `${Object.values(st).reduce((a, s) => a + (s.requests || 0), 0).toLocaleString()} requests in range`;
-    $("h-stats").innerHTML = Object.keys(st).length ? `<div class="tscroll"><table><thead><tr><th>Model</th><th class="n">Requests</th><th class="n">Decode mean</th><th class="n">Best</th><th class="n">Prefill mean</th><th class="n">TTFT</th><th class="n">Drafts kept</th><th class="n">Prompt</th><th class="n">Out</th><th class="n">Loads</th><th class="n">Load time</th></tr></thead><tbody>${
+    $("h-stats").innerHTML = Object.keys(st).length ? `<div class="tscroll"><table><thead><tr><th>Model</th><th>Quant</th><th>Params</th><th>KV</th><th class="n">Context</th><th>Vision</th><th class="n">Requests</th><th class="n">Decode mean</th><th class="n">Best</th><th class="n">Prefill mean</th><th class="n">TTFT</th><th class="n">Drafts kept</th><th class="n">Prompt</th><th class="n">Out</th><th class="n">Loads</th><th class="n">Load time</th></tr></thead><tbody>${
       Object.values(st).map((s) => `<tr><td><i class="swatch" style="--c:${color(s.model)}"></i>${esc(label(s.model))}</td><td class="n">${n0(s.requests)}</td><td class="n">${n1(s.decode_mean)}</td><td class="n">${n1(s.decode_best)}</td><td class="n">${n0(s.prefill_mean)}</td><td class="n">${secs(s.ttft_mean)}</td><td class="n">${s.drafts_offered ? pct(s.drafts_accepted / s.drafts_offered) : "-"}</td><td class="n">${tok(s.prompt_tokens)}</td><td class="n">${tok(s.output_tokens)}</td><td class="n">${n0(s.load_count)}</td><td class="n">${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">Nothing stored for this range yet</div>';
   }
 
