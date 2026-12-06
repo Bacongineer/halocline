@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <string>
 #include <vector>
 
 // The greedy pick, its probability and the id map, as the engine's draft head does it on sm_89 (mtp/forward.cpp):
@@ -47,8 +48,9 @@ namespace {
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
-constexpr int n_in = 2560, bpr = n_in / 32, blk = 34;
-constexpr size_t rb = (size_t) bpr * blk;   // bytes per row
+constexpr int blk = 34;
+int n_in = 2560, bpr = n_in / 32;   // --a3b: 2048, 64
+size_t rb = (size_t) bpr * blk;   // bytes per row
 
 // row r of a Q8_0 head, dequantized
 void dequant(const std::vector<uint8_t>& hw, int64_t r, std::vector<float>& out) {
@@ -75,6 +77,9 @@ void dequant_x(const std::vector<uint8_t>& hx, std::vector<double>& out) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // --a3b (last): the Qwen4-35B-A3B head's rows (n_in 2048, 64 blocks)
+    if (argc > 1 && std::string(argv[argc - 1]) == "--a3b") { n_in = 2048; bpr = 64; rb = (size_t) bpr * blk; --argc; }
+    std::printf("q80_proxy_parity: n_in %d\n", n_in);
     const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
     const int trials = argc > 2 ? std::atoi(argv[2]) : 400;
     const int nbase = std::min(rows / 2, 40525), nctx = 512, nsub = nbase + nctx;
@@ -116,8 +121,8 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&wgp, (size_t) nsub * rb), "wgp");
     ck(cudaMemcpyAsync(wp, w, hw.size(), cudaMemcpyDeviceToDevice, s), "wp copy");
     ck(cudaMemcpyAsync(wgp, wg, (size_t) nsub * rb, cudaMemcpyDeviceToDevice, s), "wgp copy");
-    k::q80p_pack(wp, rows, s);
-    k::q80p_pack(wgp, nsub, s);
+    k::q80p_pack(wp, rows, s, n_in);
+    k::q80p_pack(wgp, nsub, s, n_in);
     float* x = nullptr;
     void* xq = nullptr;
     float *y0 = nullptr, *y1 = nullptr, *y2 = nullptr;
@@ -182,8 +187,8 @@ int main(int argc, char** argv) {
         ck(cudaMemcpy(d_hmap, hmap.data(), hmap.size() * 4, cudaMemcpyHostToDevice), "hmap up");
         ck(cudaMemset(pa, 0, pbytes), "pa0");
         ck(cudaMemset(pb, 0, pbytes), "pb0");
-        k::q80_proxy_pack(wgp, 0, nsub, pa, nsub, s);
-        k::q80_proxy_pack(wp, 0, nsub, pb, nsub, s, d_hmap);
+        k::q80_proxy_pack(wgp, 0, nsub, pa, nsub, s, nullptr, n_in);
+        k::q80_proxy_pack(wp, 0, nsub, pb, nsub, s, d_hmap, n_in);
         ck(cudaStreamSynchronize(s), "pack");
         std::vector<uint8_t> ha(pbytes), hb(pbytes);
         ck(cudaMemcpy(ha.data(), pa, pbytes, cudaMemcpyDeviceToHost), "pa");
@@ -191,12 +196,12 @@ int main(int argc, char** argv) {
         const bool eq = std::memcmp(ha.data(), hb.data(), pbytes) == 0;
         // through the map with holes, in two parts (as context rows fill later) and at once: the same bytes
         ck(cudaMemset(pb, 0, pbytes), "pb0");
-        k::q80_proxy_pack(wp, 0, nbase, pb, nsub, s, d_map);
-        k::q80_proxy_pack(wp, nbase, nctx, pb, nsub, s, d_map);
+        k::q80_proxy_pack(wp, 0, nbase, pb, nsub, s, d_map, n_in);
+        k::q80_proxy_pack(wp, nbase, nctx, pb, nsub, s, d_map, n_in);
         void* pc = nullptr;
         ck(cudaMalloc(&pc, pbytes), "pc");
         ck(cudaMemset(pc, 0, pbytes), "pc0");
-        k::q80_proxy_pack(wp, 0, nsub, pc, nsub, s, d_map);
+        k::q80_proxy_pack(wp, 0, nsub, pc, nsub, s, d_map, n_in);
         ck(cudaStreamSynchronize(s), "pack2");
         std::vector<uint8_t> hc(pbytes);
         ck(cudaMemcpy(hb.data(), pb, pbytes, cudaMemcpyDeviceToHost), "pb2");
@@ -227,7 +232,7 @@ int main(int argc, char** argv) {
         const double sd = std::sqrt(m2 / nsub - (m1 / nsub) * (m1 / nsub));
         const float xs = (float) (3.0 / sd);
         ck(cudaMemset(pb, 0, pbytes), "pb0");
-        k::q80_proxy_pack(wp, 0, nsub, pb, nsub, s, d_map);
+        k::q80_proxy_pack(wp, 0, nsub, pb, nsub, s, d_map, n_in);
         std::vector<float> a((size_t) nsub);
         int miss_map = 0, miss_copy = 0, miss_cpu = 0, ties = 0;
         double max_rel = 0, sum_rel = 0, sum_bias = 0;
@@ -247,8 +252,8 @@ int main(int argc, char** argv) {
             ck(cudaMemcpy(x, hxf.data(), hxf.size() * 4, cudaMemcpyHostToDevice), "x up");
             k::native_quantize_q8_1(x, xq, n_in, 1, s);
             k::q80_mmvq_rows(wp, d_map, xq, y0, n_in, nsub, s);
-            if (!k::q80_proxy_top1(pb, wp, xq, nsub, nsub, d_map, d_id, d_p, scratch, s, true) ||
-                !k::q80_proxy_top1(pa, wgp, xq, nsub, nsub, d_map, d_id + 1, d_p + 1, scratch, s)) {
+            if (!k::q80_proxy_top1(pb, wp, xq, nsub, nsub, d_map, d_id, d_p, scratch, s, true, n_in) ||
+                !k::q80_proxy_top1(pa, wgp, xq, nsub, nsub, d_map, d_id + 1, d_p + 1, scratch, s, false, n_in)) {
                 std::printf("proxy refused\n");
                 fail = 1;
                 break;
@@ -310,7 +315,7 @@ int main(int argc, char** argv) {
             for (int v = 0; v < 3; ++v) {
                 ck(cudaMemsetAsync(flush, it, 512u << 20, s), "flush");
                 cudaEventRecord(e0, s);
-                if (v == 0) k::q80_proxy_top1(pb, wp, xq, nsub, nsub, d_map, d_id, d_p, scratch, s, true);
+                if (v == 0) k::q80_proxy_top1(pb, wp, xq, nsub, nsub, d_map, d_id, d_p, scratch, s, true, n_in);
                 else if (v == 1) {
                     k::native_q8_0_mmvq_stream(wg, xq, y1, n_in, nsub, s);
                     k::q5k_head_mask_unmapped(y1 + nbase, d_map + nbase, nctx, s);

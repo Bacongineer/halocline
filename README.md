@@ -34,8 +34,9 @@ listed in that folder's README.
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's OrcaSAQ-2 Cyber 27B Uncensored, byte-identical, at its native 262,144 tokens | bring your own copy; the repository hosts none | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini (Thinking Machines' looped MoE, 26B with 3.4B active) on its own forward: greedy identical to llama.cpp, KLD 0.0032 against the released precision | Unsloth UD-Q4_K_XL, tensors copied byte for byte | experimental |
 
-Each branch builds from its own clone and serves on its own ports (`main` 8092 and 8093, `halo-ista` 8094 and 8095,
-`halo-cyber` 8096, `halo-inkling` 8097), so they never share a build, a pack or a port.
+Each branch builds from its own clone, and its examples pass its own `--port` (`main` 8092 and 8093, `halo-ista` 8094
+and 8095, `halo-cyber` 8096, `halo-inkling` 8097), so they never share a build, a pack or a port. Without `--port`,
+`halocline serve` listens on 8080.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
@@ -317,6 +318,7 @@ That is the default profile: 262,144 tokens on rotated 4-bit K and V. For the lo
 replace `--long-context` with `--max-context 175616 --kv k8v4 --mtp-kv int8`; `examples/` has both as config files.
 
 OpenAI and Anthropic clients talk to `http://127.0.0.1:8093/v1`, and the same address in a browser shows the stats page.
+Leave out `--port` and the server listens on 8080.
 It binds to loopback by default. To expose it, read [security](docs/configuration/index.md) and set `--api-key`. To run
 it beside other models under [llama-swap](https://github.com/mostlygeek/llama-swap), add one entry whose `cmd` is that
 line and whose `proxy` is that port.

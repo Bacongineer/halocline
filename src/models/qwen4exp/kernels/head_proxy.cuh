@@ -1,4 +1,4 @@
-// src/models/qwen4exp/kernels/head_proxy.cuh - the 2-bit copy of a draft head's rows (n_in 2560) that the Q5_K and Q6_K heads
+// src/models/qwen4exp/kernels/head_proxy.cuh - the 2-bit copy of a draft head's rows (n_in 2560; the Q8_0 head also 2048) that the Q5_K and Q6_K heads
 // share: its layout, the fit and packing of one 32-weight group, the approximate scoring pass, and the pick among the rows the
 // head's own kernel rescored exactly.  Each including file gets its own copy of these kernels.
 #pragma once
@@ -14,17 +14,19 @@
 namespace halo::kernels::px {
 namespace {
 
-constexpr int kNw4 = 2560 / 64;   // uint4 of weight words per row
+constexpr int kNw4 = 2560 / 64;   // uint4 of weight words per row (n_in 2560; NW4 below: n_in / 64, 32 at n_in 2048)
 constexpr int kPer = 4;           // candidates kept per tile of 32 rows
 constexpr int kMaxCand = 64;      // rows rescored exactly
 constexpr float kDelta = 5.0f;    // a row is rescored when its approximate score is within this of the best
 
 __host__ __device__ inline int64_t tiles(int64_t n_cap) { return (n_cap + 31) / 32; }
 
-inline size_t bytes(int64_t n_cap) { return (size_t) tiles(n_cap) * kNw4 * 32 * (16 + 4); }
+template <int NW4 = kNw4>
+inline size_t bytes(int64_t n_cap) { return (size_t) tiles(n_cap) * NW4 * 32 * (16 + 4); }
 inline size_t scratch_bytes(int64_t n_cap) { return (size_t) tiles(n_cap) * (kPer + 1) * sizeof(float2); }
+template <int NW4 = kNw4>
 inline uint16_t* scales(void* proxy, int64_t n_cap) {
-    return (uint16_t*) ((char*) proxy + (size_t) tiles(n_cap) * kNw4 * 32 * 16);
+    return (uint16_t*) ((char*) proxy + (size_t) tiles(n_cap) * NW4 * 32 * 16);
 }
 
 struct X81 {
@@ -70,7 +72,7 @@ __device__ __forceinline__ __half fit_group(const float* w, float& sh_out) {
 }
 
 // Group g (32 weights, dequantized) of row `row` into the copy.
-template <bool UNSHRINK = false>
+template <bool UNSHRINK = false, int NW4 = kNw4>
 __device__ __forceinline__ void pack_group(const float* w, int64_t row, int g, uint4* __restrict__ wq,
                                            uint16_t* __restrict__ sc) {
     float sh;
@@ -80,35 +82,38 @@ __device__ __forceinline__ void pack_group(const float* w, int64_t row, int g, u
     for (int c = 0; c < 2; ++c)
         for (int ii = 0; ii < 4; ++ii)
             for (int bb = 0; bb < 4; ++bb) words[c] |= (uint32_t) level(w[c * 16 + 4 * ii + bb], sh) << (8 * bb + 2 * ii);
-    uint32_t* wd = reinterpret_cast<uint32_t*>(wq) + (((size_t) tile * kNw4 + w4) * 32 + lane) * 4 + 2 * h;
+    uint32_t* wd = reinterpret_cast<uint32_t*>(wq) + (((size_t) tile * NW4 + w4) * 32 + lane) * 4 + 2 * h;
     wd[0] = words[0];
     wd[1] = words[1];
-    sc[(((size_t) tile * kNw4 + w4) * 32 + lane) * 2 + h] = __half_as_ushort(hs);
+    sc[(((size_t) tile * NW4 + w4) * 32 + lane) * 2 + h] = __half_as_ushort(hs);
 }
 
 // One tile per block, four warps splitting the row length; lane = row.  Writes the tile's best kPer approximate
 // scores and the tile's softmax partial (max, sum of exp(score - max)).
+template <int NW4 = kNw4>
 __global__ void __launch_bounds__(128) score_kernel(const uint4* __restrict__ wq, const uint32_t* __restrict__ sc,
                                                    const X81* __restrict__ x, int n_rows,
                                                    const int32_t* __restrict__ map, float2* __restrict__ cand,
                                                    float2* __restrict__ part) {
-    __shared__ __align__(16) int xi[640];
-    __shared__ float xs[80], xdd[80];
+    constexpr int J = NW4 / 4, NB = 2 * NW4, NX = 16 * NW4;   // uint4 per warp, q8_1 blocks, their words
+    static_assert(NW4 % 4 == 0, "four warps split a row");
+    __shared__ __align__(16) int xi[NX];
+    __shared__ float xs[NB], xdd[NB];
     __shared__ float red[4][32];
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, tile = blockIdx.x;
-    const size_t base = ((size_t) tile * kNw4 + warp * 10) * 32 + lane;
-    uint4 w[10];
-    uint32_t s[10];
+    const size_t base = ((size_t) tile * NW4 + warp * J) * 32 + lane;
+    uint4 w[J];
+    uint32_t s[J];
 #pragma unroll
-    for (int j = 0; j < 10; ++j) {   // constant data: read before the wait
+    for (int j = 0; j < J; ++j) {   // constant data: read before the wait
         w[j] = __ldcs(wq + base + (size_t) j * 32);
         s[j] = __ldcs(sc + base + (size_t) j * 32);
     }
     const int row = tile * 32 + lane;
     const int32_t id = (warp == 0 && row < n_rows) ? __ldg(map + row) : 0;
     pdl_wait();
-    for (int i = tid; i < 640; i += 128) xi[i] = reinterpret_cast<const int*>(x[i / 8].qs)[i % 8];
-    if (tid < 80) {
+    for (int i = tid; i < NX; i += 128) xi[i] = reinterpret_cast<const int*>(x[i / 8].qs)[i % 8];
+    if (tid < NB) {
         const int* q = reinterpret_cast<const int*>(x[tid].qs);
         int sum = 0;
 #pragma unroll
@@ -120,8 +125,8 @@ __global__ void __launch_bounds__(128) score_kernel(const uint4* __restrict__ wq
     __syncthreads();
     float acc = 0.0f;
 #pragma unroll
-    for (int j = 0; j < 10; ++j) {
-        const int w4 = warp * 10 + j;
+    for (int j = 0; j < J; ++j) {
+        const int w4 = warp * J + j;
         const uint32_t ww[4] = {w[j].x, w[j].y, w[j].z, w[j].w};
 #pragma unroll
         for (int h = 0; h < 2; ++h) {

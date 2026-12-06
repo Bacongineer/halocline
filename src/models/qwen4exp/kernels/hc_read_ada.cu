@@ -16,6 +16,7 @@
 // The kernel needs every CTA resident.  Built without fast math, like hc8_gr.cu.
 #include "halo/models/qwen4exp/kernels/hc_fused.hpp"
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "halo/kernels/wait_abort.hpp"
 #include "halo/log.hpp"
 
@@ -27,7 +28,7 @@
 namespace halo::kernels {
 namespace {
 
-constexpr int N = 2560, HC = 4, D = N * HC, LR = 320, G8 = 32;
+constexpr int HC = 4, G8 = 32;
 constexpr int MT = kFusedGrMaxT;
 constexpr int kThreads = 512, kGroup = kThreads / 2, kGroupWarps = kGroup / 32;
 constexpr int kDownWarps = 5;             // hc8_down's warps
@@ -35,16 +36,32 @@ constexpr int kSplit = 4;                 // subtrees of a warp's butterfly
 constexpr int kLanes = 32 / kSplit;       // a subtree's lanes
 constexpr int kClasses = kDownWarps * kSplit;
 constexpr int kPlaneF4 = 2 * (G8 / 4) * kLanes;   // float4 of a class per array in shared memory: [2 runs][8 chunks][lanes]
-constexpr int kUpChunks = LR / 4;         // a row of up in chunks of four values
-constexpr int kUpPasses = (kUpChunks + 31) / 32;
-constexpr int kUpQF4 = LR / 16;           // a row of up's codes in float4
-constexpr int kUpSF4 = 2;                 // a row of up's scales in float4
-constexpr int kUpColF4 = HC * (kUpQF4 + kUpSF4);
+constexpr int kMaxLR = 320;               // the scratch's rows: the widest shape's
 constexpr int kSmemMin = 50 * 1024;       // two CTAs do not fit one SM
 constexpr int kSmemMax = 98 * 1024;
 constexpr unsigned long long kWaitNs = 200000000ull;   // a wait's bound
-// lo goes over the tile: (2 T + 1) planes hold T rows of it
-static_assert(D / G8 == 2 * kDownWarps * 32 && (kSplit & (kSplit - 1)) == 0 && 3 * kPlaneF4 * 4 >= LR, "class geometry");
+
+// A shape's widths (qwen4exp_dims): n_embd N and the low rank LR.  hc8_down's thread takes the scale groups g and
+// g + 160 of a row; Flash-Next's 320 groups give every thread both, the A3B's 256 leave warps 3 and 4 the first only
+// (kTwoAll false: a class's second run is there when its warp's is).
+template <int N_, int LR_>
+struct Geo {
+    static constexpr int N = N_, D = N * HC, LR = LR_, GPR = D / G8;
+    static constexpr int kUpChunks = LR / 4;         // a row of up in chunks of four values
+    static constexpr int kUpPasses = (kUpChunks + 31) / 32;
+    static constexpr int kUpQF4 = LR / 16;           // a row of up's codes in float4
+    static constexpr int kUpSF4 = (LR / G8 + 7) / 8; // a row of up's scales in float4 (hc8's row of scales: groups rounded up to 8)
+    static constexpr int kUpColF4 = HC * (kUpQF4 + kUpSF4);
+    static constexpr bool kTwoAll = GPR == 2 * kDownWarps * 32;
+    // lo goes over the tile: (2 T + 1) planes hold T rows of it
+    static_assert(GPR % 32 == 0 && GPR > kDownWarps * 32 && GPR <= 2 * kDownWarps * 32 && (kSplit & (kSplit - 1)) == 0 &&
+                      3 * kPlaneF4 * 4 >= LR && LR <= kMaxLR && LR % 16 == 0 && N % 4 == 0,
+                  "class geometry");
+    // the class of warp w has a second run of groups
+    __device__ __forceinline__ static bool two(int w) { return kTwoAll || 32 * (w + kDownWarps) < GPR; }
+};
+using GeoFN = Geo<qwen4exp_dims::FlashNext::N, qwen4exp_dims::FlashNext::LR>;
+using GeoA3B = Geo<qwen4exp_dims::A3B::N, qwen4exp_dims::A3B::LR>;
 
 struct HcAdaArgs {
     const float* R[MT];
@@ -75,7 +92,8 @@ struct HcAdaArgs {
 };
 
 // float4 chunks that hold a CTA's run of output columns, at most
-__host__ __device__ __forceinline__ int up_chunks_max(int G) { return ((N + G - 1) / G + 3 + 3) >> 2; }
+template <class S>
+__host__ __device__ __forceinline__ int up_chunks_max(int G) { return ((S::N + G - 1) / G + 3 + 3) >> 2; }
 
 struct BarGroup {   // the barrier of one 256-thread group (ids 1, 2; __syncthreads is 0)
     int id;
@@ -131,11 +149,12 @@ __device__ __forceinline__ float tag_load(const unsigned long long* a, unsigned 
 // hc8_down's warp `w`, subtree `sb`, of kSplit pairs of rows from base * kSplit, a lane per (pair, the subtree's lane).
 // tile: the class, [plane][2 runs][8 chunks][kLanes] float4 (plane 0 w_norm, plane 1 + t token t's R').  The first pass
 // of a warp meets the CTA's barrier before it applies rs, which the norm may still be forming.
-template <int T>
+template <class S, int T>
 __device__ __forceinline__ void down_unit(const HcAdaArgs& p, int base, int w, int sb, int lane, const float4* tile,
                                           const float* srs, unsigned tag, bool meet) {
+    constexpr int N = S::N, D = S::D, LR = S::LR;
     const int np = p.nrows / 2, li = lane % kLanes, u0 = base * kSplit + lane / kLanes;
-    const bool live = u0 < np;
+    const bool live = u0 < np, two = S::two(w);
     const int u = live ? u0 : 0;   // a lane past the rows repeats the first pair and writes nothing
     const int8_t* q[2];
     const uint16_t* s[2];
@@ -150,6 +169,7 @@ __device__ __forceinline__ void down_unit(const HcAdaArgs& p, int base, int w, i
     uint16_t sh[2][2];
 #pragma unroll
     for (int gi = 0; gi < 2; ++gi) {
+        if (gi == 1 && !two) break;
         const int g = 32 * (w + kDownWarps * gi) + sb + kSplit * li;
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
@@ -162,6 +182,7 @@ __device__ __forceinline__ void down_unit(const HcAdaArgs& p, int base, int w, i
     float dot[2][2][T];
 #pragma unroll
     for (int gi = 0; gi < 2; ++gi) {
+        if (gi == 1 && !two) break;
         const int run = gi * (kPlaneF4 / 2) + li;
         float wq[2][G8];
 #pragma unroll
@@ -205,6 +226,7 @@ __device__ __forceinline__ void down_unit(const HcAdaArgs& p, int base, int w, i
         for (int t = 0; t < T; ++t) acc[r][t] = 0.0f;
 #pragma unroll
     for (int gi = 0; gi < 2; ++gi) {
+        if (gi == 1 && !two) break;
         const int g = 32 * (w + kDownWarps * gi) + sb + kSplit * li, c = g * G8 / N;
         const float sc0 = f16f(sh[gi][0]), sc1 = f16f(sh[gi][1]);
 #pragma unroll
@@ -228,9 +250,10 @@ __device__ __forceinline__ void down_unit(const HcAdaArgs& p, int base, int w, i
 
 // hc8_up's warp for output column d (the CTA's k-th), up to the butterfly's sums, which go to spart [k][T] float4 by
 // stream.  slo: [T][LR] in shared memory; sq / ss: the staged codes [k][HC][LR] and scales [k][HC][2 float4]
-template <int T>
+template <class S, int T>
 __device__ __forceinline__ void up_column(const HcAdaArgs& p, int k, int d, int lane, const float* slo, float* spart,
                                           const int8_t* sq, const uint16_t* ss) {
+    constexpr int N = S::N, LR = S::LR, kUpChunks = S::kUpChunks, kUpPasses = S::kUpPasses, kUpSF4 = S::kUpSF4;
     // the weights of the column's rows first: their loads are in flight together
     uint32_t qw[HC][kUpPasses];
     uint16_t sh[HC][kUpPasses];
@@ -285,9 +308,10 @@ __device__ __forceinline__ void up_column(const HcAdaArgs& p, int k, int d, int 
         }
 }
 
-template <int T>
+template <class S, int T>
 __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ HcAdaArgs p) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    constexpr int N = S::N, LR = S::LR, kUpQF4 = S::kUpQF4, kUpSF4 = S::kUpSF4, kUpColF4 = S::kUpColF4;
     extern __shared__ __align__(16) float4 sm[];
     __shared__ float nred[8];
     __shared__ float srs[T * HC];
@@ -296,7 +320,7 @@ __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ 
     const int tid = threadIdx.x, b = blockIdx.x, G = gridDim.x, lane = tid & 31;
     // the CTA's run of output columns, its float4 chunks of the arrays' columns
     const int d0 = b * N / G, d1 = (b + 1) * N / G, ncol = d1 - d0, a0 = d0 & ~3, nf4 = (d1 - a0 + 3) >> 2;
-    const int ncol_max = (N + G - 1) / G, nf4_max = up_chunks_max(G);
+    const int ncol_max = (N + G - 1) / G, nf4_max = up_chunks_max<S>(G);
     const int planes = p.apply ? 2 * T + 1 : T + 1;
     float4* s_up = sm + (2 * T + 1) * kPlaneF4;
     int8_t* sq = reinterpret_cast<int8_t*>(s_up);
@@ -318,9 +342,11 @@ __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ 
         const int cls = b % kClasses, w = cls / kSplit, sbt = cls % kSplit;
         if (tid == 0) stag[0] = (unsigned) (ld64_acquire(p.ctr) / G + 1);
         if (p.apply && tid < T * HC) sw[tid] = 2.0f / (1.0f + expf(-p.inj_prev[tid / HC][tid % HC] / (float) HC));
+        const bool two = S::two(w);
         for (int i = tid; i < planes * kPlaneF4; i += kGroup) {
             const int pl = i / kPlaneF4, off = i - pl * kPlaneF4;
             const int gi = off / (kPlaneF4 / 2), rest = off - gi * (kPlaneF4 / 2), li = rest / 8, j = rest - li * 8;
+            if (gi == 1 && !two) continue;   // past the row's groups
             const int g = 32 * (w + kDownWarps * gi) + sbt + kSplit * li, col = g * G8 + 4 * j;
             const float* src = pl == 0 ? p.w_norm + col : pl <= T ? p.R[pl - 1] + col : p.bo[pl - T - 1] + col % N;
             cp_async16(sm + pl * kPlaneF4 + gi * (kPlaneF4 / 2) + j * kLanes + li, src);
@@ -350,7 +376,7 @@ __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ 
             const unsigned tag = stag[0];
             bool first = true;
             for (int base = (tid >> 5) * nc + ci; base * kSplit < np; base += kGroupWarps * nc) {
-                down_unit<T>(p, base, w, sbt, lane, sm, srs, tag, first);
+                down_unit<S, T>(p, base, w, sbt, lane, sm, srs, tag, first);
                 first = false;
             }
             if (first) {
@@ -502,7 +528,7 @@ __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ 
     __syncthreads();
     mark(6);
     // ======== up: a warp per output column, then the epilogues, a lane per (column, token)
-    for (int k = tid >> 5; k < ncol; k += kThreads / 32) up_column<T>(p, k, d0 + k, lane, slo, spart, sq, ss);
+    for (int k = tid >> 5; k < ncol; k += kThreads / 32) up_column<S, T>(p, k, d0 + k, lane, slo, spart, sq, ss);
     __syncthreads();
     mark(7);
     const float* sxf = reinterpret_cast<const float*>(sx);
@@ -525,27 +551,45 @@ __global__ void __launch_bounds__(kThreads, 1) k_hc_ada(const __grid_constant__ 
 }
 
 using HFn = void (*)(HcAdaArgs);
-HFn ada_kernel(int T) {
+template <class S>
+HFn ada_kernel_of(int T) {
     switch (T) {
-        case 1: return k_hc_ada<1>;
-        case 2: return k_hc_ada<2>;
-        case 3: return k_hc_ada<3>;
-        case 4: return k_hc_ada<4>;
-        case 5: return k_hc_ada<5>;
-        case 6: return k_hc_ada<6>;
-        case 7: return k_hc_ada<7>;
-        default: return k_hc_ada<8>;
+        case 1: return k_hc_ada<S, 1>;
+        case 2: return k_hc_ada<S, 2>;
+        case 3: return k_hc_ada<S, 3>;
+        case 4: return k_hc_ada<S, 4>;
+        case 5: return k_hc_ada<S, 5>;
+        case 6: return k_hc_ada<S, 6>;
+        case 7: return k_hc_ada<S, 7>;
+        default: return k_hc_ada<S, 8>;
     }
 }
 // the shared memory a launch takes: the tile, up's staged weights when they fit, up's dots, the epilogues' columns
+template <class S>
 int ada_smem_base(int T, int G) {
-    const int nf = up_chunks_max(G);
-    return (2 * T + 1) * kPlaneF4 * 16 + ((N + G - 1) / G * T + T * HC * nf + HC * nf + T * nf) * 16;
+    const int nf = up_chunks_max<S>(G);
+    return (2 * T + 1) * kPlaneF4 * 16 + ((S::N + G - 1) / G * T + T * HC * nf + HC * nf + T * nf) * 16;
 }
-bool ada_stage_up(int T, int G) { return ada_smem_base(T, G) + (N + G - 1) / G * kUpColF4 * 16 <= kSmemMax; }
+template <class S>
+bool ada_stage_up(int T, int G) { return ada_smem_base<S>(T, G) + (S::N + G - 1) / G * S::kUpColF4 * 16 <= kSmemMax; }
+template <class S>
 int ada_smem(int T, int G) {
-    const int need = ada_smem_base(T, G) + (ada_stage_up(T, G) ? (N + G - 1) / G * kUpColF4 * 16 : 0);
+    const int need = ada_smem_base<S>(T, G) + (ada_stage_up<S>(T, G) ? (S::N + G - 1) / G * S::kUpColF4 * 16 : 0);
     return need > kSmemMin ? need : kSmemMin;
+}
+
+// a shape's launch parameters: 0 Flash-Next, 1 the A3B
+enum { kShFN = 0, kShA3B = 1, kShapes = 2 };
+HFn ada_kernel(int sh, int T) { return sh == kShA3B ? ada_kernel_of<GeoA3B>(T) : ada_kernel_of<GeoFN>(T); }
+int ada_smem(int sh, int T, int G) { return sh == kShA3B ? ada_smem<GeoA3B>(T, G) : ada_smem<GeoFN>(T, G); }
+bool ada_stage_up(int sh, int T, int G) { return sh == kShA3B ? ada_stage_up<GeoA3B>(T, G) : ada_stage_up<GeoFN>(T, G); }
+int lr_of(int sh) { return sh == kShA3B ? GeoA3B::LR : GeoFN::LR; }
+// the shape of these matrices: down [LR][D], up [D][LR]; -1 for none
+int shape_of(const Hc8View& vd, const Hc8View& vu) {
+    if (vd.cols == GeoFN::D && vd.rows == GeoFN::LR && vu.rows == GeoFN::D && vu.cols == GeoFN::LR && vu.srow == GeoFN::kUpSF4 * 8) return kShFN;
+    if (vd.cols == GeoA3B::D && vd.rows == GeoA3B::LR && vu.rows == GeoA3B::D && vu.cols == GeoA3B::LR && vu.srow == GeoA3B::kUpSF4 * 8)
+        return kShA3B;
+    return -1;
 }
 
 struct AdaDev {
@@ -586,7 +630,7 @@ void hc_read_ada_test_grid(int ctas) {
     AdaDev& d = ada_dev();   // the barrier's count is a multiple of the grid, and a new count starts the tags again
     cudaMemset(d.ctr, 0, 8);
     cudaMemset(d.rs64, 0, (size_t) MT * HC * 8);
-    cudaMemset(d.red, 0, (size_t) MT * (LR + HC) * kClasses * 8);
+    cudaMemset(d.red, 0, (size_t) MT * (kMaxLR + HC) * kClasses * 8);
 }
 
 void hc_read_ada_test_stamps(unsigned long long* stamps, int ord) {
@@ -604,14 +648,16 @@ void hc_read_ada_init() {
     bool ok = sms >= kClasses && optin >= kSmemMax + 256 &&
               cudaMalloc((void**) &d.ctr, 8) == cudaSuccess && cudaMemset(d.ctr, 0, 8) == cudaSuccess &&
               cudaMalloc((void**) &d.rs64, (size_t) MT * HC * 8) == cudaSuccess && cudaMemset(d.rs64, 0, (size_t) MT * HC * 8) == cudaSuccess &&
-              cudaMalloc((void**) &d.red, (size_t) MT * (LR + HC) * kClasses * 8) == cudaSuccess &&
-              cudaMemset(d.red, 0, (size_t) MT * (LR + HC) * kClasses * 8) == cudaSuccess;
-    for (int T = 1; ok && T <= MT; ++T) {
-        const HFn f = ada_kernel(T);
-        int occ = 0;
-        ok = cudaFuncSetAttribute((const void*) f, cudaFuncAttributeMaxDynamicSharedMemorySize, kSmemMax) == cudaSuccess &&
-             cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, f, kThreads, (size_t) ada_smem(T, sms)) == cudaSuccess && occ >= 1;
-    }
+              cudaMalloc((void**) &d.red, (size_t) MT * (kMaxLR + HC) * kClasses * 8) == cudaSuccess &&
+              cudaMemset(d.red, 0, (size_t) MT * (kMaxLR + HC) * kClasses * 8) == cudaSuccess;
+    for (int sh = 0; sh < kShapes; ++sh)
+        for (int T = 1; ok && T <= MT; ++T) {
+            const HFn f = ada_kernel(sh, T);
+            int occ = 0;
+            ok = cudaFuncSetAttribute((const void*) f, cudaFuncAttributeMaxDynamicSharedMemorySize, kSmemMax) == cudaSuccess &&
+                 cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, f, kThreads, (size_t) ada_smem(sh, T, sms)) == cudaSuccess &&
+                 occ >= 1;
+        }
     d.ok = ok && cudaGetLastError() == cudaSuccess;
     d.ctas = sms;
     if (!d.ok) {
@@ -621,11 +667,11 @@ void hc_read_ada_init() {
     halo::log::info("halo", "hc read: sm_89 kernel, %d CTAs of %d threads", d.ctas, kThreads);
 }
 
-int hc_read_ada_occupancy(int n_tok, int* smem_bytes) {
+int hc_read_ada_occupancy(int n_tok, int* smem_bytes, bool a3b) {
     int occ = 0;
-    const int g = grid_of(ada_dev());
-    if (smem_bytes != nullptr) *smem_bytes = ada_smem(n_tok, g);
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, ada_kernel(n_tok), kThreads, (size_t) ada_smem(n_tok, g));
+    const int g = grid_of(ada_dev()), sh = a3b ? kShA3B : kShFN;
+    if (smem_bytes != nullptr) *smem_bytes = ada_smem(sh, n_tok, g);
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, ada_kernel(sh, n_tok), kThreads, (size_t) ada_smem(sh, n_tok, g));
     return occ;
 }
 
@@ -635,8 +681,8 @@ bool hc_read_ada_supported(const FusedGrArgs* a, int n_tok) {
     Hc8View vd, vu, vi;
     const bool inj = a[0].w_inject != nullptr;
     if (!hc8_view(a[0].w_down, vd) || !hc8_view(a[0].w_up, vu) || (inj && !hc8_view(a[0].w_inject, vi))) return false;
-    if (vd.cols != D || vd.rows != LR || vu.rows != D || vu.cols != LR || (inj && (vi.rows != HC || vi.cols != D))) return false;
-    if (!al(a[0].w_norm, 16) || !al(vu.q, 16) || !al(vu.s, 16) || vu.srow != kUpSF4 * 8) return false;
+    if (shape_of(vd, vu) < 0 || (inj && (vi.rows != HC || vi.cols != vd.cols))) return false;
+    if (!al(a[0].w_norm, 16) || !al(vu.q, 16) || !al(vu.s, 16)) return false;
     for (int t = 0; t < n_tok; ++t) {
         const FusedGrArgs& x = a[t];
         if (!al(x.R, 16) || !x.w_norm || !x.lo || !x.rs || !x.mixed || (inj && !x.inject_out) || x.apply != a[0].apply ||
@@ -664,21 +710,21 @@ void hc_read_ada(const FusedGrArgs* a, int n_tok, void* stream) {
         p.R[t] = x.R; p.R_out[t] = x.R_out; p.bo[t] = x.bo_prev; p.inj_prev[t] = x.inj_prev;
         p.lo[t] = x.lo; p.rs[t] = x.rs; p.inj_out[t] = x.inject_out; p.mixed[t] = x.mixed;
     }
-    const int g = grid_of(d);
+    const int g = grid_of(d), sh = shape_of(vd, vu);
     p.w_norm = a[0].w_norm;
     p.qd = vd.q; p.sd = vd.s; p.sd_row = vd.srow;
     p.qu = vu.q; p.su = vu.s; p.su_row = vu.srow;
     if (inj) { p.qi = vi.q; p.si = vi.s; p.si_row = vi.srow; }
-    p.nrows = LR + (inj ? HC : 0);
+    p.nrows = lr_of(sh) + (inj ? HC : 0);
     p.apply = a[0].apply;
-    p.stage_up = ada_stage_up(n_tok, g);
+    p.stage_up = ada_stage_up(sh, n_tok, g);
     p.eps = a[0].eps;
     p.red = d.red;
     p.rs64 = d.rs64;
     p.ctr = d.ctr;
     p.word = wait_abort_device_word();
     p.stamps = g_test_stamps;
-    ada_kernel(n_tok)<<<g, kThreads, (size_t) ada_smem(n_tok, g), (cudaStream_t) stream>>>(p);
+    ada_kernel(sh, n_tok)<<<g, kThreads, (size_t) ada_smem(sh, n_tok, g), (cudaStream_t) stream>>>(p);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "hc_read_ada: %s", cudaGetErrorString(e));

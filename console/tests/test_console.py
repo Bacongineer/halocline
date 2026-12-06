@@ -380,3 +380,28 @@ class ReadRateCase(unittest.TestCase):
         self.assertEqual(col._read_rate("M", [{**slot, "prefill_done": 13000}], 101.0), 3000.0)
         self.assertIsNone(col._read_rate("M", [{**slot, "state": "decoding"}], 102.0))
         self.assertEqual(col.read_prev, {})
+
+
+class SpecsCase(unittest.TestCase):
+    """The card badges come from the fleet entry: the same keys for every model, loaded or not."""
+
+    def model(self, args, meta=None):
+        return fleet_mod.Model(name="m", release="/r", port=1, args=args, meta=meta or {})
+
+    def test_from_pack_name_and_flags(self):
+        sp = self.model(["serve", "/p/Qwen4-35B-A3B-UD-Q8_K_XL-v3.1-vision.halo", "--max-context", "262144",
+                         "--kv", "int8", "--vision", "dynamic", "--spec", "8",
+                         "--draft-vocab", "/d/qwen4-35b-a3b-wikitext103-src-n32768.bin"]).specs()
+        self.assertEqual((sp["quant"], sp["params"], sp["arch"], sp["context"], sp["kv"], sp["vision"], sp["spec"],
+                          sp["draft_vocab"]), ("UD-Q8_K_XL", "35B-A3B", "MoE", 262144, "int8", True, 8, 32768))
+
+    def test_long_context_defaults_and_meta(self):
+        sp = self.model(["serve", "/p/OrcaSAQ-2-27B-Uncensored-vision.halo", "--long-context"],
+                        {"quant": "SAQ2 mixed", "gated": False}).specs()
+        self.assertEqual((sp["quant"], sp["params"], sp["arch"], sp["kv"], sp["mtp_kv"], sp["context"], sp["gated"]),
+                         ("SAQ2 mixed", "27B", "dense", "q4_0", "int8", 262144, False))
+
+    def test_unknown_stays_none(self):
+        sp = self.model(["serve", "/p/x.halo"]).specs()
+        self.assertEqual((sp["quant"], sp["params"], sp["arch"], sp["kv"], sp["vision"]), (None, None, None, "fp16", False))
+        self.assertEqual(set(sp), set(self.model(["serve", "/p/Qwen3.8-27B-UD-Q4_K_XL.halo"]).specs()))
