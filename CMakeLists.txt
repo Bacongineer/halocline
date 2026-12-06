@@ -289,6 +289,7 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/bf16_gemv.cu
                         src/kernels/cuda/native_mmvq.cu
                         src/kernels/cuda/native_bf16_q8.cu
+                        src/kernels/cuda/bf16_proj.cu
                         src/kernels/cuda/native_bf16.cu
                         src/kernels/cuda/dequant_bf16.cu
                         src/kernels/cuda/wait_abort.cu
@@ -900,6 +901,9 @@ target_include_directories(hc_fused_ada_parity PRIVATE ${_gpu_include_directorie
 target_link_libraries(hc_fused_ada_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc_fused_ada_parity COMMAND hc_fused_ada_parity 20 1 8 --check-only --stress 200)
 set_tests_properties(hc_fused_ada_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+add_executable(bf16_tc_parity tests/kernels/bf16_tc_parity.cpp)
+target_include_directories(bf16_tc_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(bf16_tc_parity PRIVATE kernels ${_gpu_runtime_target})
 add_executable(hc8_up_b16_parity tests/models/qwen4exp/kernels/hc8_up_b16_parity.cpp)
 target_include_directories(hc8_up_b16_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(hc8_up_b16_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})

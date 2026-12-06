@@ -3,6 +3,7 @@
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/models/qwen4exp/decode/verify.hpp"
 #include "halo/log.hpp"
+#include "halo/kernels/bf16_proj.hpp"
 #include <exception>
 
 namespace halo::models::qwen4exp::generate {
@@ -30,6 +31,7 @@ int layer_plan(Context& context) {
     // The hyper-connection down/up matrices are held only as 8-bit copies - the arena leaves their bf16 form
     // out and they are staged, copied and dropped right after the load
     std::set<std::string> hc8_names;
+    halo::kernels::bf16_tc_set(o.bf16_tc);   // every BF16 projection's product, set before the first one runs
     if (halo::kernels::hc8_only()) {
         for_each_index_name(pack_files.index, [&](const std::string& n) {
             const bool blk = n.rfind("blk.", 0) == 0 &&

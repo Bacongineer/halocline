@@ -20,6 +20,7 @@
 // MMVQ and FP32 SwiGLU.
 #include "halo/models/qwen4exp/kernels/shared_expert.hpp"
 #include "halo/kernels/bf16_gemv.hpp"
+#include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/f16_bits.hpp"
 #include "halo/kernels/quantize_act.hpp"
@@ -106,12 +107,23 @@ void shared_expert_multi(int n_tok, const float* x, const NativeSharedWeights& n
     if (n_tok < 1 || n_tok > 8 || !nw.q8_1 || !nw.gate_data || !nw.up_data || !nw.down_data || !stream)
         throw std::invalid_argument("shared_expert_multi: needs 1..8 tokens, native weights, scratch and a stream");
     cudaStream_t cs = (cudaStream_t) stream;
-    native_quantize_q8_1(x, nw.q8_1, (int) n_embd, n_tok, stream);
+    // a BF16 projection (UD-Q8_K_XL) takes its fp32 input (bf16_proj): x for gate and up, the fp32 SwiGLU for down;
+    // the quantized ones keep their q8_1 rows
+    const bool b_gate = nw.gate_type == 30, b_up = nw.up_type == 30, b_down = nw.down_type == 30;
+    if (!b_gate || !b_up) native_quantize_q8_1(x, nw.q8_1, (int) n_embd, n_tok, stream);
     const void* x_q8_1 = nw.q8_1;
-    native_mmvq(nw.gate_type, nw.gate_data, x_q8_1, gate, (int) n_embd, (int) n_ff, n_tok, stream);
-    native_mmvq(nw.up_type, nw.up_data, x_q8_1, up, (int) n_embd, (int) n_ff, n_tok, stream);
-    native_swiglu_quantize_q8_1(gate, up, nw.q8_1, (int) n_ff, n_tok, stream);
-    native_mmvq(nw.down_type, nw.down_data, nw.q8_1, out, (int) n_ff, (int) n_embd, n_tok, stream);
+    if (b_gate) bf16_proj((const uint16_t*) nw.gate_data, x, gate, (int) n_embd, (int) n_ff, n_tok, stream);
+    else native_mmvq(nw.gate_type, nw.gate_data, x_q8_1, gate, (int) n_embd, (int) n_ff, n_tok, stream);
+    if (b_up) bf16_proj((const uint16_t*) nw.up_data, x, up, (int) n_embd, (int) n_ff, n_tok, stream);
+    else native_mmvq(nw.up_type, nw.up_data, x_q8_1, up, (int) n_embd, (int) n_ff, n_tok, stream);
+    if (b_down) {
+        const int nn = (int) (n_ff * n_tok);   // the columns lie one after another: one element-wise launch
+        native_swiglu_kernel<<<(unsigned) ((nn + THREADS - 1) / THREADS), THREADS, 0, cs>>>(gate, up, gate, nn);
+        bf16_proj((const uint16_t*) nw.down_data, gate, out, (int) n_ff, (int) n_embd, n_tok, stream);
+    } else {
+        native_swiglu_quantize_q8_1(gate, up, nw.q8_1, (int) n_ff, n_tok, stream);
+        native_mmvq(nw.down_type, nw.down_data, nw.q8_1, out, (int) n_ff, (int) n_embd, n_tok, stream);
+    }
     if (n_tok > 1) {   // one gemv for all rows (outputs identical), fused sigmoid+scale
         bf16_gemv_fp32_mmvf_multi(x, n_embd, gate_inp_bf16, g, 1, n_embd, 1, n_tok, stream);
         launch_pdl(sigmoid_scale_rows_kernel, dim3((unsigned) ((n_embd + THREADS - 1) / THREADS), (unsigned) n_tok),
@@ -130,6 +142,8 @@ void shared_expert_multi_rows(int n_tok, const NativeSharedWeights& nw, float* g
     if (n_tok < 1 || n_tok > 8 || !nw.q8_1 || !nw.gate_data || !nw.up_data || !nw.down_data || !stream ||
         (stream2 != nullptr && join == nullptr))
         throw std::invalid_argument("shared_expert_multi_rows: needs 1..8 tokens, native weights, rows and a stream");
+    if (nw.gate_type == 30 || nw.up_type == 30 || nw.down_type == 30)   // BF16 needs the fp32 x: shared_expert_multi
+        throw std::invalid_argument("shared_expert_multi_rows: BF16 weights take shared_expert_multi");
     cudaStream_t cs = (cudaStream_t) stream;
     native_mmvq(nw.gate_type, nw.gate_data, nw.q8_1, gate, (int) n_embd, (int) n_ff, n_tok, stream);
     if (stream2 != nullptr) {
@@ -208,17 +222,27 @@ void shared_expert(const uint8_t* x_q8_0, const uint8_t* x_q8k, const SForm& gat
     const unsigned g_embd = (unsigned) ((n_embd + THREADS - 1) / THREADS);
 
     // gate and up projections, then silu(gate) * up in place in `gate`
-    if (native_gate || native_up)
+    // a BF16 projection (UD-Q8_K_XL) takes its fp32 input through bf16_proj, as in shared_expert_multi
+    const bool b_gate = native_gate && native->gate_type == 30, b_up = native_up && native->up_type == 30,
+               b_down = native_down && native->down_type == 30;
+    if ((native_gate && !b_gate) || (native_up && !b_up))
         native_quantize_q8_1(x_f32, native->q8_1, (int) n_embd, 1, stream);
-    if (native_gate)
+    if (b_gate)
+        bf16_proj((const uint16_t*) native->gate_data, x_f32, gate, (int) n_embd, (int) n_ff, 1, stream);
+    else if (native_gate)
         native_mmvq(native->gate_type, native->gate_data, native->q8_1, gate, (int) n_embd, (int) n_ff, 1, stream);
     else
         gemv(gate_form, gate_codes, gate_scales, gate_off, x_q8_0, x_q8k, gate, n_embd, n_ff);
-    if (native_up)
+    if (b_up)
+        bf16_proj((const uint16_t*) native->up_data, x_f32, up, (int) n_embd, (int) n_ff, 1, stream);
+    else if (native_up)
         native_mmvq(native->up_type, native->up_data, native->q8_1, up, (int) n_embd, (int) n_ff, 1, stream);
     else
         gemv(up_form, up_codes, up_scales, up_off, x_q8_0, x_q8k, up, n_embd, n_ff);
-    if (native_projection && native_down && fused_swiglu_q81_enabled()) {
+    if (b_down) {
+        native_swiglu_kernel<<<g_ff, THREADS, 0, (cudaStream_t) stream>>>(gate, up, gate, (int) n_ff);
+        bf16_proj((const uint16_t*) native->down_data, gate, out, (int) n_ff, (int) n_embd, 1, stream);
+    } else if (native_projection && native_down && fused_swiglu_q81_enabled()) {
         native_swiglu_quantize_q8_1(gate, up, native->q8_1, (int) n_ff, 1, stream);
         native_mmvq(native->down_type, native->down_data, native->q8_1, out, (int) n_ff, (int) n_embd, 1, stream);
     } else {
