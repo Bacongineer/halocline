@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
         void* rt = nullptr;
         ck(cudaMalloc(&rt, hw.size()), "rt");
         ck(cudaMemcpyAsync(rt, wp, hw.size(), cudaMemcpyDeviceToDevice, s), "rt copy");
-        k::q80p_unpack(rt, rows, s);
+        k::q80p_unpack(rt, rows, s, kNin);   // the width the rows were packed at (the default is 2560)
         std::vector<uint8_t> back(hw.size());
         ck(cudaMemcpyAsync(back.data(), rt, back.size(), cudaMemcpyDeviceToHost, s), "rt down");
         ck(cudaStreamSynchronize(s), "rt sync");
