@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ALIAS, FILE = "Qwen 3.8 FN", "Qwen3.8-FN-NVFP4.halo"
 MSGS = [{"role": "user", "content": "hi"}]
 PATHS = {"/v1/chat/completions": {"messages": MSGS, "max_tokens": 8},
+         "/v1/chat/completions/count_tokens": {"messages": MSGS},
          "/v1/messages": {"messages": MSGS, "max_tokens": 8},
          "/v1/messages/count_tokens": {"messages": MSGS},
          "/v1/responses": {"input": "hi", "max_output_tokens": 8}}

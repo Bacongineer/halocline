@@ -101,6 +101,23 @@ class MaxTokens(unittest.TestCase):
         self.assertEqual(s2, 200)
         self.assertEqual(b["input_tokens"], n_in)
 
+    def test_count_chat_tokens_is_the_prompt_chat_reads(self):
+        # /v1/chat/completions/count_tokens renders and tokenizes the same prompt /v1/chat/completions would read:
+        # the count its usage block later reports, and the room that prompt leaves for the answer
+        text = "how many tokens is this?"
+        s, b = self.post("/v1/chat/completions/count_tokens", {"model": "halo", "messages": [{"role": "user", "content": text}]})
+        self.assertEqual(s, 200)
+        self.assertEqual(sorted(b), ["context_max", "input_tokens", "output_max"])   # a count, not an answer
+        s2, _, n_in, _ = self.call("openai", text, max_tokens=8)
+        self.assertEqual(s2, 200)
+        self.assertEqual(b["input_tokens"], n_in)
+        # the same context every time: a longer prompt takes exactly that much more of it, and leaves that much less
+        s3, b2 = self.post("/v1/chat/completions/count_tokens",
+                           {"model": "halo", "messages": [{"role": "user", "content": text + " " + text}]})
+        self.assertEqual(s3, 200)
+        self.assertEqual(b2["context_max"], b["context_max"])
+        self.assertEqual(b2["input_tokens"] - b["input_tokens"], b["output_max"] - b2["output_max"])
+
     def test_unset_budget_is_the_rest_of_the_context(self):
         cases = {"openai": [{"max_tokens": -1}, {"max_tokens": 0}, {}, {"max_tokens": None},
                             {"max_completion_tokens": -1}, {"max_completion_tokens": None, "max_tokens": None}],

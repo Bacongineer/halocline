@@ -508,6 +508,23 @@ class EveryFrontend(ImageServer):
             self.assertEqual(self.post("/v1/messages/count_tokens", body)[0], 200)
         read.assert_not_called()
 
+    def test_chat_count_tokens_reads_nothing(self):
+        # /v1/chat/completions/count_tokens follows the same rule: media is named, never read and never encoded,
+        # so a count stays cheap and no image policy applies to it (the completion still enforces its own)
+        self.start(peer=(("203.0.113.9", 1),))
+        with mock.patch.object(image_source, "_read_allowed_file") as read:
+            status, raw = self.post("/v1/chat/completions/count_tokens", frontends(str(self.image))["openai string"][1])
+        self.assertEqual(status, 200, raw)
+        read.assert_not_called()
+        self.assertEqual(self.vision.got, [])
+        # what that rule costs: a counter's image is its template marker, the completion's is the encoder's tokens
+        body = openai_body(DATA)
+        counted = json.loads(self.post("/v1/chat/completions/count_tokens", body)[1])["input_tokens"]
+        self.assertEqual(self.vision.got, [])
+        completed = json.loads(self.post("/v1/chat/completions", body)[1])
+        self.assertEqual(self.vision.got, [PNG])
+        self.assertLess(counted, completed["usage"]["prompt_tokens"])
+
     def test_service_default_is_remote(self):
         # a caller that names no access gets the remote policy
         self.start()
