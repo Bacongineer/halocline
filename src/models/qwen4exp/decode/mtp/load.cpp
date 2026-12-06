@@ -1,4 +1,6 @@
 #include "halo/models/qwen4exp/kernels/hc_fused_ada.hpp"
+#include "halo/log.hpp"
+#include "halo/core/diag.hpp"
 #include "common.hpp"
 
 namespace halo::core {
@@ -16,6 +18,27 @@ struct Bump {
         return p;
     }
 };
+
+// A draft-layer hyper-connection matrix the model file's hc8 table has no `mtp.` copy of (a pack whose hc8 section
+// was written without the draft layer's copies, issue #27): made on the card from its bf16 bytes instead.
+// hc8_adopt's quantizer is the one tools/convert/hc8.py matches bit for bit, so the copy is the one a complete table
+// holds.  `host`: the bytes in host memory, staged and freed here.  One warning per load names what was missing.
+const void* hc8_made_here(const std::string& name, const void* host, int rows, int cols, int& missing) {
+    void* staged = nullptr;
+    const size_t bytes = (size_t) rows * (size_t) cols * 2;
+    if (cudaMalloc(&staged, bytes) != cudaSuccess) { cudaGetLastError(); return nullptr; }
+    const void* q = nullptr;
+    if (cudaMemcpy(staged, host, bytes, cudaMemcpyHostToDevice) == cudaSuccess)
+        q = halo::kernels::hc8_adopt((const uint16_t*) staged, rows, cols);
+    else
+        cudaGetLastError();
+    cudaFree(staged);
+    if (q != nullptr && missing++ == 0)
+        halo::log::warn("halo hc8", "the model file's hc8 table has no copy of mtp.%s (and maybe others): made on the "
+                        "card instead (the bytes tools/convert/hc8.py writes); rebuild the pack's hc8 section to skip "
+                        "this", name.c_str());
+    return q;
+}
 
 bool mapped(size_t bytes, void** h, void** d) {
     if (cudaHostAlloc(h, bytes, cudaHostAllocMapped) != cudaSuccess) return false;
@@ -45,12 +68,17 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         if (!read_file(files.dense, blob)) { err = "mtp: cannot read " + files.dense.path; return false; }
         if (halo::kernels::hc8_only()) {   // the hyper-connection matrices as 8-bit copies only: out of the blob
             std::vector<uint8_t> kept;
+            int hc8_missing = 0;
+            // --exp hc8_mtp_table=0: every draft-layer copy made on the card (the check that they equal the table's)
+            const bool use_table = halo::core::exp_flag("hc8_mtp_table", 1) != 0;
             size_t staged = 0;
             for (Tensor& t : tensors_) {
                 if (t.off + t.bytes > blob.size()) { err = "mtp: the dense index names bytes past the dense section: " + t.name; return false; }
                 const bool hc = is_hc8_matrix(t);
-                if (hc) {   // the 8-bit copy from the model file's table
-                    t.dev = hc8_table_adopt("mtp." + t.name, nullptr, (int) t.rows, (int) t.cols);
+                if (hc) {   // the 8-bit copy from the model file's table, else made here from the bf16 bytes
+                    t.dev = use_table ? hc8_table_adopt("mtp." + t.name, nullptr, (int) t.rows, (int) t.cols) : nullptr;
+                    if (t.dev == nullptr)
+                        t.dev = hc8_made_here(t.name, blob.data() + t.off, (int) t.rows, (int) t.cols, hc8_missing);
                     if (t.dev == nullptr) { err = "mtp: no 8-bit copy of " + t.name; return false; }
                     staged += t.bytes;
                     continue;
@@ -271,12 +299,26 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     {
         if (halo::kernels::hc8_enabled()) {   // the draft layer's reads on 8-bit copies too
             const int LR = (int) g.hc_lr, D = (int) (g.hc * g.n_embd), HCn = (int) g.hc;
+            int made = 0;
             for (const char* p : {"attn_hyper_connection.", "mlp_hyper_connection.", "hyper_connection_mixer."}) {
                 const std::string s(p);
                 // the copies of the matrices the blob still holds in bf16, from the model file's table
                 auto prepare = [&](const std::string& n, int rows, int cols) {
                     const uint16_t* w = bf16(n.c_str());
-                    if (w == nullptr || hc8_table_adopt("mtp." + n, w, rows, cols) != nullptr) return true;
+                    if (w == nullptr) return true;
+                    if (halo::core::exp_flag("hc8_mtp_table", 1) != 0 && hc8_table_adopt("mtp." + n, w, rows, cols) != nullptr)
+                        return true;
+                    // not in the table: the copy made from the bf16 matrix on the card (keyed by it, as above)
+                    halo::kernels::hc8_prepare(w, rows, cols);
+                    const int8_t* q = nullptr;
+                    const uint16_t* sc = nullptr;
+                    if (halo::kernels::hc8_lookup(w, &q, &sc)) {
+                        if (made++ == 0)
+                            halo::log::warn("halo hc8", "the model file's hc8 table has no copy of mtp.%s (and maybe "
+                                            "others): made on the card instead (the bytes tools/convert/hc8.py writes)",
+                                            n.c_str());
+                        return true;
+                    }
                     err = "mtp: no 8-bit copy of " + n;
                     return false;
                 };
