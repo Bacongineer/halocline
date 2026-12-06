@@ -278,8 +278,9 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     stamp(l, 14);
     PdlScope ps(pdl);   // after the gate kernel
     if (!attn_q8) native_quantize_q8_1(v_.attn32_, v_.xq_, (int) (NH * HD), n, cs);
-    dense_proj(16, wo->native_type, wo->native_data, v_.xq_, v_.bo_, (int) (NH * HD), (int) N, n, cs,
-               attn_q8 ? nullptr : v_.attn32_);
+    // attn32_ holds the gated fp32 rows on every path (the fused merge writes them beside its q8_1 rows), so a BF16
+    // output projection (UD-Q8_K_XL) always takes the fp32 product; every other type reads only xq
+    dense_proj(16, wo->native_type, wo->native_data, v_.xq_, v_.bo_, (int) (NH * HD), (int) N, n, cs, v_.attn32_);
     return true;
 }
 
