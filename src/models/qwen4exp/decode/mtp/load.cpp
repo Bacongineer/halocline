@@ -308,10 +308,12 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
                     if (w == nullptr) return true;
                     if (halo::core::exp_flag("hc8_mtp_table", 1) != 0 && hc8_table_adopt("mtp." + n, w, rows, cols) != nullptr)
                         return true;
-                    // not in the table: the copy made from the bf16 matrix on the card (keyed by it, as above)
-                    halo::kernels::hc8_prepare(w, rows, cols);
+                    // not in the table: the copy made from the bf16 matrix on the card (keyed by it, as above),
+                    // unless the blob loop above made it already
                     const int8_t* q = nullptr;
                     const uint16_t* sc = nullptr;
+                    if (halo::kernels::hc8_lookup(w, &q, &sc)) return true;
+                    halo::kernels::hc8_prepare(w, rows, cols);
                     if (halo::kernels::hc8_lookup(w, &q, &sc)) {
                         if (made++ == 0)
                             halo::log::warn("halo hc8", "the model file's hc8 table has no copy of mtp.%s (and maybe "
