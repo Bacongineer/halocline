@@ -123,6 +123,13 @@ public:
     void set_route_tail_skip(int rank) { route_tail_skip_ = rank; }
     /// Residency-biased routing: see `kernels::route_prior_top10` (0 = off).
     void set_route_prior(float lambda) { route_prior_ = lambda; }
+    /// Before init: the measured host RAM read rate and the startup PCIe link probe (GB/s).  They size the batch
+    /// window's staged share; a link below kStageMinLinkGbps turns staging off.
+    void set_stage_rates(double pool_gbps, double link_gbps) {
+        stage_pool_gbps_ = pool_gbps;
+        stage_link_gbps_ = link_gbps;
+        stage_rates_set_ = true;
+    }
     /// What the routing changes did since the start, one line each; empty when none applied.
     std::vector<std::string> route_report() const;
 
@@ -333,6 +340,8 @@ private:
     halo::kernels::cpu::ExpertPool* warm_pool_ = nullptr;
     ExpertSource* warm_src_ = nullptr;
     DecMoe* dm_ = nullptr;   // the device-planned MoE tail (null: off)
+    double stage_pool_gbps_ = -1.0, stage_link_gbps_ = -1.0;   // the batch stage's rates; <0: use the old defaults
+    bool stage_rates_set_ = false;
     bool dm_init(std::string& err);
     bool dm_sync(std::string& err);        ///< the residency tables to the devices, before a window
     bool dm_begin(std::string& err, DecodeGaps* gm);   ///< the tail's window start (tables, flags)

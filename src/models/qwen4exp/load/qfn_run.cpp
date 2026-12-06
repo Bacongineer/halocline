@@ -2,6 +2,7 @@
 #include "halo/core/shipped_profiles.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "halo/platform/file.hpp"
+#include "halo/program/host_rates.hpp"
 #include "context.hpp"
 #include "../meta.hpp"
 #include "../../../program/generate/run.hpp"
@@ -176,19 +177,28 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // The PCIe share of the missed experts.  The GPU's SMs read that share over the link (the copy kernel), so on a
     // slower link it must shrink or the window waits for it.  The real H2D bandwidth is probed once; from 20 GB/s up
     // the default stays.
-    if (o.pcie_frac < 0.0) {
+    {
         const double base = 0.55;
         std::string bursts;
         const double bw = probe_pcie_h2d_gbps(&bursts);
-        if (bw > 0.0) {
-            o.pcie_frac = pcie_frac_for_gbps(bw, base);
-            halo::log::info("halo generate", "PCIe probe: %.1f GB/s host->device (best of %s) -> pcie_frac %.2f "
-                                 "(default %.2f)", bw, bursts.c_str(), o.pcie_frac, base);
-        } else {
-            o.pcie_frac = base;
-            halo::log::warn("halo generate", "PCIe probe failed -> pcie_frac default %.2f", base);
+        o.pcie_gbps = bw > 0.0 ? bw : 0.0;
+        if (o.pcie_frac < 0.0) {
+            if (bw > 0.0) {
+                o.pcie_frac = pcie_frac_for_gbps(bw, base);
+                halo::log::info("halo generate", "PCIe probe: %.1f GB/s host->device (best of %s) -> pcie_frac %.2f "
+                                     "(default %.2f)", bw, bursts.c_str(), o.pcie_frac, base);
+            } else {
+                o.pcie_frac = base;
+                halo::log::warn("halo generate", "PCIe probe failed -> pcie_frac default %.2f", base);
+            }
         }
     }
+    o.ram_gbps = halo::program::measure_ram_read_gbps();
+    if (o.ram_gbps > 0.0)
+        halo::log::info("halo generate", "host RAM read: %.1f GB/s (the CPU expert pool's batch stage rate)",
+                        o.ram_gbps);
+    else
+        halo::log::warn("halo generate", "host RAM read not measured; the batch stage uses 45 GB/s");
     if (!halo::kernels::cpu::cpu_avx512_ok())
         halo::log::warn("halo generate", "this CPU has no AVX-512: the expert kernels run on %s "
                              "(multi-token for the i-quant gate/up rows)",

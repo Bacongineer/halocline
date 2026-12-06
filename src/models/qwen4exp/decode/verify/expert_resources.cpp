@@ -4,6 +4,7 @@
 #include "halo/models/qwen4exp/decode/verify.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
+#include "halo/models/qwen4exp/decode/stage_rates.hpp"
 #include "halo/core/on_device.hpp"
 #include "halo/platform/compiler.hpp"
 #include "halo/kernels/iq_kernels.hpp"
@@ -117,22 +118,25 @@ bool Verifier::dm_init(std::string& err) {
     // memory at once.
     bool stage = warm_src_ != nullptr && staging_ != nullptr && warm_src_->pcie_layer(0) && lay.fmt[0].bytes % 16 == 0;
     for (int64_t l = 1; stage && l < g.n_layers; ++l) stage = lay.fmt[(size_t) l].bytes == lay.fmt[0].bytes;
+    const double pool_gbps = stage_pool_gbps_ > 0.0 ? stage_pool_gbps_ : 45.0;
+    const double link_gbps = stage_link_gbps_ > 0.0 ? stage_link_gbps_ : 18.0;
+    if (stage_rates_set_ && stage_link_gbps_ < halo::models::qwen4exp::kStageMinLinkGbps) {
+        stage = false;
+        halo::log::warn("halo verify", "the staged share is off: the PCIe probe reads %.1f GB/s (below %.0f GB/s)",
+                        stage_link_gbps_, halo::models::qwen4exp::kStageMinLinkGbps);
+    }
     const int64_t blob = (int64_t) lay.fmt[0].bytes, stride = dec_moe_stage_stride(blob);
     const int stage_slots =
         (int) std::min<int64_t>(kDmStageMax, (int64_t) (kStagingBlobs * (int64_t) lay.max_blob) / stride);
     if (stage && stage_slots >= 1) {
         // per layer: the pool's experts after its doorbell, the staged ones after the copy, their own launches and
-        // the combine's wait for them
-        constexpr double kPoolBytesPerUs = 45e3, kLinkBytesPerUs = 18e3, kPoolFixUs = 15.0, kStageFixUs = 35.0;
-        const double cpu_us = (double) blob / kPoolBytesPerUs, link_us = (double) blob / kLinkBytesPerUs;
+        // the combine's wait for them.  The rates are the measured host RAM read and the startup link probe; a slow
+        // link leaves every count at zero and the CPU pool takes the layer.
         std::vector<int32_t> kt((size_t) kDmCap + 1, 0);
-        for (int m = 1; m <= kDmCap; ++m) {
-            double best = kPoolFixUs + m * cpu_us;
-            for (int k = 1; k <= std::min(m, stage_slots); ++k) {
-                const double t = std::max(kPoolFixUs + (m - k) * cpu_us, kStageFixUs + k * link_us);
-                if (t < best) { best = t; kt[(size_t) m] = k; }
-            }
-        }
+        for (int m = 1; m <= kDmCap; ++m)
+            kt[(size_t) m] = halo::models::qwen4exp::staged_experts_for(m, pool_gbps, link_gbps, blob, stage_slots);
+        halo::log::info("halo verify", "the staged share: pool %.1f GB/s, link %.1f GB/s%s",
+                        pool_gbps, link_gbps, stage_rates_set_ ? "" : " (default)");
         int st_least = 0, st_greatest = 0;   // the copy's blocks go first as the FFN read's leave the SMs
         bool sok = cudaMalloc((void**) &d->stage_src, (size_t) LE * 8) == cudaSuccess &&
                    cudaMemset(d->stage_src, 0, (size_t) LE * 8) == cudaSuccess &&

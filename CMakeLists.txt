@@ -237,6 +237,10 @@ if(BUILD_TESTING)
   add_executable(adapter_builtin_test tests/model/adapter_builtin_test.cpp)
   target_link_libraries(adapter_builtin_test PRIVATE models)
   halo_gpu_test(NAME adapter_builtin_test COMMAND adapter_builtin_test)
+  # the batch window's staged share: the link floor, the pool rate and the slot cap
+  add_executable(stage_rates_test tests/models/qwen4exp/stage_rates_test.cpp)
+  target_include_directories(stage_rates_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME stage_rates_test COMMAND stage_rates_test)
   # shared code must not include a model; models must not include each other
   # a check of the tree's text, in bash and python3: Linux's run covers it for every platform
     add_test(NAME model_layering COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_layering.sh)
