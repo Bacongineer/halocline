@@ -7,19 +7,11 @@ get_filename_component(HALO_CMAKE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 # Warnings live on an INTERFACE target the project's own C++ code links, NOT in add_compile_options: applied
 # globally they would also hit the extracted ggml C and CUDA sources, whose warnings are not this project's to fix.
 # The flags are guarded by COMPILE_LANGUAGE:CXX so nvcc never receives them as inputs, and by the compiler id:
-# MSVC reads -Wall/-Wextra as /Wall and the invalid /Wextra, so it takes its own spellings. The sources are UTF-8,
-# which MSVC only assumes when told (the Windows SDK's headers are not), hence /utf-8 for both languages.
 add_library(warnings INTERFACE)
-target_compile_options(warnings INTERFACE
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/W4>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/utf-8>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wall>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wextra>
-  $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=/utf-8>)
+target_compile_options(warnings INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-Wextra>)
 if(WERROR)
   target_compile_options(warnings INTERFACE
-    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/WX>
-    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Werror>
+    $<$<COMPILE_LANGUAGE:CXX>:-Werror>
     $<$<COMPILE_LANGUAGE:CUDA>:SHELL:--Werror all-warnings>)
 endif()
 
@@ -32,6 +24,10 @@ add_library(platform STATIC
   ${HALO_CMAKE_ROOT}/src/platform/mapped_file.cpp ${HALO_CMAKE_ROOT}/src/platform/cpu.cpp
   ${HALO_CMAKE_ROOT}/src/platform/system.cpp ${HALO_CMAKE_ROOT}/src/platform/dynlib.cpp)
 target_include_directories(platform PUBLIC ${HALO_CMAKE_ROOT}/include)
+# install_root() falls back to this for a binary run from the build tree (an installed one finds lib/halocline)
+if(NOT HALO_PORTABLE)
+  target_compile_definitions(platform PRIVATE HALO_SOURCE_DIR="${HALO_CMAKE_ROOT}")
+endif()
 # dlopen (DynLib) lives in libdl before glibc 2.34
 target_link_libraries(platform PUBLIC warnings ${CMAKE_DL_LIBS})
 
@@ -42,9 +38,9 @@ add_library(model_file STATIC ${HALO_CMAKE_ROOT}/src/core/model_file.cpp)
 target_include_directories(model_file PUBLIC ${HALO_CMAKE_ROOT}/include)
 target_link_libraries(model_file PUBLIC platform warnings)
 
-# The executables a release ships go to <source>/bin for every generator. A plain RUNTIME_OUTPUT_DIRECTORY gets a
-# per-configuration subdirectory (bin/Release) from the multi-config generators (Visual Studio, Ninja Multi-Config),
-# and the engine finds data/ and its sibling programs relative to bin/; the generator expression stops that.
+# The executables a release ships go to <build>/bin for every generator (`cmake --install` puts them in <prefix>/bin).
+# A plain RUNTIME_OUTPUT_DIRECTORY gets a per-configuration subdirectory (bin/Release) from the multi-config generators,
+# and the engine finds its sibling programs beside itself; the generator expression stops that.
 function(halo_ship_to_bin target)
-  set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${HALO_CMAKE_ROOT}/bin>")
+  set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
 endfunction()

@@ -1,6 +1,6 @@
 # Running the server
 
-Settings: [configuration](configuration/index.md). Diagnostic flags: `bin/halocline --help`. Several models: [models and the router](configuration/models.md); several releases (branches) behind one page and port: [the console](console.md).
+Settings: [configuration](configuration/index.md). Diagnostic flags: `halocline --help`. Several models: one server each, behind the [console](console.md); several releases (branches) behind one page and port: [the console](console.md).
 
 ## Start-up
 
@@ -123,7 +123,7 @@ reads the projector in place from the model file's `vision/mmproj` section.
 | Mode | Encoder runs | VRAM cost |
 | --- | --- | --- |
 | `off` | none | none |
-| GPU number | sidecar `bin/halocline-vision` on that card | about 2.2 GiB while it runs |
+| GPU number | sidecar `halocline-vision` on that card | about 2.2 GiB while it runs |
 | `dynamic` | inside the engine, on the main card | none at rest (the encoder waits in host RAM); the dense path borrows the prompt workspace for each picture |
 | `cpu` | sidecar on the CPU | none, and slow |
 

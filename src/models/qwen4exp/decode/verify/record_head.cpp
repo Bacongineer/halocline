@@ -44,13 +44,7 @@ bool Verifier::WindowRecorder::head() {
                 a.inject_out = v_.head_inj_;
                 a.mixed = v_.head_mixed_ + t * N;
             }
-            if (dec_hc) {
-                HcFusedArgs h;
-                h.T = T; h.R = Rt(0); h.R_out = Rt(0); h.apply = true; h.bo_prev = v_.bo_; h.inj_prev = v_.inj2_;
-                h.w_norm = (const float*) hn->data; h.w_down = (const uint16_t*) hd->data; h.w_up = (const uint16_t*) hu->data;
-                h.eps = EPS; h.lo = v_.lo_; h.rs = v_.rs_; h.mixed = v_.head_mixed_; h.xn = v_.xn_;
-                hc_fused_read(h, cs);
-            } else if (!v_.prof_on_ && !v_.batch_rec_ && !ple_open && !lz_open && !l2a_open && hc_read_ada_supported(fa, T)) {
+            if (!v_.prof_on_ && !v_.batch_rec_ && !ple_open && !lz_open && !l2a_open && hc_read_ada_supported(fa, T)) {
                 hc_read_ada(fa, T, cs);
             } else {
                 fused_gr_read_multi(fa, T, v_.xn_, cs);

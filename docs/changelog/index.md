@@ -1,13 +1,14 @@
-> [!WARNING]
-> Basalt's changelog, kept from the snapshot with the names changed. It records Basalt's releases, not Halocline's.
-> Halocline's own history starts at 0.1.0 and lives in the commit log and `gates/`.
+> [!NOTE]
+> 0.5.0 is Halocline's first release. The entries from 0.4.1 down are Basalt's, kept from the snapshot with the names
+> changed: they record Basalt's releases, not Halocline's.
 
 # Changelog
 
-Releases, newest first. Versions are 0.x: a minor release adds a model or another large change; a patch release brings fixes and smaller features, and can rename or remove a flag (a removed or renamed flag breaks a config, as Basalt keeps no shims, so each entry's Upgrading section lists them). Each release is an annotated tag `vX.Y.Z` with a GitHub Release carrying its entry. From 0.3.2 each release also carries Linux and Windows x64 archives ([platforms](../platforms.md#release-archives)); or build from source ([building](../building.md)).
+Releases, newest first. Versions are 0.x: a minor release adds a model or another large change; a patch release brings fixes and smaller features, and can rename or remove a flag (a removed or renamed flag breaks a config, as Basalt keeps no shims, so each entry's Upgrading section lists them). Each release is an annotated tag `vX.Y.Z` with a GitHub Release carrying its entry. From 0.5.0 each release carries a Linux x64 archive laid out as an install prefix, with its SHA-256; or build from source ([building](../building.md)).
 
 | Release | Date | Summary |
 | --- | --- | --- |
+| [0.5.0](0.5.0.md) | 2026-12-05 | Halocline's first release: `halocline` as an installed program, Qwen4-35B-A3B on UD-Q6_K_XL, the thinking-loop line guard, the last sm_90+ code and the in-engine router removed, WSL2 for Windows. |
 | [0.4.1](0.4.1.md) | 2026-11-16 | Qwen3.8-27B on two cards (prompt line, layer split), YaRN past 262,144 and K/V streaming; Flash-Next's RAM plan leaves room again on 64 GB boxes; `--parallel` prompts tokenized in the engine; DeepSeek tiers on up to four cards. |
 | [0.4.0](0.4.0.md) | 2026-11-14 | Qwen3.8-27B, the first dense model: QUASAR's NVFP4 checkpoint with an FP8 head, the DFlash 2 drafter in windows of up to 16 with exact speculative sampling, batched slots; one checkpoint transfer for every model. |
 | [0.3.3](0.3.3.md) | 2026-11-12 | Answer now, logprobs, documents and video in messages, session-affinity slots, faster Flash-Next long prompts on one card, a DeepSeek NVFP4 pack, a container image, `--no-answer-room` becomes `--answer-room 0`. |

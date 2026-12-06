@@ -12,7 +12,6 @@
 #include "halo/kernels/elementwise.hpp"
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
 #include "halo/models/qwen4exp/kernels/mid_chain.hpp"
-#include "halo/models/qwen4exp/kernels/hc_fused.hpp"
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
 #include "halo/models/qwen4exp/kernels/cvec.hpp"
 #include "halo/kernels/gdn_window.hpp"
@@ -119,95 +118,22 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         fused_gr_read_multi(fa, n, v_.xn_, cs, v_.prof_on_ ? v_.prof_ : nullptr,
                             (int) (l * kProfPer + (half == 0 ? 27 : 30)));
     };
-    auto hc_args = [&](int half, bool apply, float* inj_prev, float* inj_out) {
-        HcFusedArgs h;
-        h.T = n; h.R = Rt(0); h.R_out = Rt(0); h.apply = apply;
-        h.bo_prev = v_.bo_; h.inj_prev = inj_prev;
-        h.w_norm = (const float*) wn[half]->data; h.w_down = (const uint16_t*) wd[half]->data;
-        h.w_up = (const uint16_t*) wu[half]->data; h.w_inject = (const uint16_t*) wi[half]->data;
-        h.eps = EPS; h.lo = v_.lo_; h.rs = v_.rs_; h.inject_out = inj_out;
-        h.mixed = v_.mixed_; h.xn = v_.xn_;
-        return h;
-    };
-    const bool read_q8 = dec_hc && hc_fused_q8_rows_ok();
+    // the hc read writes no q8_1 rows on sm_89 (only the removed sm_120 read did)
+    constexpr bool read_q8 = false;
     const WeightRef* w_router = v.get("ffn_gate_inp.weight");
     const bool router_multi = w_router != nullptr && NE == 512 && K == 10;
-    // a GDN layer's middle as one persistent kernel (mid_chain.hpp) between the layer's two hc reads: the qkv + z pair,
-    // the recurrence and the output projection, bitwise the kernels it replaces
-    bool mid_ok = false;
-    MidChainArgs ma;
-    if (dec_hc && read_q8 && router_multi && !is_qsa_layer(g, l) && !v_.prof_on_ && !v_.batch_rec_ &&
-        n <= v_.mid_max_t_ && N == 2560 && dec_gdnf_mode() != 0 && (dense_tc_mask() & 4)) {
-        const WeightRef *wqkv = v.get("attn_qkv.weight"), *wg = v.get("attn_gate.weight"),
-                        *wout = v.get("ssm_out.weight"), *wa = v.get("ssm_alpha.weight"),
-                        *wb = v.get("ssm_beta.weight"), *wc = v.get("ssm_conv1d.weight"),
-                        *wnm = v.get("ssm_norm.weight"), *wdt = v.get("ssm_dt.bias"), *wsa = v.get("ssm_a");
-        if (wqkv && wg && wout && wa && wb && wc && wnm && wdt && wsa && wqkv->native_data && wg->native_data &&
-            wout->native_data && dense_tc_pair_supported(wqkv->native_type, wg->native_type, (int) N) &&
-            dense_tc_supported(wout->native_type, (int) ZV) &&
-            dense_tc_type_on(wout->native_type)) {
-            const int64_t gi = gdn_idx[(size_t) l];
-            ma.T = n;
-            ma.xq = v_.xq_;
-            ma.wq = wqkv->native_data; ma.wz = wg->native_data; ma.wo = wout->native_data;
-            ma.type_q = wqkv->native_type; ma.type_z = wg->native_type; ma.type_o = wout->native_type;
-            DecRecArgs& ra = ma.rec;
-            ra.state = ss.gdn_state + (size_t) (gi - ss.gdn_ord0) * gdn_floats;
-            ra.qkv = v_.qkv_L_ + (size_t) gi * MT * C; ra.conv_w = (const float*) wc->data; ra.x = v_.mixed_;
-            ra.w_alpha = (const uint16_t*) wa->data; ra.w_beta = (const uint16_t*) wb->data;
-            ra.dt = (const float*) wdt->data; ra.ssm_a = (const float*) wsa->data; ra.z = v_.z_;
-            ra.gamma = (const float*) wnm->data; ra.h = v_.h_L_ + (size_t) gi * MT * C;
-            ra.gate = v_.gate_L_ + (size_t) gi * MT * HV; ra.beta = v_.beta_L_ + (size_t) gi * MT * HV; ra.yq = v_.xq_;
-            ra.C = (int) C; ra.n_embd = (int) N; ra.h_k = (int) HK; ra.h_v = (int) HV; ra.eps = EPS;
-            ma.bo = v_.bo_;
-            mid_ok = mid_chain_supported(ma);
-        }
-    }
     {
-        // the read's first kernel follows a combine, copy or wait: a plain launch, except after the device-planned
-        // tail's combine kernel (PDL2)
-        const bool after_kernel = pdl && dm && dec_hc && l > v_.lb_ && !(l == 1 && ple_on);
-        PdlScope ps(pdl, !after_kernel);
-        if (dec_hc) {
-            HcFusedArgs h = hc_args(0, pending, v_.inj2_, v_.inj_);
-            if (read_q8) h.xq = v_.xq_;
-            // the GDN qkv+z pair kernel follows (dense_tc_pair_mask & 16): its blocks start on the SMs the read leaves
-            h.next_early = mid_ok || (read_q8 && (kernels::dense_tc_pair_mask() & 16) &&
-                           !is_qsa_layer(g, l) && N == 2560 && n <= kVerifyMaxT &&
-                           dec_gdnf_mode() != 0);
-            // a QSA layer's query projection follows (qsaf_wide path): its blocks start with the read
-            if (read_q8 && is_qsa_layer(g, l) && N == 2560 && n <= kVerifyMaxT) {
-                const QsaState& st0 = ss.qsa_states[qsa_idx[(size_t) l]];
-                h.next_early = st0.kv_int8 && !st0.kv_rot && !st0.kv_hybrid && !st0.kv_q4 &&
-                               qsa_dec_fused_supported(s) &&
-                               v_.qs_[0] != nullptr;
-            }
-            h.pf[0] = wn[1]->data; h.pf_bytes[0] = (size_t) HC * N * sizeof(float);
-            hc_fused_read(h, cs);
-        } else {
-            gr_read_group(0, pending, v_.inj2_, v_.inj_);
-        }
+        PdlScope ps(pdl, true);
+        gr_read_group(0, pending, v_.inj2_, v_.inj_);
     }
     stamp(l, 1);
     if (lazy_layer(l)) {   // the layer's commit, forked in the previous post
         cudaStreamWaitEvent(cs, v_.lz_join_, 0);
         lz_open = false;
     }
-    if (mid_ok && (ple_open || lz_open)) {   // the mid chain needs every SM: no side branch may run beside it
-        err = "verify layer " + std::to_string(l) + ": the mid chain was recorded beside an open side branch";
-        return false;
-    }
-    if (mid_ok) {
-        // the first read's dependent: its first pair tiles are already issued by the time the read ends (PDL)
-        PdlScope ps(pdl, mid_ord == 0);
-        ma.ord = mid_ord++;
-        mid_chain(ma, cs);
-    }
     float* xm = v_.mixed_;
     try {
-        if (mid_ok) {
-            // the middle ran in the mid chain
-        } else if (!is_qsa_layer(g, l)) {
+        if (!is_qsa_layer(g, l)) {
             if (!gdn(l, v, read_q8)) return false;
         } else {
             if (!qsa(l, v, read_q8)) return false;
@@ -225,44 +151,12 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     // the ring on its own stream, forked after the router, joined where the side branch is
     const bool pk_ring = dm && sh_fork && sh_stream == v_.sh_hi_ && v_.ring_hi_ != nullptr;
     ring_fork = pk_ring;
-    // the read writes the q8_1 rows, post's gate/up launch plans CUDA0's share
+    // the glue ring and the shared expert's read-side rows came only from the removed sm_120 read
     glue_on = false;
-    if (pk_ring && v_.dm_->ptab0 != nullptr && dec_hc && router_multi && hc_fused_q8_rows_ok()) {
-        const auto& f = halo::kernels::cpu::expert_layout().fmt[(size_t) l];
-        glue_on = v_.dm_->vram < 0 && dec_moe_glue_ok(native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type));
-        if (!glue_on) note_fallback("glue off for the layer's experts", f.gu_type, f.d_type);
-    }
-    // the read's router items also dot the shared expert's gate input and write its q8_1 rows: its side branch is
-    // its three projections (gate and up side by side), and post's combine applies the gate
-    const WeightRef* w_gi = v.get("ffn_gate_inp_shexp.weight");
-    sh_read = glue_on && w_gi != nullptr && w_gi->bytes == (uint64_t) N * 2 && ((uintptr_t) w_gi->data & 15u) == 0;
+    sh_read = false;
     {
         PdlScope ps(pdl);   // after the out projection's kernel
-        if (dec_hc) {
-            HcFusedArgs h = hc_args(1, true, v_.inj_, v_.inj2_);
-            if (router_multi) {
-                h.w_router = (const uint16_t*) w_router->data;
-                h.logits = v_.logits_; h.ids = v_.ids_; h.weights = v_.w_;
-                if (glue_on) {   // the ring's block starts with the read and follows its counts
-                    h.xq = v_.nat_xq_;
-                    h.pub_ctr = v_.dm_->pub + 4 * (l - v_.lb_);
-                    h.next_early = true;
-                }
-                if (sh_read) {
-                    h.w_gate_sh = (const uint16_t*) w_gi->data;
-                    h.gate_sh = v_.sh_g_;
-                    h.xq_sh = v_.sh_xq_;
-                }
-                routed = true;
-            }
-            const WeightRef* next_norm = nullptr;
-            if (l + 1 < g.n_layers) next_norm = LayerView(wt, l + 1).get("hc_attn_norm.weight");
-            else next_norm = wt.find("output_hc_norm.weight");
-            if (next_norm != nullptr) { h.pf[0] = next_norm->data; h.pf_bytes[0] = (size_t) HC * N * sizeof(float); }
-            hc_fused_read(h, cs);
-        } else {
-            gr_read_group(1, true, v_.inj_, v_.inj2_);
-        }
+        gr_read_group(1, true, v_.inj_, v_.inj2_);
     }
     if (sh_fork) {
         cudaEventRecord(v_.ev_fork_, cs);
@@ -316,12 +210,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             ra.stage_k = v_.dm_->stage_k;
         }
         PdlScope pr(false);   // after the router's kernel: a plain launch
-        if (glue_on) {   // the ring's work inside post's gate/up launch, released by the read's counts
-            glue_ring = ra;
-            glue_ring.mode = 2; glue_ring.kinds = true;
-            glue_ring.pub_ctr = v_.dm_->pub + 4 * r; glue_ring.pub_target = hc_fused_pub_arrivals();
-            ring_fork = false;
-        } else if (pk_ring) {   // the ring beside, CUDA0's plan and rows here
+        if (pk_ring) {   // the ring beside, CUDA0's plan and rows here
             cudaEventRecord(v_.ev_ring_, cs);
             cudaStreamWaitEvent(v_.ring_hi_, v_.ev_ring_, 0);
             DmRouteArgs rp = ra;

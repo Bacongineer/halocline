@@ -42,3 +42,12 @@ python3 tools/draft_vocab/make_draft_vocab.py \
 Needs `regex` (in `requirements.txt`) and `numpy` for the pack's tokenizer. The ranking is the N most frequent ids,
 ties to the lower id, with the pack's `tokenizer.ggml.*_token_id` control tokens always in. The file's ids are sorted
 ascending; the engine refuses any other order, a duplicate, an empty file or an id outside the vocabulary by name.
+
+## Qwen4-35B-A3B (2026-12-05)
+
+`qwen4-35b-a3b-wikitext103-src-n32768.bin` (98.76% of the corpus's 11.7 M token occurrences) and `-n65536.bin`
+(100.00%; the corpus writes 63,754 distinct ids), cut the same way from the A3B pack's own tokenizer (UD-Q6_K_XL pack,
+same 248,320 ids; the rankings differ from the 27B's in a few places). The A3B pack was converted without a draft
+vocabulary, so its drafter scored the whole 248,320-row head every draft step; qwen4exp now takes `--draft-vocab FILE`
+in place of the pack's own subset. The 40 MB corpus was cut again with `tools/depth_kld/depth_kld.py prepare --bytes
+40000000` and has the sha256 above.

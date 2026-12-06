@@ -22,32 +22,19 @@
 namespace halo::kernels {
 
 bool dense_tc_supported(int ggml_type, int n_in) noexcept;
-/// The same for this call's shape and weights: IQ3_S only where each 16-row tile takes a block
-/// of its own (dense_tc.cu's one-tile path).
+/// The same for this call's shape and weights (IQ3_S is not taken: its one-tile path needed bulk copies, sm_90).
 bool dense_tc_supported(int ggml_type, int n_in, int n_out, const void* weights) noexcept;
 
 void dense_tc(int ggml_type, const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
               void* stream);
 
-/// Two projections of one input in one launch (whole 16-row tiles, the first matrix's then the second's; types as
-/// above plus IQ3_S): each output is bitwise the same for every ncols and column.
-bool dense_tc_pair_supported(int type0, int type1, int n_in) noexcept;
-void dense_tc_pair(int type0, const void* w0, float* y0, int n_out0, int type1, const void* w1, float* y1, int n_out1,
-                   const void* x_q8_1, int n_in, int ncols, void* stream);
-
-/// The pair's options (bits): 2 each warp's x fragments in registers across its tiles (n_in <= 3072; the same sums),
-/// 4 two warp-sum buffers where one block per SM, 16 the hc read before the GDN qkv+z pair lets the pair in at its
-/// start, so the pair's blocks stage their first tiles on the SMs the read leaves.
-int dense_tc_pair_mask();
-
-/// The 16-byte aligned `bytes` at w into L2 (bulk prefetches), as a kernel on the stream that lets the next kernel in
-/// at once and ends after the kernel before it.
+/// The 16-byte aligned `bytes` at w into L2 (Ada's prefetch.global.L2), on the stream; `--exp draft_pf` picks the form.
 void dense_tc_l2_prefetch(const void* w, std::size_t bytes, void* stream);
 
 /// Which verify projections take dense_tc for every window width (bits): 1 GDN qkv, 2 GDN z, 4 GDN out, 8 QSA q,
 /// 16 QSA out, 32 QSA k/v.
 int dense_tc_mask();
-/// The weight types dense_tc takes: Q4_K, Q5_K, Q6_K, IQ4_XS, IQ3_S, Q3_K, Q2_0, Q8_0.
+/// The weight types dense_tc takes: Q4_K, Q5_K, Q6_K, IQ4_XS, Q3_K, Q2_0, Q8_0 (IQ3_S is refused by dense_tc_supported).
 bool dense_tc_type_on(int ggml_type) noexcept;
 
 }  // namespace halo::kernels

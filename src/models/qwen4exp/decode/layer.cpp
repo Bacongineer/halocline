@@ -1,5 +1,6 @@
 
 // src/models/qwen4exp/decode/layer.cpp - the GDN layer, composed.  See the header for the operation order and its traps.
+#include "halo/kernels/bf16_proj.hpp"
 #include "halo/models/qwen4exp/decode/layer.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/models/qwen4exp/decode/kv_arena.hpp"
@@ -104,6 +105,11 @@ bool gemv_quantized(const WeightRef& w, const Planes& p, const halo::kernels::SF
             return false;
         }
         try {
+            // a BF16 matrix (UD-Q8_K_XL) takes the fp32 x (bf16_proj); it leaves the shared q8_1 scratch as it was
+            if (w.native_type == 30) {
+                bf16_proj((const uint16_t*) w.native_data, x_f32, y, (int) n_in, (int) n_out, 1, stream);
+                return true;
+            }
             // a caller whose previous native projection quantized the SAME x into the shared scratch, with no native
             // projection in between, passes x_q8_1_ready and the quantize is skipped.
             if (!x_q8_1_ready) native_quantize_q8_1(x_f32, w.native_q8_1, (int) n_in, 1, stream);

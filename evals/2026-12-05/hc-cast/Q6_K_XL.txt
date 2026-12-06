@@ -1,0 +1,21 @@
+tensor type rows cols  rel(gguf,bf16)  rel(hc8(gguf),bf16)  rel(hc8(gguf),gguf)  rel(hc8(bf16),bf16)
+blk.0.hc_attn_down_inject.weight Q8_0 260 8192 0.007126 0.007126 0.000000 0.007123
+blk.0.hc_attn_up.weight Q8_0 8192 256 0.007252 0.007252 0.000000 0.007250
+blk.0.hc_ffn_down_inject.weight Q8_0 260 8192 0.007165 0.007165 0.000000 0.007162
+blk.0.hc_ffn_up.weight Q8_0 8192 256 0.007294 0.007294 0.000000 0.007292
+blk.1.hc_attn_down_inject.weight Q8_0 260 8192 0.007342 0.007342 0.000000 0.007340
+blk.1.hc_attn_up.weight Q8_0 8192 256 0.006756 0.006756 0.000000 0.006753
+blk.10.hc_attn_down_inject.weight Q8_0 260 8192 0.005965 0.005965 0.000000 0.005962
+blk.20.hc_attn_down_inject.weight Q8_0 260 8192 0.006160 0.006160 0.000000 0.006157
+blk.30.hc_attn_down_inject.weight Q8_0 260 8192 0.006210 0.006210 0.000000 0.006207
+blk.40.hc_attn_down_inject.weight Q8_0 260 8192 0.006811 0.006811 0.000000 0.006808
+
+mean over layers:
+Q8_0 hc_attn_down_inject.weight          n= 41  gguf 0.006214  engine(hc8 of gguf) 0.006214  hc8-vs-gguf 0.000000  hc8-of-bf16 0.006211  added +0.0%
+Q8_0 hc_attn_up.weight                   n= 41  gguf 0.006968  engine(hc8 of gguf) 0.006968  hc8-vs-gguf 0.000000  hc8-of-bf16 0.006965  added +0.0%
+Q8_0 hc_ffn_down_inject.weight           n= 41  gguf 0.006291  engine(hc8 of gguf) 0.006291  hc8-vs-gguf 0.000000  hc8-of-bf16 0.006288  added +0.0%
+Q8_0 hc_ffn_up.weight                    n= 41  gguf 0.006777  engine(hc8 of gguf) 0.006777  hc8-vs-gguf 0.000000  hc8-of-bf16 0.006774  added +0.0%
+Q8_0 nextn.hc_head_down.weight           n=  1  gguf 0.006970  engine(hc8 of gguf) 0.006970  hc8-vs-gguf 0.000000  hc8-of-bf16 0.006967  added +0.0%
+Q8_0 nextn.hc_head_up.weight             n=  1  gguf 0.008088  engine(hc8 of gguf) 0.008088  hc8-vs-gguf 0.000000  hc8-of-bf16 0.008086  added +0.0%
+Q8_0 output_hc_down.weight               n=  1  gguf 0.007152  engine(hc8 of gguf) 0.007152  hc8-vs-gguf 0.000000  hc8-of-bf16 0.007150  added +0.0%
+Q8_0 output_hc_up.weight                 n=  1  gguf 0.007707  engine(hc8 of gguf) 0.007707  hc8-vs-gguf 0.000000  hc8-of-bf16 0.007705  added +0.0%

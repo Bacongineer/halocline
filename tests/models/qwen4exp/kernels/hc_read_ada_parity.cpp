@@ -4,7 +4,9 @@
 // grid and smaller ones.  Then the time per read in a graph of 48 reads, hot (one set of matrices) and cold (distinct
 // sets over more than L2 holds), next to the three kernels; then the kernel's phase times.
 //
-//     build/hc_read_ada_parity [iters] [--bench-only]
+//     build/hc_read_ada_parity [iters] [--bench-only] [--a3b]
+//
+// --a3b: the Qwen4-35B-A3B widths (n_embd 2048, rank 256) instead of Flash-Next's (2560, 320).
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
 #include "halo/models/qwen4exp/kernels/hc_fused.hpp"
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
@@ -24,7 +26,8 @@
 namespace K = halo::kernels;
 
 namespace {
-constexpr int N = 2560, HC = 4, D = N * HC, LR = 320, TM = K::kFusedGrMaxT;
+constexpr int HC = 4, TM = K::kFusedGrMaxT;
+int N = 2560, D = N * HC, LR = 320;   // Flash-Next; --a3b: 2048, 256
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_) { std::printf("CUDA %s @%d\n", cudaGetErrorString(e_), __LINE__); std::exit(1); } } while (0)
 
@@ -87,7 +90,13 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const int iters = argc > 1 ? std::atoi(argv[1]) : 3;
     bool bench_only = false;
-    for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--bench-only") == 0) bench_only = true;
+    bool a3b = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--bench-only") == 0) bench_only = true;
+        if (std::strcmp(argv[i], "--a3b") == 0) a3b = true;
+    }
+    if (a3b) { N = 2048; LR = 256; D = N * HC; }
+    std::printf("hc_read_ada_parity: n_embd %d, rank %d\n", N, LR);
     int dev = 0, major = 0, minor = 0, sms = 0;
     CK(cudaGetDevice(&dev));
     CK(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev));
@@ -114,7 +123,7 @@ int main(int argc, char** argv) {
     const Set hot = make_set(rng);
     for (int T = 1; T <= TM; ++T) {
         int smem = 0;
-        const int occ = K::hc_read_ada_occupancy(T, &smem);
+        const int occ = K::hc_read_ada_occupancy(T, &smem, a3b);
         std::printf("T=%d: %d CTA(s) per SM at %d bytes of shared memory\n", T, occ, smem);
     }
     struct Out { const char* name; float* p; size_t per_row; };

@@ -10,7 +10,7 @@ build refuses any `CMAKE_CUDA_ARCHITECTURES` except 89.
 | CUDA, Python | 13.0 or newer, 3.10+ |
 | Driver | 615 branch or newer (615.78.08 and CUDA 13.4 on the reference machine) |
 
-## Build
+## Build and install
 
 `BUILD_TESTING` is off by default, so give it when you want the suites:
 
@@ -18,33 +18,19 @@ build refuses any `CMAKE_CUDA_ARCHITECTURES` except 89.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON
 ninja -C build
 ctest --test-dir build -L cpu -j 16 --output-on-failure
+cmake --install build --prefix ~/.local      # halocline on PATH: building.md, "Installing"
 ```
 
-`bin/halocline` (with a `halo` symlink), `bin/halocline-bench`, `bin/halocline-probe` and `bin/halocline-vision` land
-in `bin/`. `ctest -L gpu` runs the kernel suite and needs the card to itself; [`docs/testing.md`](testing.md) lists
-what each suite covers.
+`halocline`, `halocline-bench`, `halocline-probe` and `halocline-vision` land in `build/bin/`. `ctest -L gpu` runs the
+kernel suite and needs the card to itself; [`docs/testing.md`](testing.md) lists what each suite covers.
 
-## Container image
+## Windows: WSL2
 
-`Dockerfile` builds the engine, the server and the server's venv into one image on a CUDA 13 base: the release tree,
-with the venv already installed. Building needs no GPU; the image is compiled for sm_89, the CMake default.
-
-```sh
-docker build -t halo .
-docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all \
-    -v "$PWD/appdata/halo:/data" -v "$PWD/models:/models" -p 8080:8080 halo
-```
-
-`/data` holds `halo_config.json` (v2; `tools/migrations/config_v1_to_v2.py` converts an older file) and takes the
-server's folder per model under `~/.cache/halo`, where `HOME` points: its engine log and, when the conversation disk
-tier is on, that tier. A pack is read where it lies, so the packs go on `/models` and the config names them by their
-mount path (`/models/<pack>.halo`); paths in the config are relative to the config file. The entrypoint is
-`halocline serve --config /data/halo_config.json --host 0.0.0.0`, and arguments after the image name follow it
-(`--api-key KEY`). The served port is `server.port` (8080) and the mapped host port has to match it; `--gpu` picks the
-card the container sees.
-
-The container path is untested: no `halocline-bench` run and no KLD run has been measured inside the image, so every
-number in this repo describes native runs.
+Windows users run the Linux build inside WSL2 (Ubuntu 24.04 or newer, the NVIDIA Windows driver, the CUDA toolkit for
+WSL). It is the same binary with the same kernels, so the quality gates hold unchanged. Two things differ: the driver
+pages GPU memory under WSL2, so a few floors are higher (`--vram-reserve-mib` is at least 256 MiB, and the pinned host
+budget is smaller), and a pack read from `/mnt/c` crosses the 9P bridge, so keep packs on the WSL2 filesystem. A WSL2
+bench row is its own machine row. There is no native Windows build.
 
 ## Platform code
 
@@ -53,10 +39,8 @@ OS code lives only in `src/platform/` and `include/halo/platform/`. Anywhere els
 fork/exec/pipe, dlopen, /proc or /sys reads); `tools/check_platform_boundary.sh` enforces it against an allowlist that
 may only shrink.
 
-The seams have one implementation each, Linux. The Windows bodies were carried from Basalt v0.4.1 (`d3b75742`) and
-removed in `575a92c0`. What remains is `src/platform/halo.exe.manifest` and an empty `halo_embed_manifest()` in
-`CMakeLists.txt`, which change nothing on Linux. Halocline does not build or test on Windows; the README lists the
-leftover Windows and Docker files as open work.
+The seams have one implementation each, Linux (with the WSL2 differences above). The Windows bodies carried from
+Basalt v0.4.1 (`d3b75742`) were removed in `575a92c0`, the last of the native Windows build in 0.5.0.
 
 ## FFmpeg for video
 

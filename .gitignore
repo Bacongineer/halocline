@@ -2,7 +2,7 @@ build*/
 /bin/
 pack/
 *.log
-!logs/*.log
+/logs/
 *.nsys-rep
 *.ncu-rep
 __pycache__/

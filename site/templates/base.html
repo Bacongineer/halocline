@@ -36,6 +36,7 @@
       <a href="{{ page.prefix }}index.html#deep"{% if page.nav_current == "deep" %} aria-current="true"{% endif %}>Ledger</a>
       <a href="{{ page.prefix }}models/sparse.html"{% if page.nav_current == "sparse" %} aria-current="page"{% endif %}>Sparse</a>
       <a href="{{ page.prefix }}models/dense.html"{% if page.nav_current == "dense" %} aria-current="page"{% endif %}>Dense</a>
+      <a href="{{ page.prefix }}models/qwen4.html"{% if page.nav_current == "qwen4" %} aria-current="page"{% endif %}>{{ v('qwen4.word.family') }}</a>
     </nav>
   </header>
 
@@ -67,7 +68,7 @@
       </div>
       <div>
         <p class="foot-label">Read</p>
-        <p><a href="{{ repo_url }}/blob/main/SPECS.md">The reference machine</a><br><a href="{{ repo_url }}/blob/main/RESEARCH.md">The research notes</a><br><a href="{{ repo_url }}/blob/main/docs/testing.md">What the gates prove</a></p>
+        <p><a href="{{ repo_url }}/blob/main/docs/internal/SPECS.md">The reference machine</a><br><a href="{{ repo_url }}/blob/main/docs/internal/RESEARCH.md">The research notes</a><br><a href="{{ repo_url }}/blob/main/docs/testing.md">What the gates prove</a></p>
       </div>
       <div>
         <p class="foot-label">This page</p>

@@ -4,7 +4,7 @@
 // norm), gdn_ab_multi (alpha/beta gates), gdn_step_norm_multi (the recurrence and the gated RMS norm).  The q8_1 of
 // the output is native_quantize_q8_1's (a fast-math file), its two divisions written as the instruction it uses.
 //
-// A cluster of four blocks per value head; block `rank` owns state columns [32 rank, 32 rank + 32), thread
+// Four blocks per value head; block `rank` owns state columns [32 rank, 32 rank + 32), thread
 // (warp rg, lane c) the rows [32 rg, 32 rg + 32) of column 32 rank + c, as gdn_step_commit_kernel splits them.
 // Each column's sums are the reference's: four 32-row fmaf chains added in row-group order.  The head's RMS norm
 // adds the four warps' butterflies in rank order through distributed shared memory; rank 0 computes alpha, rank 1
@@ -26,14 +26,8 @@
 
 namespace cg = cooperative_groups;
 
-// Thread-block clusters (distributed shared memory, barrier.cluster) exist from compute capability 9.0.  Below it - the
-// 8.9 build, or any device pass for a compute capability under 9.0 - the cluster kernels trap and rec_block keeps only its
-// SPLIT form (no cluster), which the peer mixer item, dec_gdn_rec_split and dec_gdn_rec_seg_split run; the callers take
-// the unfused recurrence (dec_gdnf_mode() == 0) or the split forms on such a card.  HALO_ARCH_BELOW_SM90 is CMake's: a
-// build with no architecture of 9.0 or up.
-#if defined(HALO_ARCH_BELOW_SM90) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900)
-#define REC_NO_CLUSTER 1
-#endif
+// The recurrence runs as four blocks per value head with no thread-block cluster (sm_89 has none): the split form,
+// whose raw output dec_gdn_rec_norm turns into the gated norm and its q8_1.
 
 namespace halo::kernels {
 namespace {
@@ -177,18 +171,12 @@ __device__ __forceinline__ void rec_sync() {
     else __syncthreads();
 }
 
-// One block of a head's cluster.  `head` = the launch's value head (head_map), `rank` = its column group.  SPLIT: no cluster and no z; the
-// head's raw output goes to a.o for dec_gdn_rec_norm.  GIN (with SPLIT): the gates come computed, alpha of token t at
+// One of a head's four blocks.  `head` = the launch's value head (head_map), `rank` = its column group.  No z: the
+// head's raw output goes to a.o for dec_gdn_rec_norm.  GIN: the gates come computed, alpha of token t at
 // gin_a[t * h_v + gh] and beta at gin_b[t * h_v + gh] (dec_gdn_gates).
-#ifdef REC_NO_CLUSTER
-using RecCluster = void;   // no cluster_group below compute capability 9.0: only SPLIT blocks run, with nullptr
-#else
-using RecCluster = cg::cluster_group;
-#endif
-template<int MAXT, int NJ, bool SPLIT, bool SUB = false, bool GIN = false>
+template<int MAXT, int NJ, bool SUB = false, bool GIN = false>
 __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, int rank, RecSmem<NJ, rec_rows(MAXT)>& sm,
-                                          RecCluster* cluster, const float* gin_a = nullptr,
-                                          const float* gin_b = nullptr) {
+                                          const float* gin_a = nullptr, const float* gin_b = nullptr) {
     const int rg = threadIdx.x / 32, lane = threadIdx.x % 32, tid = threadIdx.x;
     stamp(a, 0);
     const int col = rank * 32 + lane;
@@ -220,52 +208,32 @@ __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, 
     asm volatile("cp.async.commit_group;" ::: "memory");
     const float dt = a.dt[gh], sa = a.ssm_a[gh], gam = a.gamma[col];
     stamp(a, 1);
-    if (a.early_trigger) pdl_launch_dependents();   // the out projection may stage its weights (griddepcontrol, 9.0+)
+    if (a.early_trigger) pdl_launch_dependents();   // a no-op on sm_89 (programmatic dependent launch needs 9.0)
     // alpha and beta read only the hc output and constants, both complete before this kernel can launch (its
     // predecessor passed its own wait on the hc read), so they are computed while the projections still run
     asm volatile("cp.async.wait_all;" ::: "memory");
     rec_sync<SUB>();
     if constexpr (GIN) {
-    } else if constexpr (SPLIT) {   // a token per warp
+    } else {   // a token per warp
         for (int t = rg; t < T; t += RG) {
             float al, be;
             ab_pair<NJ>(a, sm.wab, t, lane, dt, sa, al, be);
             if (lane == 0) { sm.g[t] = al; sm.b[t] = be; }
         }
-    } else {   // a token per warp of the cluster, written into every rank's shared memory once all four have started
-#ifdef REC_NO_CLUSTER
-        __trap();   // unreachable: a non-SPLIT block is never launched below compute capability 9.0
-#else
-        asm volatile("barrier.cluster.arrive.relaxed.aligned;" ::: "memory");
-        asm volatile("barrier.cluster.wait.aligned;" ::: "memory");
-        for (int t = rank * RG + rg; t < T; t += 4 * RG) {
-            float al, be;
-            ab_pair<NJ>(a, sm.wab, t, lane, dt, sa, al, be);
-            if (lane < 4) {
-                *cluster->map_shared_rank(&sm.g[t], lane) = al;
-                *cluster->map_shared_rank(&sm.b[t], lane) = be;
-            }
-        }
-        asm volatile("barrier.cluster.arrive.release.aligned;" ::: "memory");   // waited on before the gates are read
-#endif
     }
     pdl_wait();
-#ifndef REC_NO_CLUSTER
-    if constexpr (!SPLIT) asm volatile("barrier.cluster.wait.acquire.aligned;" ::: "memory");
-#endif
     if constexpr (GIN) {   // thread t's gates, read by thread t and, past the barriers below, the block
         if (tid < T) { sm.g[tid] = gin_a[(size_t) tid * a.h_v + gh]; sm.b[tid] = gin_b[(size_t) tid * a.h_v + gh]; }
     }
     stamp(a, 2);
 
     // ---- every load of the previous kernels' outputs, issued together
-    float xq[MAXT], xk[MAXT], xv[MAXT], zz[MAXT];
+    float xq[MAXT], xk[MAXT], xv[MAXT];
 #pragma unroll
     for (int t = 0; t < MAXT; ++t) {
         xq[t] = t < T ? a.qkv[(size_t) t * CL + lcq] : 0.0f;
         xk[t] = t < T ? a.qkv[(size_t) t * CL + lck] : 0.0f;
         xv[t] = t < T && rg == 1 ? a.qkv[(size_t) t * CL + lcv] : 0.0f;
-        zz[t] = t < T && rg == 0 && !SPLIT ? a.z[(size_t) t * value_dim + head * S + col] : 0.0f;
     }
     stamp(a, 3);
     if (a.qkv_out != nullptr) {   // the raw channels at the full layout, for the commit
@@ -322,7 +290,6 @@ __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, 
     stamp(a, 5);
 
     // ---- the recurrence: gdn_step_norm_multi_kernel's sums
-    float wsum_t = 0.0f;   // lane t of warp 0: this rank's sum of squares of token t
     for (int t = 0; t < T; ++t) {
         const float g = __expf(sm.g[t]);
         float kv = 0.0f;
@@ -343,21 +310,11 @@ __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, 
         if (rg == 0) {
             const float oc = (sm.red_o[0][lane] + sm.red_o[1][lane] + sm.red_o[2][lane] + sm.red_o[3][lane]) *
                              rsqrtf((float) S);
-            if (SPLIT) {
-                a.o[(size_t) t * value_dim + head * S + col] = oc;
-            } else {
-                const float sq_part = sq32(oc);
-                sm.oc[t][lane] = oc;
-                if (lane == t) wsum_t = sq_part;
-            }
+            a.o[(size_t) t * value_dim + head * S + col] = oc;
         }
     }
     stamp(a, 6);
-#ifdef REC_NO_CLUSTER
-    constexpr bool kStateOut = !GIN;   // below 9.0 dec_gdn_rec runs as the split form, which then leaves the state too
-#else
-    constexpr bool kStateOut = !SPLIT;
-#endif
+    constexpr bool kStateOut = !GIN;   // dec_gdn_rec runs as the split form, which leaves the state too
     if (kStateOut && a.state_out != nullptr) {   // every row kept: the commit's state and conv history, from registers
         float* ob = a.state_out + ((size_t) (rg * RPG) * a.h_v + gh) * S + col;
 #pragma unroll
@@ -380,58 +337,12 @@ __device__ __forceinline__ void rec_block(const DecRecArgs& a, int T, int head, 
             if (rg == 1) oh[cv * 3 + j] = last3(hv, xv, j);
         }
     }
-    if (SPLIT) return;
-    // every rank's sums of squares, pushed into every rank's shared memory (every rank has started: the gates' barrier)
-    // before one cluster barrier
-#ifdef REC_NO_CLUSTER
-    __trap();   // unreachable: a non-SPLIT block is never launched below compute capability 9.0
-#else
-    if (rg == 0) {
-#pragma unroll
-        for (int t0 = 0; t0 < MAXT; t0 += 8) {   // eight tokens a pass: lane 4 i + r sends token t0 + i to rank r
-            const int t = t0 + lane / 4, r = lane % 4;
-            const float v = __shfl_sync(0xffffffffu, wsum_t, t & 31);
-            if (t < T) *cluster->map_shared_rank(&sm.wsum[t][rank], r) = v;
-        }
-    }
-    cluster->sync();
-#endif
-    stamp(a, 7);
-
-    // ---- the gated RMS norm and the q8_1 of the output: one warp, one q8_1 block per token
-    if (rg == 0) {
-#pragma unroll
-        for (int t = 0; t < MAXT; ++t) {
-            if (t >= T) break;
-            const float ss = sm.wsum[t][0] + sm.wsum[t][1] + sm.wsum[t][2] + sm.wsum[t][3];
-            norm_q8(a, t, head, hm.nvl, rank, lane, sm.oc[t][lane], ss, gam, zz[t]);
-        }
-    }
-    stamp(a, 8);
-    stamp(a, 9);
-}
-
-#ifdef REC_NO_CLUSTER
-#define REC_CLUSTER_DIMS   // no cluster attribute below compute capability 9.0; the kernel traps if it is ever launched
-#else
-#define REC_CLUSTER_DIMS __cluster_dims__(4, 1, 1)
-#endif
-
-template<int MAXT, int NJ>
-__global__ void REC_CLUSTER_DIMS __launch_bounds__(S) rec_kernel(const DecRecArgs a, int T) {
-#ifdef REC_NO_CLUSTER
-    __trap();
-#else
-    __shared__ RecSmem<NJ, rec_rows(MAXT)> sm;
-    cg::cluster_group cl = cg::this_cluster();
-    rec_block<MAXT, NJ, false>(a, T, blockIdx.x / 4, blockIdx.x % 4, sm, &cl);
-#endif
 }
 
 template<int MAXT, int NJ>
 __global__ void __launch_bounds__(S) rec_split_kernel(const DecRecArgs a, int T) {
     __shared__ RecSmem<NJ, rec_rows(MAXT)> sm;
-    rec_block<MAXT, NJ, true>(a, T, blockIdx.x / 4, blockIdx.x % 4, sm, nullptr);
+    rec_block<MAXT, NJ>(a, T, blockIdx.x / 4, blockIdx.x % 4, sm);
 }
 
 // A segment's arguments: its state, its window rows and, with `dst`, its own sequence's rows
@@ -458,26 +369,9 @@ __device__ __forceinline__ DecRecArgs seg_args(const DecRecArgs& a0, const SegRo
     return a;
 }
 
-// rec_kernel over a segmented window: cluster row y is a window row, of which only a segment's first works, on the
-// segment's rows and state
-template<int MAXT, int NJ>
-__global__ void REC_CLUSTER_DIMS __launch_bounds__(S) rec_seg_kernel(const DecRecArgs a0, const SegRow* rows,
-                                                                     size_t state_off, const SegDst* dst,
-                                                                     size_t off_c, size_t off_hv) {
-#ifdef REC_NO_CLUSTER
-    __trap();
-#else
-    const SegRow r = rows[blockIdx.y];
-    if (r.j != 0) return;
-    __shared__ RecSmem<NJ, rec_rows(MAXT)> sm;
-    cg::cluster_group cl = cg::this_cluster();
-    rec_block<MAXT, NJ, false>(seg_args(a0, r, state_off, dst, off_c, off_hv), r.n, blockIdx.x / 4, blockIdx.x % 4, sm, &cl);
-#endif
-}
-
-// rec_split_kernel over a segmented window (rec_seg_kernel's rows), without clusters (a cluster launch keeps at most two
-// blocks on an SM whatever its size, too few for two segments' heads in one wave), the gates from dec_gdn_gates (every
-// block of a head computing them would read each row's activations four times)
+// rec_split_kernel over a segmented window: launch row y is a window row, of which only a segment's first works, on the
+// segment's rows and state; the gates come from dec_gdn_gates (every block of a head computing them would read each
+// row's activations four times)
 template<int MAXT, int NJ>
 __global__ void __launch_bounds__(S) rec_split_seg_kernel(const DecRecArgs a0, const SegRow* rows, size_t state_off,
                                                           const SegDst* dst, size_t off_c, size_t off_hv, const float* gates,
@@ -487,7 +381,7 @@ __global__ void __launch_bounds__(S) rec_split_seg_kernel(const DecRecArgs a0, c
     __shared__ RecSmem<NJ, rec_rows(MAXT)> sm;
     const DecRecArgs a = seg_args(a0, r, state_off, dst, off_c, off_hv);
     const float* ga = gates + (size_t) r.row0 * a.h_v;   // dec_gdn_gates' rows: alpha [n_tok][h_v], then beta
-    rec_block<MAXT, NJ, true, false, true>(a, r.n, blockIdx.x / 4, blockIdx.x % 4, sm, nullptr, ga, ga + (size_t) n_tok * a.h_v);
+    rec_block<MAXT, NJ, false, true>(a, r.n, blockIdx.x / 4, blockIdx.x % 4, sm, ga, ga + (size_t) n_tok * a.h_v);
 }
 
 // alpha and beta of every (row, value head) of a window, ab_pair's sums: a block a head, a warp a row
@@ -531,7 +425,8 @@ __global__ void __launch_bounds__(128) rec_norm_kernel(const DecRecArgs a, int T
 }  // namespace
 
 #ifndef FZ_DEV_ONLY   // host side: another translation unit (the mid chain) takes only the device code
-bool dec_gdn_rec_supported(int n_embd) { return n_embd == 2560 || n_embd == 5120; }
+// widths: 2048, 2560 and 5120 (the n_embd of each shipped shape)
+bool dec_gdn_rec_supported(int n_embd) { return n_embd == 2048 || n_embd == 2560 || n_embd == 5120; }
 
 // the kernel for a block width: NJ = n_embd / 256
 template<template<int, int> class K, class L>
@@ -539,14 +434,15 @@ static void by_width(int n_embd, int max_t, L launch) {
     if (n_embd == 5120) {
         if (max_t <= 2) launch(K<2, 20>::f); else if (max_t <= 4) launch(K<4, 20>::f); else if (max_t <= 8) launch(K<8, 20>::f);
         else launch(K<16, 20>::f);
+    } else if (n_embd == 2048) {
+        if (max_t <= 2) launch(K<2, 8>::f); else if (max_t <= 4) launch(K<4, 8>::f); else if (max_t <= 8) launch(K<8, 8>::f);
+        else launch(K<16, 8>::f);
     } else {
         if (max_t <= 2) launch(K<2, 10>::f); else if (max_t <= 4) launch(K<4, 10>::f); else if (max_t <= 8) launch(K<8, 10>::f);
         else launch(K<16, 10>::f);
     }
 }
-template<int MAXT, int NJ> struct RecK { static constexpr auto f = rec_kernel<MAXT, NJ>; };
 template<int MAXT, int NJ> struct SplitK { static constexpr auto f = rec_split_kernel<MAXT, NJ>; };
-template<int MAXT, int NJ> struct SegK { static constexpr auto f = rec_seg_kernel<MAXT, NJ>; };
 template<int MAXT, int NJ> struct SplitSegK { static constexpr auto f = rec_split_seg_kernel<MAXT, NJ>; };
 
 void dec_gdn_rec(const DecRecArgs& a, int n_tok, void* stream) {
@@ -555,43 +451,16 @@ void dec_gdn_rec(const DecRecArgs& a, int n_tok, void* stream) {
         halo::log::error("halo", "dec_gdn_rec: invalid arguments");
         std::exit(1);
     }
-    if (dec_gdnf_mode() == 0) {
-        // no thread-block clusters (8.9): the split kernel and the norm, the same bits (state_out too); the raw output
-        // goes to a.o, or else to a.y (each value read and then written by one thread)
-        DecRecArgs b = a;
-        if (b.o == nullptr) b.o = b.y;
-        if (b.o == nullptr) {
-            halo::log::error("halo", "dec_gdn_rec: below compute capability 9.0 the window needs a.o or a.y");
-            std::exit(1);
-        }
-        dec_gdn_rec_split(b, n_tok, stream);
-        dec_gdn_rec_norm(b, n_tok, stream);
-        return;
-    }
-    const dim3 grid((unsigned) (a.h_v * 4)), block(S);
-    const cudaStream_t s = (cudaStream_t) stream;
-    by_width<RecK>(a.n_embd, n_tok, [&](auto k) { launch_pdl(k, grid, block, 0, s, a, n_tok); });
-    const cudaError_t e = cudaGetLastError();
-    if (e != cudaSuccess) { halo::log::error("halo", "dec_gdn_rec: %s", cudaGetErrorString(e)); std::exit(1); }
-}
-
-void dec_gdn_rec_seg(const DecRecArgs& a, const SegRow* rows, size_t state_off, int n_rows, int max_n, void* stream,
-                     const SegDst* dst, size_t off_c, size_t off_hv) {
-    if (n_rows < 1 || max_n < 1 || max_n > kDecMaxT || !rows || !dec_gdn_rec_supported(a.n_embd) || a.h_k <= 0 ||
-        a.h_v % a.h_k != 0) {
-        halo::log::error("halo", "dec_gdn_rec_seg: invalid arguments");
+    // the split kernel and the norm (state_out too); the raw output goes to a.o, or else to a.y (each value read and
+    // then written by one thread)
+    DecRecArgs b = a;
+    if (b.o == nullptr) b.o = b.y;
+    if (b.o == nullptr) {
+        halo::log::error("halo", "dec_gdn_rec: the window needs a.o or a.y");
         std::exit(1);
     }
-    if (dec_gdnf_mode() == 0) {
-        halo::log::error("halo", "dec_gdn_rec_seg needs thread-block clusters (compute capability 9.0); "
-                                     "dec_gdn_rec_seg_split runs on any card");
-        std::exit(1);
-    }
-    const dim3 grid((unsigned) (a.h_v * 4), (unsigned) n_rows), block(S);
-    const cudaStream_t s = (cudaStream_t) stream;
-    by_width<SegK>(a.n_embd, max_n, [&](auto k) { launch_pdl(k, grid, block, 0, s, a, rows, state_off, dst, off_c, off_hv); });
-    const cudaError_t e = cudaGetLastError();
-    if (e != cudaSuccess) { halo::log::error("halo", "dec_gdn_rec_seg: %s", cudaGetErrorString(e)); std::exit(1); }
+    dec_gdn_rec_split(b, n_tok, stream);
+    dec_gdn_rec_norm(b, n_tok, stream);
 }
 
 void dec_gdn_gates(const DecRecArgs& a, int n_tok, float* gates, void* stream) {
@@ -602,6 +471,7 @@ void dec_gdn_gates(const DecRecArgs& a, int n_tok, float* gates, void* stream) {
     const dim3 grid((unsigned) a.h_v, (unsigned) ((n_tok + 3) / 4));
     const cudaStream_t s = (cudaStream_t) stream;
     if (a.n_embd == 5120) launch_pdl(gates_kernel<20>, grid, dim3(128), 0, s, a, n_tok, gates);
+    else if (a.n_embd == 2048) launch_pdl(gates_kernel<8>, grid, dim3(128), 0, s, a, n_tok, gates);
     else launch_pdl(gates_kernel<10>, grid, dim3(128), 0, s, a, n_tok, gates);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) { halo::log::error("halo", "dec_gdn_gates: %s", cudaGetErrorString(e)); std::exit(1); }
@@ -634,23 +504,6 @@ void dec_gdn_rec_split(const DecRecArgs& a, int n_tok, void* stream) {
     by_width<SplitK>(a.n_embd, n_tok, [&](auto k) { launch_pdl(k, grid, block, 0, s, a, n_tok); });
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) { halo::log::error("halo", "dec_gdn_rec_split: %s", cudaGetErrorString(e)); std::exit(1); }
-}
-
-int dec_gdnf_mode() {
-    static std::atomic<signed char> known[64];   // per device: 0 unknown, else 1 + the mode
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { (void) cudaGetLastError(); return 0; }
-    signed char k = known[dev].load(std::memory_order_acquire);
-    if (k == 0) {
-        int major = 0;
-        if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) {
-            (void) cudaGetLastError();
-            return 0;
-        }
-        k = (signed char) (1 + (major >= 9 ? 3 : 0));
-        known[dev].store(k, std::memory_order_release);
-    }
-    return k - 1;
 }
 
 void dec_gdn_rec_norm(const DecRecArgs& a, int n_tok, void* stream) {

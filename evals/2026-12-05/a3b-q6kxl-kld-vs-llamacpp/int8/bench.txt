@@ -1,0 +1,30 @@
+berth: waiting: next in line: waiting for halocline-kld [foreground, releasing] to free memory
+berth: granted halocline-kld-605
+halocline-bench: starting the engine for the quality gate
+halocline-bench: engine: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halocline-bench: loading 27.2 GiB: cuda0 0.0 / 2.6 GiB
+halocline-bench: loading cuda0 1.5 / 1.5 GiB done (1 s)
+halocline-bench: engine: warning: PLE table lock incomplete (mlock failed (raise ulimit -l)): touching its pages instead
+halocline-bench: loading ngram 20.3 / 20.3 GiB done (2 s)
+halocline-bench: loading cuda0 2.6 / 2.6 GiB done (4 s)
+halocline-bench: loading cuda0 18.0 / 21.8 GiB (82%)
+halocline-bench: loading cuda0 21.8 / 21.8 GiB done (16 s)
+halocline-bench: loading ram 5.4 / 5.5 GiB (99%)
+halocline-bench: loading ram 5.5 / 5.5 GiB done (10 s)
+halocline-bench: engine ready in 28 s
+  quality 10/100 chunks, 19 s
+  quality 20/100 chunks, 38 s
+  quality 30/100 chunks, 57 s
+  quality 40/100 chunks, 75 s
+  quality 50/100 chunks, 94 s
+  quality 60/100 chunks, 112 s
+  quality 70/100 chunks, 130 s
+  quality 80/100 chunks, 148 s
+  quality 90/100 chunks, 166 s
+  quality 100/100 chunks, 184 s
+
+quality gate: 100 chunks asked, T=3
+chunks 100  rows 25500
+PPL 7.5236 +/- 0.1268   base PPL 7.5257   ln(PPL/base) -0.00028
+KLD mean 0.02690  median 0.00907  p99 0.2899  max 2.4873
+same top-1 93.33%   mean |dlogp| of the base top-1 0.08102

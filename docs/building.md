@@ -6,12 +6,28 @@ MIT licence in `THIRD_PARTY_LICENSES`.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89
-ninja -C build                       # bin/halocline, bin/halocline-bench, bin/halocline-probe, bin/halocline-vision
-                                     # (bin/halo is a symlink to bin/halocline, for scripts written before the rename)
+ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision
 ```
 
 `-DWERROR=ON` makes project warnings errors. A clean build of both models takes about 25 minutes on 24 threads; most of
-it is device code.
+it is device code. A binary run from `build/bin/` finds `serve/` and `data/` in the source tree it was built from.
+
+## Installing
+
+`cmake --install` lays Halocline out like any other program: the four binaries in `<prefix>/bin`, and the server, its
+Python tools, the expert profiles and the bench fixtures in `<prefix>/lib/halocline`. The server needs Python 3.11 or
+newer with `requirements.txt`; `halocline serve` uses `<prefix>/lib/halocline/.venv` when it exists, else `python3`.
+
+```sh
+cmake --install build --prefix ~/.local
+python3 -m venv ~/.local/lib/halocline/.venv
+~/.local/lib/halocline/.venv/bin/pip install -r ~/.local/lib/halocline/requirements.txt
+halocline serve PACK.halo --port 8080        # ~/.local/bin is on PATH
+```
+
+To keep several versions side by side, install each into its own prefix (`--prefix ~/opt/halocline-0.5.0`) and put a
+symlink to the one you use in a directory on `PATH`. A release archive (`tools/package_release.py`) is the same prefix
+in one `.tar.gz`, with a `.sha256` beside it and the commit and toolchain in `lib/halocline/BUILD.txt`.
 
 ## What is in the repository
 
@@ -46,6 +62,9 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`. Th
 [testing.md](testing.md).
 
 - The CPU suite runs anywhere. Give it a `TMPDIR` with 4 GiB free, not `/tmp` on a small tmpfs.
+- CI (`.github/workflows/ci.yml`) builds every target for sm_89 on a GitHub runner with no GPU and runs the CPU suite
+  there with `CUDA_VISIBLE_DEVICES=` set, plus the server tests, on each pull request. A CPU test that needs a device fails
+  there. The GPU suite, the KLD gate and the SASS record still come from an Ada card.
 - The GPU suite needs the card alone. It is the parity check for every kernel.
 - Server tests: `python -m unittest discover -s serve/tests -t .` after `pip install -r requirements-test.txt`.
 - Tokenizer parity: register `tokenizer_parity` with `-DHALO_TOKENIZER_DIR=<a pack's tokenizer/ directory>`.
@@ -90,9 +109,9 @@ Without `--mmproj` that one section is not compared, and the command says so.
 standard benchmark and the fixed preset that fills the community table are in [community.md](community.md):
 
 ```sh
-./bin/halocline-bench --model PACK.halo -- --kv int8 --prefill auto     # the standard protocol
-./bin/halocline-bench --community --model PACK.halo --submitter NAME    # the comparable row
-./bin/halocline-bench --hardware                                          # host figures alone
+halocline-bench --model PACK.halo -- --kv int8 --prefill auto     # the standard protocol
+halocline-bench --community --model PACK.halo --submitter NAME    # the comparable row
+halocline-bench --hardware                                          # host figures alone
 ```
 
 The quality gate is the same binary with `--quality N --kld-base FILE`; the method is in

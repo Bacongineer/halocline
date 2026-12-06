@@ -1,0 +1,14 @@
+{
+ "model": "Halocline-Qwen4-35B-A3B-500K",
+ "pack": "Qwen4-35B-A3B-UD-Q8_K_XL-v3.1-vision.halo",
+ "max_context": 500000,
+ "kv": "k8v4",
+ "needle_at_fraction": 0.4,
+ "expected": "CORAL-HERON-8817",
+ "answer": "CORAL-HERON-8817",
+ "prompt_tokens": 375799,
+ "completion_tokens": 1128,
+ "prefill_tok_s": 8048.7,
+ "decode_tok_s": 134.1,
+ "ready_s": 116
+}

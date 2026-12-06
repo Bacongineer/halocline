@@ -1,0 +1,14 @@
+# Internal notes
+
+These are the project's working notes, not user documentation: plans, port notes, the base snapshot's ledger, the
+research recipe and the reference machine. They record how the engine was built and measured. The user docs are the
+[README](../../README.md) and the other pages under `docs/`.
+
+| File | What |
+|---|---|
+| [`SPECS.md`](SPECS.md) | the reference machine every published number was measured on |
+| [`RESEARCH.md`](RESEARCH.md) | the recipe for another card and the sources, applied or read |
+| [`LIFTS.md`](LIFTS.md) | the base snapshot's hashes and what came from where |
+| [`ADA_PORT_NOTES.md`](ADA_PORT_NOTES.md) | what each Blackwell kernel became on Ada |
+| [`HC_READ_ADA_PLAN.md`](HC_READ_ADA_PLAN.md) | the HC read kernel plan for Ada |
+| [`ADA_MID_CHAIN_PLAN.md`](ADA_MID_CHAIN_PLAN.md) | the mid-chain kernel plan for Ada |

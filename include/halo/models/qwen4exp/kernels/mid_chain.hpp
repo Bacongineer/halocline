@@ -1,8 +1,8 @@
 // include/halo/models/qwen4exp/kernels/mid_chain.hpp - a GDN layer's middle as ONE persistent kernel.
 //
-// qkv + z projections -> recurrence -> output projection, the same operations (and bits) as dense_tc_pair,
-// dec_gdn_rec and dense_tc in sequence.  It runs between the layer's two hc reads (which stay hc_fused_read): its input
-// is the first read's q8_1 rows and mixed output, its result the output projection's `bo`, which the second read adds.
+// qkv + z projections -> recurrence -> output projection, the same operations (and bits) as the unfused sequence of a
+// GDN layer's middle.  It runs between the layer's two hc reads: its input is the first read's rows, its result the
+// output projection's `bo`, which the second read adds.  The kernel is mid_chain_ada.cu (compute capability 8.9).
 // One CTA per SM (a device with fewer than 170 SMs runs fewer, each taking more tiles and heads); the phases hand over through counters in global memory.  The kernel needs every CTA resident, so it
 // must be launched with the stream drained of kernels that wait on later work (it is a programmatic dependent of the
 // first read and the second read is its dependent).  A hand-off wait that passes its bound sets the abort word and
@@ -41,8 +41,6 @@ void mid_chain_ada_enable(bool on, bool z_dense_tc);
 void mid_chain_init();
 /// The current device and these arguments run the kernel (device, row count, projection types, alignment).
 bool mid_chain_supported(const MidChainArgs& a);
-// the pair ring's slot count for a type triple (always even)
-int mid_chain_ring_slots(int type_q, int type_z, int type_o);
 /// Enqueue the layer's middle on `stream`.  Aborts on invalid arguments.
 void mid_chain(const MidChainArgs& a, void* stream);
 
