@@ -222,9 +222,10 @@ int main(int argc, char** argv) {
     std::unique_ptr<halo::GgufFile> gguf_p;
     if (!synth) gguf_p = std::make_unique<halo::GgufFile>(argv[1]);
     int ndev = 0;
-    ck(cudaGetDeviceCount(&ndev), "device count");
+    // --coverage-only reads host globals and returns before any device work: it runs as a CPU test with no GPU
+    if (!coverage_only) ck(cudaGetDeviceCount(&ndev), "device count");
     const bool two = ndev >= 2;
-    std::printf("dec_moe_parity: %d device(s)%s\n", ndev, two ? " (window test on device 1)" : "");
+    if (!coverage_only) std::printf("dec_moe_parity: %d device(s)%s\n", ndev, two ? " (window test on device 1)" : "");
     // the layers' formats; by default the first layer of each pair
     std::vector<std::pair<int, int>> fmt(64, {-1, -1});
     std::vector<int> auto_layers;
