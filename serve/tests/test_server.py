@@ -3223,6 +3223,56 @@ class ThinkingBudget(unittest.TestCase):
                 self.assertEqual(b["choices"][0]["message"]["content"], ThinkingEngine.ANSWER)
                 self.assertLessEqual(b["usage"]["completion_tokens"], 1024)
 
+    def test_text_thinking_pass_preserves_request_cap(self):
+        from serve.prompt import PromptText
+        from serve.service import REASONING_CLOSE
+        self.engine.takes_text = True
+        self.engine.max_context = 65536
+        self.engine.THOUGHT = ThinkingEngine.THOUGHT * 40
+        self.engine.ANSWER = "The answer is 4. " * 400
+        original = self.engine.generate
+
+        def counted(ids, max_new, sampling, cancel, embeddings=None, session=None):
+            if isinstance(ids, PromptText):
+                max_new = ids.settle(len(ids.ids()), max_new, self.engine.max_context)
+                yield None
+                ids = ids.ids()
+            yield from original(ids, max_new, sampling, cancel, embeddings)
+
+        self.engine.generate = counted
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                self.engine.caps.clear()
+                code, b = self.openai(max_tokens=16384, reasoning_budget_tokens=4096, stream=stream)
+                self.assertEqual(code, 200, b)
+                self.assertEqual(self.engine.caps[0], 4096)
+                extra = len(self.tok.encode(REASONING_CLOSE, parse_special=True))
+                self.assertEqual(self.engine.caps[1], 16384 - 4096 - extra)
+                if not stream:
+                    msg = b["choices"][0]["message"]
+                    self.assertEqual(msg["reasoning_content"], self.engine.THOUGHT[:4096] + REASONING_CLOSE.split("</think>")[0])
+                    self.assertEqual(msg["content"], self.engine.ANSWER)
+                    self.assertEqual(b["choices"][0]["finish_reason"], "stop")
+                else:
+                    chunks = [json.loads(line[6:]) for line in b.splitlines() if line.startswith("data: {")]
+                    content = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c.get("choices"))
+                    self.assertEqual(content, self.engine.ANSWER)
+
+        self.engine.max_context = 8192
+        for stream in (False, True):
+            with self.subTest(overflow_stream=stream):
+                code, b = self.openai(max_tokens=16384, reasoning_budget_tokens=4096, stream=stream)
+                self.assertEqual(code, 400, b)
+                self.assertIn("max tokens (16384)", b["error"]["message"])
+
+        self.svc.fit_max_tokens = True
+        self.engine.caps.clear()
+        code, b = self.openai(max_tokens=16384, reasoning_budget_tokens=4096)
+        self.assertEqual(code, 200, b)
+        room = self.engine.max_context - CTX_SLACK - b["usage"]["prompt_tokens"]
+        self.assertEqual(self.engine.caps[1], room - 4096 - extra)
+        self.assertEqual(b["usage"]["completion_tokens"], room)
+
     def test_answer_room_uses_the_engine_clipped_cap(self):
         from serve.prompt import PromptText
         from serve.service import REASONING_CLOSE
