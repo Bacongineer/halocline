@@ -59,7 +59,7 @@ void usage() {
                  "                       flags given win, a different --kv is refused.  Off by default: the default\n"
                  "                       formats score closer to BF16 (docs/precision/qwen38-27b.md)\n"
                  "  --draft-vocab FILE   the MTP drafter scores a head over the token ids FILE lists (tools/draft_vocab;\n"
-                 "                       qwen4exp: in place of the pack's own subset)\n"
+                 "                       in place of the pack's own subset where the pack carries one)\n"
                  "                       instead of the full head; the verify pass still scores every row, so the output\n"
                  "                       does not change.  Default off\n"
                  "  --stop-eos           stop when the model emits an end-of-turn token\n"
