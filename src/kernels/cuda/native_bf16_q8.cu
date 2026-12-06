@@ -52,7 +52,9 @@ __global__ void __launch_bounds__(kWarps * 32) bf16_q8_kernel(const uint16_t* __
 #pragma unroll
         for (int j = 0; j < NC; ++j) {
             const Q81* blk = x + (size_t) j * nb + b;
-            const int2 v = *reinterpret_cast<const int2*>(blk->qs + o);
+            // two 4-byte loads: a q8_1 block is 36 bytes with its codes at offset 4, so qs + o is only 4-byte aligned
+            const int* qv = reinterpret_cast<const int*>(blk->qs + o);
+            const int2 v = make_int2(qv[0], qv[1]);
             const float d = __low2float(blk->ds);
             float p = 0.0f;
 #pragma unroll
