@@ -378,6 +378,7 @@ size does to the expert pool, and what a row records.
 | `evals/` | every measurement: command, raw JSON, logs, and the script that made it |
 | `gates/` | SASS hashes per step, whole objects and per function |
 | `console/`, [`docs/console.md`](docs/console.md) | the console: one page and one API port for every model on the machine |
+| [`docs/hosting.md`](docs/hosting.md) | your CPU, RAM and PCIe link: what moves sparse decode, what to measure, the host table |
 | [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
 | [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
 | [`docs/internal/`](docs/internal/) | working notes, not user docs: the reference machine, the recipe, the port notes, the build spec and review notes (`design/`), and the research notes with sources (`research/`) |

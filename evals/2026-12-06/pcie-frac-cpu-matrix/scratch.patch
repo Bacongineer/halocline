@@ -1,0 +1,20 @@
+diff --git a/src/models/qwen4exp/load/qfn_run.cpp b/src/models/qwen4exp/load/qfn_run.cpp
+index 2c7934b4..31ed0cde 100644
+--- a/src/models/qwen4exp/load/qfn_run.cpp
++++ b/src/models/qwen4exp/load/qfn_run.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ // The whole start of a Flash-Next engine, in order: its stack frames hold the resources while the server runs.
+ #include "halo/core/shipped_profiles.hpp"
+ #include "halo/models/qwen4exp/shared_names.hpp"
+@@ -176,6 +177,10 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
+     // The PCIe share of the missed experts.  The GPU's SMs read that share over the link (the copy kernel), so on a
+     // slower link it must shrink or the window waits for it.  The real H2D bandwidth is probed once; from 20 GB/s up
+     // the default stays.
++    if (const char* sx = std::getenv("HALO_SCRATCH_PCIE_FRAC")) {   // SCRATCH, local measurement only, never commit
++        o.pcie_frac = std::atof(sx);
++        halo::log::info("halo generate", "SCRATCH pcie_frac %.3f", o.pcie_frac);
++    }
+     if (o.pcie_frac < 0.0) {
+         const double base = 0.55;
+         std::string bursts;

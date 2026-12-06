@@ -1423,6 +1423,95 @@ def build_kernels() -> Dataset:
     return ds
 
 
+def build_hosts() -> Dataset:
+    """The host: where pcie_frac, the CPU pool and the worker count move sparse decode on the reference machine, the
+    probe against an idle link, and the host table (one measured row, one row from a third-party bandwidth figure)."""
+    ds = Dataset("hosts")
+    ev = "evals/2026-12-06/pcie-frac-cpu-matrix"
+    sj = f"{ev}/summary.json"
+    s = read_json(sj)
+    runs = {(r["group"], r["name"]): r for r in s["runs"]}
+    fx = ("conv", "struct", "prose")
+
+    def run(group, name):
+        return runs[(group, name)], f"{sj}#runs[{group}/{name}]"
+
+    # the words the page shows that carry digits
+    ds.add("word.frac", "pcie_frac", line_with("docs/hosting.md", "## pcie_frac"))
+    ds.add("word.cpu", text_at(f"{ev}/hardware.txt", "CPU", r"CPU\s+(.*?),")[0], line_with(f"{ev}/hardware.txt", "CPU"))
+    ds.add("word.isa", *text_at(f"{ev}/probe.txt", "no AVX-512", r"run on (AVX-2)"))
+    ds.add("word.noisa", "AVX-512", line_with(f"{ev}/probe.txt", "no AVX-512"))
+    ds.add("word.zen", "Ryzen 9 7950X / 7950X3D", line_with("docs/hosting.md", "AMD Ryzen 9 7950X / 7950X3D"))
+    ds.add("word.zen_dram", "DDR5-6000", line_with("docs/hosting.md", "72.85 GB/s at DDR5-6000"))
+    # the probe and the host
+    ds.add("probe.gbps", float(text_at(f"{ev}/hardware.txt", "host-to-device", r"host-to-device ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/hardware.txt", "host-to-device"), "gbps")
+    ds.add("probe.cold1", float(text_at(f"{ev}/probe_idle_link.txt", "cold 1MiB", r"best ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/probe_idle_link.txt", "cold 1MiB"), "gbps")
+    ds.add("probe.idle_gen", int(text_at(f"{ev}/probe_idle_link.txt", "idle_gen", r"idle_gen=(\d+)")[0]),
+           line_with(f"{ev}/probe_idle_link.txt", "idle_gen"), "int")
+    ds.add("host.ram", float(text_at(f"{ev}/hardware.txt", "RAM", r"read ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/hardware.txt", "RAM"), "gbps")
+    ds.add("host.zen_ram", float(text_at("docs/hosting.md", "72.85 GB/s", r"([\d.]+) GB/s at DDR5")[0]),
+           line_with("docs/hosting.md", "72.85 GB/s"), "gbps")
+    ds.add("host.probe_workers", int(text_at(f"{ev}/probe.txt", "suggested", r"--pool-workers (\d+)")[0]),
+           line_with(f"{ev}/probe.txt", "suggested"), "int")
+    ds.add("pcie_max", s["pcie_experts_max"], f"{sj}#pcie_experts_max", "num2")
+    # table: decode against pcie_frac at the auto cache, the mean of the two runs
+    fracs = ["0.00", "0.19", "0.37", "0.55", "0.75", "1.00"]
+    for i, f in enumerate(fracs):
+        rs = [run("runs", f"frac-{f}-{x}")[0] for x in "ab"]
+        src = f"computed: the mean of {sj}#runs[runs/frac-{f}-a] and #runs[runs/frac-{f}-b]"
+        ds.add(f"frac.r{i}.label", f, f"{sj}#runs[runs/frac-{f}-a].pcie_frac")
+        for k in fx:
+            ds.add(f"frac.r{i}.{k}", sum(r["tps"][k] for r in rs) / len(rs), src, "tps")
+    ds.add("frac.count", len(fracs), f"computed: the pcie_frac values in {ev}/sweep.sh", "int")
+    sp = s["frac_spread"]["runs"]
+    for k in fx:
+        ds.add(f"frac.spread.{k}", sp[k]["range_pct"], f"{sj}#frac_spread.runs.{k}.range_pct", "pct")
+    # table: the arms
+    arms = [("auto", "timing", "frac-"), ("ctx", "lowhit", "ctx262k-frac-"), ("c3000", "lowhit", "cache3000-frac-"),
+            ("c1500", "lowhit", "cache1500-frac-")]
+    labels = {"auto": "auto cache, 8K context", "ctx": "262K context", "c3000": "--expert-cache 3000",
+              "c1500": "--expert-cache 1500"}
+    for key, group, pre in arms:
+        rs = [r for (g, n), r in runs.items() if g == group and n.startswith(pre)]
+        r, src = run(group, pre + "0.55")
+        t = r["timing"]["struct"]
+        ds.add(f"arms.{key}.label", labels[key], line_with(f"{ev}/README.md", "| " + labels[key] + " |"))
+        ds.add(f"arms.{key}.slots", r["expert_slots"], f"{src}.expert_slots", "int")
+        ds.add(f"arms.{key}.hits", r["hit_pct"]["struct"], f"{src}.hit_pct.struct", "pct")
+        ds.add(f"arms.{key}.cpu_experts", t["cpu_experts"], f"{src}.timing.struct.cpu_experts", "num2")
+        ds.add(f"arms.{key}.cpu_ms", t["cpu_ms"], f"{src}.timing.struct.cpu_ms", "ms")
+        ds.add(f"arms.{key}.wait_ms", t["gpu_wait_ms"], f"{src}.timing.struct.gpu_wait_ms", "ms")
+        ds.add(f"arms.{key}.window_ms", t["ms_per_window"], f"{src}.timing.struct.ms_per_window", "ms")
+        tps = [x["tps"]["struct"] for x in rs]
+        ds.add(f"arms.{key}.lo", min(tps), f"computed: the least struct tok/s of {sj}#runs[{group}/{pre}*]", "tps")
+        ds.add(f"arms.{key}.hi", max(tps), f"computed: the most struct tok/s of {sj}#runs[{group}/{pre}*]", "tps")
+        ds.add(f"arms.{key}.pcie", max(x["timing"]["struct"]["pcie_experts"] for x in rs),
+               f"computed: the most PCIe experts of {sj}#runs[{group}/{pre}*]", "num2")
+    # table: pool workers at the auto cache, timed
+    for w, name in [(4, "workers-4-frac-0.55"), (8, "workers-8-frac-0.55"), (15, "workers-15-frac-0.55"),
+                    (23, "frac-0.55")]:
+        r, src = run("timing", name)
+        ds.add(f"workers.w{w}.n", r["pool_workers"], f"{src}.pool_workers", "int")
+        for k in fx:
+            ds.add(f"workers.w{w}.{k}", r["tps"][k], f"{src}.tps.{k}", "tps")
+        ds.add(f"workers.w{w}.cpu_ms", r["timing"]["struct"]["cpu_ms"], f"{src}.timing.struct.cpu_ms", "ms")
+    # 23 against 8 workers where the cache is small
+    for key, name in [("c1500_w23", "cache1500-frac-0.55"), ("c1500_w8", "cache1500-w8-frac-0.55")]:
+        r, src = run("lowhit", name)
+        ds.add(f"low.{key}.n", r["pool_workers"], f"{src}.pool_workers", "int")
+        ds.add(f"low.{key}.struct", r["tps"]["struct"], f"{src}.tps.struct", "tps")
+    a, b = runs[("lowhit", "cache1500-frac-0.55")], runs[("lowhit", "cache1500-w8-frac-0.55")]
+    ds.add("low.loss", (1 - b["tps"]["struct"] / a["tps"]["struct"]) * 100,
+           f"computed: struct tok/s of {sj}#runs[lowhit/cache1500-w8-frac-0.55] over #runs[lowhit/cache1500-frac-0.55]", "pct")
+    a, b = runs[("timing", "frac-0.55")], runs[("timing", "workers-8-frac-0.55")]
+    ds.add("workers.loss8", (1 - b["tps"]["struct"] / a["tps"]["struct"]) * 100,
+           f"computed: struct tok/s of {sj}#runs[timing/workers-8-frac-0.55] over #runs[timing/frac-0.55]", "pct")
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1434,6 +1523,7 @@ BUILDERS = {
     "runs": build_runs,
     "qwen4": build_qwen4,
     "kernels": build_kernels,
+    "hosts": build_hosts,
 }
 
 
