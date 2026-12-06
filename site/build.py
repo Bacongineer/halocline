@@ -1345,6 +1345,18 @@ def build() -> int:
             ),
             "kernels.html",
         ),
+        (
+            "models/hosts.html",
+            page(
+                "The host under the card",
+                "What the CPU, RAM and PCIe link change in Halocline's sparse decode: the PCIe share, the pool's workers and the vector width, measured.",
+                SITE_URL + "models/hosts.html",
+                "../",
+                "page-model",
+                "hosts",
+            ),
+            "hosts.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:

@@ -1,0 +1,13 @@
+halocline-bench: starting build/bin/halocline (log: evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-frac-1.00/engine.log)
+halocline-bench: engine: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halocline-bench: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-bench: loading cuda0 15.2 / 21.5 GiB (70%)
+halocline-bench: loading cuda0 21.3 / 21.3 GiB done (14 s)
+halocline-bench: loading ram 7.6 / 39.4 GiB (19%)
+halocline-bench: loading ram 21.1 / 39.4 GiB (53%)
+halocline-bench: loading ram 35.4 / 39.4 GiB (89%)
+halocline-bench: loading ram 39.4 / 39.4 GiB done (30 s)
+halocline-bench: engine ready in 45 s
+  run 1 conv    135.9 tok/s, 891 tokens
+  run 1 struct  273.5 tok/s, 7230 tokens
+  run 1 prose   141.9 tok/s, 1200 tokens

@@ -54,7 +54,7 @@ always wins. It prints one `[server] auto` line, where `ram-experts` is the `res
 | --- | --- |
 | `resident` | Flash-Next only. Free RAM above the RAM floor (the reserve, the driver's page tracking and the file cache's floor), capped at the experts the card does not hold plus the optional copies the lent slots and adaptive spares use |
 | `pool-affinity` | `auto` |
-| `pool-workers` | physical cores minus the host thread; on hybrid CPUs, P-cores minus one plus half the E-cores; lowered to fit a cgroup CPU quota |
+| `pool-workers` | physical cores minus the host thread; on hybrid CPUs, P-cores minus one plus half the E-cores; lowered to fit a cgroup CPU quota. The hybrid rule needs two `cpu_capacity` classes in sysfs; an Intel hybrid CPU with SMT on reports one, so it gets every physical core but the host's ([hosting](../hosting.md#pool-workers)) |
 
 ## Server
 
