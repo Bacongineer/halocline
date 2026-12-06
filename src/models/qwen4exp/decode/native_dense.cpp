@@ -244,7 +244,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 if (!halo::kernels::native_dense_supported(tensor.type)) continue;
                 // the file keeps an unquantized key here, which the PLE reads from the arena
                 if (tensor.name == "blk.1.ple_key.weight" && !ref.quantized()) continue;
-                if (!ref.quantized() || tensor.shape.size() != 2 ||
+                // a BF16 source matrix (UD-Q8_K_XL) is unquantized in the arena's table too: native_bf16_mmvq serves it
+                if ((!ref.quantized() && tensor.type != 30) || tensor.shape.size() != 2 ||
                     ref.ne0 <= 0 || ref.ne0 > INT_MAX || ref.ne1 <= 0 || ref.ne1 > INT_MAX ||
                     tensor.shape[0] != (uint64_t) ref.ne0 || tensor.shape[1] != (uint64_t) ref.ne1) {
                     err = "native dense: incompatible matrix " + tensor.name; return false;
