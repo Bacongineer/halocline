@@ -235,25 +235,26 @@
     const ctx = last?.max_context || m.max_context || sp.context;
     const kv = last?.kv || sp.kv;
     const vis = last?.vision ?? m.images ?? sp.vision;
-    const out = [
+    return [
       { k: "quant", v: sp.quant || "?", cls: "q", title: sp.pack || "" },
       { k: "params", v: sp.params ? `${sp.params}${sp.arch ? " " + sp.arch : ""}` : "?" },
       { k: "ctx", v: ctx ? tok(ctx) : "?" },
-      { k: "KV", v: kv ? kv + (sp.mtp_kv ? ` · MTP ${sp.mtp_kv}` : "") : "?", title: sp.mtp_kv ? "main cache · drafter cache" : "" },
+      { k: "KV", v: kv || "?", title: "the main cache" },
+      { k: "draft KV", v: sp.mtp_kv || (sp.spec ? "= KV" : "-"), title: "the MTP drafter's cache" },
       { k: "vision", v: vis ? "yes" : "no", cls: vis ? "yes" : "no", title: sp.vision_mode ? `--vision ${sp.vision_mode}` : "" },
       { k: "MTP", v: sp.spec ? `spec ${sp.spec}` : "off" },
       { k: "draft vocab", v: sp.draft_vocab ? (sp.draft_vocab === true ? "on" : `${Math.round(sp.draft_vocab / 1024)}K`) : "full" },
       { k: "tools", v: sp.tools ? "yes" : "no", cls: sp.tools ? "yes" : "no" },
+      sp.gated === false ? { k: "gate", v: "ungated", cls: "warn", title: "not yet through the KLD and greedy-identity gates" } : { k: "gate", v: "passed", cls: "yes" },
+      { k: "release", v: m.release || "-", title: m.release || "" },
+      { k: "branch", v: m.branch || "-", title: m.branch || "" },
     ];
-    if (sp.gated === false) out.push({ k: "gate", v: "ungated", cls: "warn", title: "not yet through the KLD and greedy-identity gates" });
-    return out;
   }
   function card(m, st, full) {
     const s = S.stats[m.name] || {};
     const on = st.active === m.name;
     const last = on ? st.metrics?.engine : null;
     const badges = specBadges(m, last);
-    const prov = [m.release && `release ${m.release}`, m.branch && `branch ${m.branch}`].filter(Boolean);
     const busy = ["loading", "starting", "stopping"].includes(m.state);
     const canLoad = !busy && m.state !== "ready" && m.state !== "external";
     const btn = m.state === "ready" ? `<button class="btn danger" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
@@ -263,7 +264,6 @@
       <div class="mh"><span class="mn">${esc(m.label)}</span><span class="pill"><i class="dot" data-s="${esc(m.state)}"></i>${esc(m.state === "loading" && m.percent != null ? `Loading ${Math.round(m.percent)}%` : m.state === "external" ? "External" : STATE_TEXT[m.state] || m.state)}</span></div>
       <div class="mid">${esc(m.name)}<span class="mport"> :${m.port}${full && m.lease ? " · lease " + esc(m.lease) : ""}</span></div>
       <div class="badges">${badges.map((b) => `<span class="badge${b.cls ? " " + b.cls : ""}" title="${esc(b.title || "")}"><em>${esc(b.k)}</em>${esc(b.v)}</span>`).join("")}</div>
-      <div class="tags">${prov.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       ${(s.recent || []).length > 1 ? `<div class="spark" data-spark="${esc(m.name)}"></div>` : `<div class="spark-empty">${m.state === "external" ? "history starts now" : m.state === "ready" ? "waiting for its first request" : "no requests yet · load it to start its history"}</div>`}
       <div class="mstats"><span>decode<b>${n1(s.decode_mean)}</b></span><span>best<b>${n1(s.decode_best)}</b></span><span>requests<b>${n0(s.requests)}</b></span>
         ${full ? `<span>mean prefill<b>${n0(s.prefill_mean)}</b></span><span>mean load<b>${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</b></span><span>last used<b>${esc(ago(s.last))}</b></span>
