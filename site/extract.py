@@ -1264,6 +1264,12 @@ def build_qwen4() -> Dataset:
                                 ("top1", r"same top-1 ([\d.]+)%", "pct"), ("ppl", r"\| PPL ([\d.]+)", "ppl")]:
             text, src = text_at(ladder, tag, pat)
             ds.add(f"tiers.{key}.{field}", float(text), src, fmt)
+    # UD-Q8_K_XL's gate (2026-12-06): the served build's quality run
+    rel = "evals/2026-12-06/a3b-q8kxl-kld/quality-q8kxl.json"
+    q = read_json(rel)["quality"]
+    for field, key, fmt in [("kld_mean", "kld_mean", "kld"), ("kld_p99", "kld_p99", "kld"), ("top1", "top1_pct", "pct"),
+                            ("ppl", "ppl", "ppl")]:
+        ds.add(f"tiers.q8kxl.{field}", q[key], f"{rel}#quality.{key}", fmt)
     # the engines on one base: llama.cpp and Halocline on the same UD-Q6_K_XL GGUF
     t = table_with(kld, "mean KLD")
     for key, eng, kvf in [("llamacpp", "llama.cpp", "f16"), ("halo_int8", "Halocline", "int8"), ("halo_fp16", "Halocline", "fp16")]:

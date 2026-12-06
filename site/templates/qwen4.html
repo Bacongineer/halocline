@@ -26,11 +26,11 @@
           <tbody>
             <tr><th scope="row">{{ v('qwen4.tiers.iq4xs.label') }}</th><td>{{ m.num('qwen4.tiers.iq4xs.gib') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.on_card') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.kld_mean') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.kld_p99') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.top1') }}</td><td>{{ m.num('qwen4.tiers.iq4xs.ppl') }}</td></tr>
             <tr><th scope="row">{{ v('qwen4.tiers.q6kxl.label') }}</th><td>{{ m.num('qwen4.tiers.q6kxl.gib') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.on_card') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.kld_mean') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.kld_p99') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.top1') }}</td><td>{{ m.num('qwen4.tiers.q6kxl.ppl') }}</td></tr>
-            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}</th><td>{{ m.num('qwen4.tiers.q8kxl.gib') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.on_card') }}</td><td colspan="4">scheduled: the same gate, next run</td></tr>
+            <tr><th scope="row">{{ v('qwen4.tiers.q8kxl.label') }}</th><td>{{ m.num('qwen4.tiers.q8kxl.gib') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.on_card') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.kld_p99') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.top1') }}</td><td>{{ m.num('qwen4.tiers.q8kxl.ppl') }}</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="note">{{ v('qwen4.tiers.q6kxl.label') }} cuts the mean KLD of {{ v('qwen4.tiers.iq4xs.label') }} by more than half and keeps its tail under two fifths of it. {{ v('qwen4.tiers.q8kxl.label') }} stores every attention, GDN and shared-expert projection in {{ v('machine.formats.bf16') }}, and the engine reads them on their full-precision activations; its row fills in when its gate runs.</p>
+      <p class="note">{{ v('qwen4.tiers.q6kxl.label') }} cuts the mean KLD of {{ v('qwen4.tiers.iq4xs.label') }} by more than half and keeps its tail under two fifths of it. {{ v('qwen4.tiers.q8kxl.label') }} stores every attention, GDN and shared-expert projection in {{ v('machine.formats.bf16') }}, and the engine reads them on their full-precision activations. It takes about a fifth off {{ v('qwen4.tiers.q6kxl.label') }}'s mean KLD and is the tier the engine serves by default.</p>
 
       <div class="split-head"><h2>Halocline against llama.cpp</h2><p>One base, one GGUF ({{ v('qwen4.tiers.q6kxl.label') }}), two engines. Unsloth's own figure for this tier comes from a different evaluation mix, so it is left out of the comparison.</p></div>
       <div class="table-wrap">

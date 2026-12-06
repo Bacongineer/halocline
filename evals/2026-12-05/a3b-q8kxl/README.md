@@ -39,4 +39,4 @@ on this model, because the projections are bandwidth-bound.
 
 ## Quality
 
-The 100-chunk KLD of UD-Q8_K_XL against the BF16 base is scheduled for 2026-12-06 and is not in this directory.
+The 100-chunk KLD of UD-Q8_K_XL against the BF16 base is in `evals/2026-12-06/a3b-q8kxl-kld`.
