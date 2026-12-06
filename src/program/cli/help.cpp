@@ -61,7 +61,7 @@ void usage() {
                  "  --draft-vocab FILE   the dense drafter scores a head over the token ids FILE lists (tools/draft_vocab)\n"
                  "                       instead of the full head; the verify pass still scores every row, so the output\n"
                  "                       does not change.  Default off\n"
-                 "  --bf16-tc            qwen4exp: BF16 projections (UD-Q8_K_XL) on tensor cores, BF16 x BF16 with fp32\n"
+                 "  --bf16-tc            BF16 projections on tensor cores, BF16 x BF16 with fp32\n"
                  "                       accumulate; the activations are rounded to BF16 first (lossy, reported as such).\n"
                  "                       Default off: the fp32 activations through MMVF\n"
                  "  --stop-eos           stop when the model emits an end-of-turn token\n"
