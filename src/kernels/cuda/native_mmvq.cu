@@ -2020,9 +2020,12 @@ bool native_mmvq_supported(int ggml_type) noexcept {
            ggml_type == 21 || ggml_type == 22 || ggml_type == 29;
 }
 
+bool native_dense_supported(int ggml_type) noexcept { return native_mmvq_supported(ggml_type) || ggml_type == 30; }
+
 std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out) {
     int block_elems, block_bytes;
     switch (ggml_type) {
+    case 30: block_elems = 32; block_bytes = 64; break;   // BF16
     case 2: block_elems = 32; block_bytes = 18; break;
     case 6: block_elems = 32; block_bytes = 22; break;
     case 7: block_elems = 32; block_bytes = 24; break;
@@ -2063,6 +2066,7 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
     case 42: native_q2_0_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 16: case 17: case 18: case 21: case 22: case 29:
         iq_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 30: native_bf16_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     default: throw std::invalid_argument("unsupported native MMVQ GGML type");
     }
 }

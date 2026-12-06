@@ -8,6 +8,7 @@
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include <type_traits>
 
 #include <cstdio>
 #include <cstdlib>
@@ -242,9 +243,29 @@ const bool vec = (reinterpret_cast<uintptr_t>(out) & 15) == 0;
 
 }  // namespace
 
+// BF16 rows (GGML type 30, the UD-Q8_K_XL projections): widened or copied element by element
+template <typename T>
+__global__ void bf16_rows_kernel(const uint16_t* __restrict__ w, int64_t n, T* __restrict__ out) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float v = __uint_as_float((uint32_t) w[i] << 16);
+    if constexpr (sizeof(T) == 4) out[i] = v;
+    else if constexpr (std::is_same_v<T, H16>) out[i] = H16{__half_as_ushort(__float2half_rn(v))};
+    else out[i] = w[i];
+}
+template <typename T>
+void bf16_rows(const void* blocks, int64_t row0, int64_t rows, int64_t cols, T* out, void* stream) {
+    const int64_t n = rows * cols;
+    if (n <= 0) return;
+    bf16_rows_kernel<T><<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(
+        (const uint16_t*) blocks + row0 * cols, n, out);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) { halo::log::error("halo", "dequant launch: %s", cudaGetErrorString(e)); std::exit(1); }
+}
+
 bool dequant_bf16_supported(int ggml_type) noexcept {
     int a, b;
-    return geometry(ggml_type, a, b);
+    return ggml_type == 30 || geometry(ggml_type, a, b);
 }
 
 namespace {
@@ -254,11 +275,14 @@ bool iq_only(int t) { return t == 16 || t == 17 || t == 18 || t == 21 || t == 22
 
 void dequant_bf16(int ggml_type, const void* blocks, int64_t row0, int64_t rows, int64_t cols, uint16_t* out,
                   void* stream) {
+    if (ggml_type == 30) return bf16_rows<uint16_t>(blocks, row0, rows, cols, out, stream);
     launch<uint16_t>(ggml_type, blocks, row0, rows, cols, out, stream);
 }
 
 void dequant_f16(int ggml_type, const void* blocks, int64_t row0, int64_t rows, int64_t cols, uint16_t* out,
                  void* stream) {
+    // BF16 to FP16 is exact in FP16's normal range; smaller magnitudes (below 6.1e-5) keep FP16's subnormal steps
+    if (ggml_type == 30) return bf16_rows<H16>(blocks, row0, rows, cols, reinterpret_cast<H16*>(out), stream);
     if (iq_only(ggml_type)) {
         iq_dequant_f16(ggml_type, (const uint8_t*) blocks + (size_t) row0 * iq_row_bytes(ggml_type, cols), rows * cols,
                        out, stream);
@@ -268,6 +292,7 @@ void dequant_f16(int ggml_type, const void* blocks, int64_t row0, int64_t rows, 
 }
 
 void dequant_f32(int ggml_type, const void* blocks, int64_t row0, int64_t rows, int64_t cols, float* out, void* stream) {
+    if (ggml_type == 30) return bf16_rows<float>(blocks, row0, rows, cols, out, stream);
     if (iq_only(ggml_type)) {
         iq_dequant_f32(ggml_type, (const uint8_t*) blocks + (size_t) row0 * iq_row_bytes(ggml_type, cols), rows * cols,
                        out, stream);

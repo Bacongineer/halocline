@@ -38,6 +38,7 @@
 #include <chrono>
 #include <map>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -599,6 +600,8 @@ private:
 };
 
 /// The loaded hc8 table (model_file.hpp) has a copy of `name` of this shape.
+/// The hyper-connection up matrices the source stores in BF16 (kept as BF16, no 8-bit copy; set by the load).
+void hc8_set_bf16_names(const std::set<std::string>& names);
 bool hc8_table_has(const std::string& name, int rows, int cols);
 /// Registers the table's copy of `name` on the current device, keyed by the bf16 matrix `w` or, with w == nullptr, by
 /// the copy itself (the key is returned).  nullptr: no such copy, or no VRAM.

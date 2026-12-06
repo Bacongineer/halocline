@@ -55,6 +55,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
     else if (a == "--spec-oracle") o.spec_oracle = args.next("--spec-oracle");
     else if (a == "--spec-corrupt") o.spec_corrupt = std::atoi(args.next("--spec-corrupt"));
     else if (a == "--mtp-window") o.mtp_window = std::atoll(args.next("--mtp-window"));
+    else if (a == "--bf16-tc") o.bf16_tc = true;
     else if (a == "--draft-vocab") o.draft_vocab = args.next("--draft-vocab");   // in place of the pack's mtp/draft_vocab
     else if (a == "--adapt-every") { o.adapt_every = std::atoi(args.next("--adapt-every")); o.adapt_every_given = true; }
     else if (a == "--adapt-decay") { o.adapt_decay = (float) std::atof(args.next("--adapt-decay")); o.adapt_decay_set = true; }
@@ -178,6 +179,8 @@ std::optional<int> finish_flags(Options& o) {
         std::snprintf(effect, sizeof effect, "--route-prior %g changes expert routing", (double) o.route_prior);
         o.lossy.push_back({"--route-prior", effect});
     }
+    if (o.bf16_tc)
+        o.lossy.push_back({"--bf16-tc", "--bf16-tc rounds the activations of BF16 projections to BF16 (tensor cores)"});
     if (o.route_tail_skip > 0) {
         std::snprintf(effect, sizeof effect, "--route-tail-skip %d drops low-ranked missed experts", o.route_tail_skip);
         o.lossy.push_back({"--route-tail-skip", effect});

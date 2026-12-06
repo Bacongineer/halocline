@@ -48,6 +48,7 @@ struct Hc8Gr {
     int T, n, hc, lr, ninj;
     bool apply;
     float eps;
+    const uint16_t* wu16;      // up as BF16 [D][lr] (a UD-Q8_K_XL up matrix, kept as stored), when it has no 8-bit copy
 };
 
 __device__ __forceinline__ const float* src_of(const Hc8Gr& p, int t) { return p.apply ? p.R_out[t] : p.R[t]; }
@@ -172,7 +173,9 @@ __device__ void hc8_down(const Hc8Gr& p, int blk) {
 }
 __global__ void __launch_bounds__(DOWN_THREADS) hc8_down_kernel(Hc8Gr p) { hc8_down(p, blockIdx.x); }
 
-// one warp per output column d: the hc rows c*n + d, lo staged in shared memory; a lane takes 4-value chunks
+// one warp per output column d: the hc rows c*n + d, lo staged in shared memory; a lane takes 4-value chunks.
+// B16: the rows are BF16 (p.wu16): the chunk's four products in the same order, added without a scale.
+template <bool B16>
 __device__ void hc8_up(const Hc8Gr& p, int blk) {
     __shared__ __align__(16) float slo[MT * MAX_LR];
     const int lr = p.lr;
@@ -191,6 +194,30 @@ __device__ void hc8_up(const Hc8Gr& p, int blk) {
     for (int c = 0; c < MAX_HC; ++c) {
         if (c < p.hc) {
             const size_t row = (size_t) c * p.n + d;
+            if constexpr (B16) {
+                const uint2* wr = reinterpret_cast<const uint2*>(p.wu16 + row * lr);
+#pragma unroll
+                for (int j = 0; j < MAX_LR / 128; ++j) {
+                    const int ch = lane + 32 * j;
+                    if (ch < nch) {
+                        const uint2 w = wr[ch];
+                        const float w0 = __uint_as_float(w.x << 16), w1 = __uint_as_float(w.x & 0xffff0000u);
+                        const float w2 = __uint_as_float(w.y << 16), w3 = __uint_as_float(w.y & 0xffff0000u);
+#pragma unroll
+                        for (int t = 0; t < MT; ++t) {
+                            if (t < p.T) {
+                                const float4 l = *reinterpret_cast<const float4*>(slo + t * lr + 4 * ch);
+                                float v = w0 * l.x;
+                                v = fmaf(w1, l.y, v);
+                                v = fmaf(w2, l.z, v);
+                                v = fmaf(w3, l.w, v);
+                                part[c][t] += v;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             const uint32_t* qr = reinterpret_cast<const uint32_t*>(p.qu + row * lr);
             const uint16_t* sr = p.su + row * p.su_row;
 #pragma unroll
@@ -238,7 +265,8 @@ __device__ void hc8_up(const Hc8Gr& p, int blk) {
         }
     }
 }
-__global__ void __launch_bounds__(UP_THREADS) hc8_up_kernel(Hc8Gr p) { hc8_up(p, blockIdx.x); }
+__global__ void __launch_bounds__(UP_THREADS) hc8_up_kernel(Hc8Gr p) { hc8_up<false>(p, blockIdx.x); }
+__global__ void __launch_bounds__(UP_THREADS) hc8_up_b16_kernel(Hc8Gr p) { hc8_up<true>(p, blockIdx.x); }
 
 }  // namespace
 
@@ -248,7 +276,11 @@ bool hc8_gr_read_multi(const FusedGrArgs* a, int n_tok, int64_t n_embd, int64_t 
     if (!hc8_view(a[0].w_down, vd)) return false;
     const bool inj = a[0].w_inject != nullptr;
     const int64_t D = n_embd * hc;
-    const bool have = hc8_view(a[0].w_up, vu) && (!inj || hc8_view(a[0].w_inject, vi));
+    // up without an 8-bit copy: a BF16 matrix kept as the source stores it (hc8_keep_bf16), read as BF16
+    const bool up8 = hc8_view(a[0].w_up, vu);
+    const bool up16 = !up8 && hc8_up_bf16(a[0].w_up);
+    if (up16) { vu.rows = (int) D; vu.cols = vd.rows; }
+    const bool have = (up8 || up16) && (!inj || hc8_view(a[0].w_inject, vi));
     if (!have) {
         if (vd.owned || vu.owned) {
             halo::log::error("halo", "hc8_gr_read: a read's matrices are not all 8-bit copies");
@@ -277,13 +309,16 @@ bool hc8_gr_read_multi(const FusedGrArgs* a, int n_tok, int64_t n_embd, int64_t 
     p.w_norm = a[0].w_norm;
     p.qd = vd.q; p.sd = vd.s; p.sd_row = vd.srow;
     p.qu = vu.q; p.su = vu.s; p.su_row = vu.srow;
+    p.wu16 = up16 ? (const uint16_t*) a[0].w_up : nullptr;
     if (inj) { p.qi = vi.q; p.si = vi.s; p.si_row = vi.srow; }
     p.T = n_tok; p.n = (int) n_embd; p.hc = (int) hc; p.lr = vd.rows; p.ninj = inj ? (int) hc : 0;
     p.apply = a[0].apply; p.eps = a[0].eps;
     cudaStream_t st = (cudaStream_t) stream;
     hc8_norm_kernel<<<dim3((unsigned) hc, (unsigned) n_tok), 256, 0, st>>>(p);
     hc8_down_kernel<<<(unsigned) ((p.lr + p.ninj + DOWN_ROWS - 1) / DOWN_ROWS), DOWN_THREADS, 0, st>>>(p);
-    hc8_up_kernel<<<(unsigned) ((n_embd + UP_THREADS / 32 - 1) / (UP_THREADS / 32)), UP_THREADS, 0, st>>>(p);
+    const unsigned up_grid = (unsigned) ((n_embd + UP_THREADS / 32 - 1) / (UP_THREADS / 32));
+    if (up16) hc8_up_b16_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+    else hc8_up_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "hc8_gr_read: %s", cudaGetErrorString(e));

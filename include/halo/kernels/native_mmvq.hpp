@@ -103,6 +103,11 @@ void native_iq4_nl_mmvq(const void* weights, const void* x_q8_1, float* y,
 // and launch helpers; only the
 // capability query returns false.
 bool native_mmvq_supported(int ggml_type) noexcept;
+/// The native-dense registry's types: native_mmvq_supported, plus BF16 (30), which native_mmvq runs on its q8_1
+/// activations (native_bf16_q8.cu).  Other callers keep asking native_mmvq_supported.
+bool native_dense_supported(int ggml_type) noexcept;
+/// BF16 weights [n_out][n_in] times q8_1 activations (n_in a multiple of 256).
+void native_bf16_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream);
 std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out);
 void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                  int n_in, int n_out, int ncols, void* stream);
