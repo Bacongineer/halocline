@@ -55,11 +55,17 @@ these paths assume a shape the 27B does not have:
 
 ## Memory on one 24 GB card
 
-Weights at UD-Q4_K_XL are about 16 to 17 GB (the Qwen3.8-27B pack is 18.6 GB with vision). The engram table stays on
-storage or in RAM, as on the A3B. KV at 262,144 tokens follows the dense path's measured formats (q4_0 serves 262,144
-today; K8V4 reaches 175,616). UD-Q6_K_XL is tight and UD-Q8_K_XL does not fit: a dense model has no experts to leave in
-RAM, so those tiers need a dense layer offload the engine does not have. Plan the Q4_K_XL tier for day one and treat
-Q6/Q8 as a separate capability.
+Unsloth's Qwen3.8-27B tiers are the closest sizes on record (HF `unsloth/Qwen3.8-27B-GGUF`): UD-Q4_K_XL 17.7 GB,
+UD-Q5_K_XL 21.0 GB, UD-Q6_K_XL 25.3 GB. The engram table stays on storage or in RAM, as on the A3B. KV at 262,144 tokens
+follows the dense path's measured formats (q4_0 serves 262,144 today; K8V4 reaches 175,616). UD-Q6_K_XL is larger than
+the card on its own: a dense model has no experts to leave in RAM, so Q6 and Q8 tiers need a dense layer offload the
+engine does not have. UD-Q4_K_XL is the day-one tier, UD-Q5_K_XL the one to measure next, and Q6/Q8 a separate
+capability.
+
+`tools/day0_formats.py` on those GGUFs' headers (range reads, 2026-12-06): no tier has a BF16 matrix. UD-Q4_K_XL is
+Q8_0, Q3_K-Q6_K, IQ4_NL and IQ4_XS with a Q6_K head and a Q4_K embedding; UD-Q6_K_XL is Q8_0, Q4_K-Q6_K with a Q8_0
+head and a Q6_K embedding. Every projection type is one `native_mmvq` takes, so the dense dispatch needs no new matrix
+format. The head kernels do: a Q6_K head and a Q8_0 head at width 5120.
 
 ## Port plan, in order
 
