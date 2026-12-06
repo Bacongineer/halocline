@@ -24,7 +24,7 @@ shared expert's BF16 weights on fp32 activations is the lossless form, and this 
 
 ## Parity
 
-`parity-*.log`: `q80_vhead_parity` at both widths and `hc8_up_b16_parity`, all pass.
+`parity-*.txt`: `q80_vhead_parity` at both widths and `hc8_up_b16_parity`, all pass.
 
 ## Memory
 
