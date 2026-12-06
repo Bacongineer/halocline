@@ -1,0 +1,6 @@
+q80_proxy_parity: n_in 2560
+rows by map, 41037 of 100000 rows (893 without a token): bitwise against native_mmvq and the streamed kernel (0 differ); CPU reference max abs 3.289e-07, max rel (to the sum of |terms|) 1.472e-08
+2-bit copy by row map: bitwise; with holes, in two parts against at once: bitwise
+two-stage argmax, 200 trials over 41037 rows: picks differing from the exact argmax: by map 0, copy 0 (by map == copy: yes); from the CPU reference's 0 (near-ties 0); probability rel error to the exact softmax: mean 0.0009, bias +0.0006, max 0.0438
+cold, 41037 rows: two-stage 60.3 us (copy 32.8 MB, 545 GB/s) | streamed head + mask + top-prob 160.5 us (111.6 MB, 695 GB/s) | rows by map 165.2 us (676 GB/s) | 2.66x
+q80_proxy_parity: OK

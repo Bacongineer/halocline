@@ -29,13 +29,14 @@ listed in that folder's README.
 
 | Branch | What it runs | Weights | Status |
 |---|---|---|---|
-| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, both paths, sparse and dense | Qwen4-35B-A3B: Unsloth UD-Q6_K_XL by default, UD-IQ4_XS optional; Flash-Next: UD-IQ4_XS; dense: UD-Q4_K_XL and UD-IQ4_XS, tensors copied byte for byte | supported, the default |
+| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, both paths, sparse and dense | Qwen4-35B-A3B: Unsloth UD-Q8_K_XL by default, UD-Q6_K_XL and UD-IQ4_XS optional; Flash-Next: UD-IQ4_XS; dense: UD-Q4_K_XL and UD-IQ4_XS, tensors copied byte for byte | supported, the default |
 | [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | The sparse path on ISTA-DASLab's per-tensor bit allocation, a smaller expert pool for Ada cards with less VRAM | ISTA-DASLab GSQ-RCO IQ3_S, and SC117's abliterated build of it | experimental, untested |
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's OrcaSAQ-2 Cyber 27B Uncensored, byte-identical, at its native 262,144 tokens | bring your own copy; the repository hosts none | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini (Thinking Machines' looped MoE, 26B with 3.4B active) on its own forward: greedy identical to llama.cpp, KLD 0.0032 against the released precision | Unsloth UD-Q4_K_XL, tensors copied byte for byte | experimental |
 
-Each branch builds from its own clone and serves on its own ports (`main` 8092 and 8093, `halo-ista` 8094 and 8095,
-`halo-cyber` 8096, `halo-inkling` 8097), so they never share a build, a pack or a port.
+Each branch builds from its own clone, and its examples pass its own `--port` (`main` 8092 and 8093, `halo-ista` 8094
+and 8095, `halo-cyber` 8096, `halo-inkling` 8097), so they never share a build, a pack or a port. Without `--port`,
+`halocline serve` listens on 8080.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
@@ -45,12 +46,12 @@ Each branch builds from its own clone and serves on its own ports (`main` 8092 a
 |---|---|---|---|
 | Model | Qwen3.8-Flash-Next: 125B, 6B active, 512 experts | Qwen4-35B-A3B: 35B, 3B active, 256 experts (8 routed + 1 shared) | Qwen3.8-27B: 64 layers, no experts (stands in for Qwen4-27B) |
 | How it fits 24 GB | experts that miss the card live in page-locked RAM | all 10,240 layer/expert slots in VRAM (15.9 GiB); the 262,144-token server holds 18.1 GiB of weights and state with elastic KV, so every slot stays in VRAM (a CLI run that allocates the full 5.45 GiB KV up front trades 1.7 GiB back to RAM: 14.2 GiB, 88%) | every layer on the card; the token embedding in page-locked RAM |
-| Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-Q6_K_XL v3.1 by default, UD-IQ4_XS optional ([quant options](#qwen4-35b-a3b-quant-options)), repacked; the MTP head from the base checkpoint's BF16 `mtp.*` tensors | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
-| Mean KLD to BF16, top-1 | 0.08195, 90.45% | **0.02690, 93.33% (UD-Q6_K_XL)**; 0.06587, 89.72% (UD-IQ4_XS), against our own BF16 base ([`a3b-gdn-a3b-and-kld`](evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
-| Against llama.cpp, same GGUF | | pending | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
+| Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-Q8_K_XL v3.1 by default, UD-Q6_K_XL and UD-IQ4_XS optional ([quant options](#qwen4-35b-a3b-quant-options)), repacked; the MTP head from the base checkpoint's BF16 `mtp.*` tensors | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
+| Mean KLD to BF16, top-1 | 0.08195, 90.45% | **0.02164, 93.98% (UD-Q8_K_XL)**; 0.02690, 93.33% (UD-Q6_K_XL); 0.06587, 89.72% (UD-IQ4_XS), against our own BF16 base ([`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/), [`a3b-gdn-a3b-and-kld`](evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
+| Against llama.cpp, same GGUF | | closer to BF16 on UD-Q6_K_XL: 0.02690 (int8 KV) against llama.cpp's 0.03053 (f16 KV) ([`a3b-q6kxl-kld-vs-llamacpp`](evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)) | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
 | Prefill | 5,322 t/s at 16K, 5,070 at 64K | UD-Q6_K_XL: 10,700 t/s at 16K, 11,400 at 64K ([`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/)). UD-IQ4_XS: 8,400-11,300 t/s at 16K and 12,100 at 64K, 1.8x Flash-Next at both; 111 t/s for a 32-token prompt ([`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/)) | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
-| Decode, MTP drafter | 212 t/s over three fixtures | UD-Q6_K_XL: 178 conversation, 210 structured, 165 prose ([`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/)). UD-IQ4_XS: 216.7 t/s on live agent traffic, 207-214 t/s on a 33K prompt, 155 t/s at 8K with the drafter (72.7% of drafts kept); 177.8 t/s direct and 186.3 through the console at 262,144 (78.5% and 68.8% kept) ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
-| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV, 10,000 of 10,000 expert slots on the card; 500,000 measured on k8v4 (5.1 GiB of KV with the drafter's, 93% of the slots, 124.6 t/s, [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/)); since 2026-12-04 both the 262K and the 500K console entries serve UD-Q6_K_XL | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
+| Decode, MTP drafter | 212 t/s over three fixtures | UD-Q8_K_XL: 171 conversation, 217 structured, 162 prose; UD-Q6_K_XL on the same build 223 / 273 / 205, with the A3B draft vocabulary ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)). UD-Q6_K_XL before the A3B head and hc read: 178 / 210 / 165 ([`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/)). UD-IQ4_XS: 216.7 t/s on live agent traffic, 207-214 t/s on a 33K prompt, 155 t/s at 8K with the drafter (72.7% of drafts kept); 177.8 t/s direct and 186.3 through the console at 262,144 (78.5% and 68.8% kept) ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
+| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV, 10,000 of 10,000 expert slots on the card; 500,000 measured on k8v4 (5.1 GiB of KV with the drafter's, 93% of the slots, 124.6 t/s, [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/)); since 2026-12-06 both the 262K and the 500K console entries serve UD-Q8_K_XL; on UD-Q8_K_XL at 500,000 a passphrase planted at 40% of a 375,799-token prompt came back exactly ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)) | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
 | Vision | `--vision dynamic`: the encoder on the card, 1.2 s median to the first token on an image ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)) | `--vision dynamic` with the BF16 projector: a 1,021-token image prompt read at 4,143 tok/s and answered in 0.9 s ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | `--vision dynamic`: the encoder borrows the prompt workspace, 0.53 s median to the first token on an image against 14.4 s on the CPU ([`halocline-vision-lend`](evals/2026-11-21/halocline-vision-lend/)) |
 | Status | **runs**, served through llama-swap | **runs**, served through the console with vision | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
 | Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/), [`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/), [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/), [`a3b-q6kxl-tail`](evals/2026-12-04/a3b-q6kxl-tail/), [`a3b-gdn-a3b-and-kld`](evals/2026-12-04/a3b-gdn-a3b-and-kld/), [`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
@@ -59,20 +60,27 @@ Each branch builds from its own clone and serves on its own ports (`main` 8092 a
 
 ## Qwen4-35B-A3B quant options
 
-Measured 2026-12-04 on one RTX 4090 at 350 W. KLD comes from Halocline's quality gate against a BF16 base built
+Measured 2026-12-04 to 2026-12-06 on one RTX 4090 at 350 W. KLD comes from Halocline's quality gate against a BF16 base built
 with `llama-perplexity --kl-divergence-base` from Unsloth's BF16 GGUF (wikitext-2, 100 chunks of 512, base PPL 7.5364,
 sha256 `ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641`). The gate scores 25,500 rows through
 the decode path.
 
 | Unsloth tier | Mean KLD | Same top-1 | PPL (base 7.5257 on the scored rows) | Decode t/s, conversation / structured / prose | Prefill t/s, 16K / 64K | Pack | Status |
 |---|--:|--:|--:|--:|--:|--:|---|
-| **UD-Q6_K_XL** (default) | **0.02690** | **93.33%** | 7.5236 | 178 / 210 / 165 | 10,700 / 11,400 | 50.0 GiB | served |
+| **UD-Q8_K_XL** (default) | **0.02164** | **93.98%** | 7.5387 | 171 / 217 / 162 | | 61.3 GiB | served |
+| UD-Q6_K_XL | 0.02690 | 93.33% | 7.5236 | 178 / 210 / 165 | 10,700 / 11,400 | 50.0 GiB | optional |
 | UD-IQ4_XS | 0.06587 | 89.72% | 7.6005 | 208 / 246 / 198 | 11,500 / 12,200 | 31.5 GiB | optional |
-| UD-Q8_K_XL | not measured | | | | | 61.3 GiB | does not load yet: its dense projections are BF16 |
 
 UD-Q6_K_XL cuts the mean KLD to BF16 by 59% and costs 15% of decode speed. Two kernel changes made it possible: the MoE tail and
 the sm_89 mid chain now run at the A3B's widths (n_ff 512, n_embd 2048), and the tail takes a Q6_K down projection.
-Before them the engine refused Q6_K experts at this shape. Every number above names its run in `evals/2026-12-04/`.
+Before them the engine refused Q6_K experts at this shape.
+
+UD-Q8_K_XL takes another fifth off the mean KLD. It keeps every attention, GDN, indexer and shared-expert projection in
+BF16, and the engine reads them on their fp32 activations (llama.cpp's MMVF); its decode cost against UD-Q6_K_XL is
+those projections' bytes, read once per pass. `--bf16-tc` runs them on tensor cores with BF16-rounded activations: the
+engine reports it as lossy, and on this model it decodes slower. UD-Q8_K_XL's decode row is from `a3b-integ`, where
+UD-Q6_K_XL decodes 223 / 273 / 205 ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)); its gate is
+[`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/). The other numbers name their runs in `evals/2026-12-04/`.
 
 NInfer serves the same Qwen3.8-27B on the same card from its own requantized weights. I measure the two engines with
 the same prompts, through the same llama-swap, one engine on the card at a time.
@@ -317,6 +325,7 @@ That is the default profile: 262,144 tokens on rotated 4-bit K and V. For the lo
 replace `--long-context` with `--max-context 175616 --kv k8v4 --mtp-kv int8`; `examples/` has both as config files.
 
 OpenAI and Anthropic clients talk to `http://127.0.0.1:8093/v1`, and the same address in a browser shows the stats page.
+Leave out `--port` and the server listens on 8080.
 It binds to loopback by default. To expose it, read [security](docs/configuration/index.md) and set `--api-key`. To run
 it beside other models under [llama-swap](https://github.com/mostlygeek/llama-swap), add one entry whose `cmd` is that
 line and whose `proxy` is that port.
@@ -369,6 +378,7 @@ size does to the expert pool, and what a row records.
 | `evals/` | every measurement: command, raw JSON, logs, and the script that made it |
 | `gates/` | SASS hashes per step, whole objects and per function |
 | `console/`, [`docs/console.md`](docs/console.md) | the console: one page and one API port for every model on the machine |
+| [`docs/hosting.md`](docs/hosting.md) | your CPU, RAM and PCIe link: what moves sparse decode, what to measure, the host table |
 | [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
 | [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
 | [`docs/internal/`](docs/internal/) | working notes, not user docs: the reference machine, the recipe, the port notes, the build spec and review notes (`design/`), and the research notes with sources (`research/`) |

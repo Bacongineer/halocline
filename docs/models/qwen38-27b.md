@@ -1,7 +1,7 @@
 # Qwen3.8-27B (dense)
 
 Qwen3.8-27B is the dense half of the engine: a 27B hybrid with no experts and no router, standing in for Qwen4-27B until
-its weights exist. It is the simpler model to hold close to BF16, and the path Qwen4-27B will use.
+its weights exist ([readiness and port plan](../qwen4-27b.md)). It is the simpler model to hold close to BF16, and the path Qwen4-27B will use.
 
 The path runs since 2026-11-17 on Unsloth's v3.1 GGUF quants. The
 [roadmap](../roadmap.md#p1-the-dense-path-qwen38-27b-the-priority) holds the state and every measured number: D1 is

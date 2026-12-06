@@ -1302,9 +1302,8 @@ class Service:
                     line_hit = False                    # the thinking's recent lines repeat (LineLoop)
                     for ev in opening:
                         yield "event", ev
+                    text_cap_settled = not isinstance(ids, PromptText)
                     while True:
-                        if isinstance(ids, PromptText) and ids.max_new:
-                            max_new = ids.max_new       # settled by the engine at PT (a clipped cap)
                         # answer now stops the engine at its own pace: the tokens it still writes are kept, so the
                         # next pass extends exactly what it holds and reads only the close
                         soft = threading.Event() if soft_stops else None
@@ -1335,16 +1334,21 @@ class Service:
                             # a held-back tool argument can leave the stream silent for long: ping after a quiet spell
                             last_out = time.monotonic()
                             for t in gen:
-                                # The engine settles a text prompt's output cap before its first token.
-                                if isinstance(ids, PromptText) and ids.max_new:
-                                    max_new = ids.max_new
+                                # PT reports the cap of the first engine pass, not necessarily the request.
+                                # Validate the full request against the counted prompt before sending any tokens.
+                                if not text_cap_settled and ids.n is not None and ids.max_new is not None:
+                                    if capped:
+                                        max_new = ids.settle(ids.n, max_new, self.engine.max_context)
+                                    else:
+                                        max_new = ids.max_new
+                                    text_cap_settled = True
                                 if thinking and not budget_ready and (not isinstance(ids, PromptText) or ids.n is not None):
                                     budget = self.answer_budget(budget_req, max_new, budget)
                                     budget_ready = True
                                 if t is None:               # heartbeat
                                     if isinstance(ids, PromptText) and ids.n is not None and st.get("prompt_tokens") != ids.n:
                                         with self.status_lock:  # the engine has counted the prompt
-                                            st.update(prompt_tokens=ids.n, max_tokens=ids.max_new or max_new)
+                                            st.update(prompt_tokens=ids.n, max_tokens=max_new)
                                     last_print = self._progress(last_print, st=st)
                                     last_out = time.monotonic()
                                     yield "ping", None

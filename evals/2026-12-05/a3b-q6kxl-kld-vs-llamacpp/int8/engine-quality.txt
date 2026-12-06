@@ -1,0 +1,962 @@
+halo: gpu: RTX 4090 (nvidia-smi 0)
+halo generate: experts Q6_K/Q6_K, layers 0-39: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+halo generate: PCIe probe: 23.9 GB/s host->device (best of 23.9 23.9 23.9 23.9) -> pcie_frac 0.55 (default 0.55)
+halo generate: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halo generate: Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo experts (largest blob 2.58 MB), token embedding Q8_0 in mapped host memory (515 MiB, 0.4 s), its first 8192 rows in VRAM (17.0 MiB)
+halo generate: profile a3b-learned.prof: 10240 ranked pairs, built for 10240 slots
+halo load: total 29243133440
+halo load: plan cuda0 2819018240
+halo load: cuda0 0 130175488
+halo load: cuda0 2298624 130175488
+halo load: cuda0 19211008 130175488
+halo load: cuda0 35988224 130175488
+halo load: cuda0 44475136 130175488
+halo load: cuda0 45856384 130175488
+halo load: cuda0 47502080 130175488
+halo load: cuda0 49599744 130175488
+halo load: cuda0 51898368 130175488
+halo load: cuda0 53218048 130175488
+halo load: cuda0 54994944 130175488
+halo load: cuda0 57092608 130175488
+halo load: cuda0 59391232 130175488
+halo load: cuda0 60710912 130175488
+halo load: cuda0 62487808 130175488
+halo load: cuda0 64585472 130175488
+halo load: cuda0 66884096 130175488
+halo load: cuda0 68203776 130175488
+halo load: cuda0 69585024 130175488
+halo load: cuda0 71230720 130175488
+halo load: cuda0 73328384 130175488
+halo load: cuda0 75627008 130175488
+halo load: cuda0 76946688 130175488
+halo load: cuda0 78723584 130175488
+halo load: cuda0 80821248 130175488
+halo load: cuda0 83119872 130175488
+halo load: cuda0 84441600 130175488
+halo load: cuda0 87064064 130175488
+halo load: cuda0 89364736 130175488
+halo load: cuda0 92056832 130175488
+halo load: cuda0 94355456 130175488
+halo load: cuda0 95675136 130175488
+halo load: cuda0 97452032 130175488
+halo load: cuda0 99549696 130175488
+halo load: cuda0 101848320 130175488
+halo load: cuda0 103168000 130175488
+halo load: cuda0 104944896 130175488
+halo load: cuda0 107042560 130175488
+halo load: cuda0 109341184 130175488
+halo load: cuda0 110660864 130175488
+halo load: cuda0 112437760 130175488
+halo load: cuda0 114535424 130175488
+halo load: cuda0 116834048 130175488
+halo load: cuda0 118247936 130175488
+halo load: cuda0 119558656 130175488
+halo load: cuda0 120869376 130175488
+halo load: cuda0 122180096 130175488
+halo load: cuda0 123490816 130175488
+halo load: cuda0 124801536 130175488
+halo load: cuda0 126112256 130175488
+halo load: cuda0 127422976 130175488
+halo load: cuda0 128733696 130175488
+halo load: cuda0 130044416 130175488
+halo load: cuda0 130175488 130175488
+halo generate: 124 MiB of weights loaded from Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo in 0.2 s (414 tensors skipped: served from the source tensors)
+halo hc8: 162 hyper-connection matrices held only as 8-bit copies (347 MiB of copies) in 0.0 s
+halo load: cuda0 0 1492910080
+halo load: cuda0 26738688 1492910080
+halo load: cuda0 47906816 1492910080
+halo load: cuda0 65732608 1492910080
+halo load: cuda0 86900736 1492910080
+halo load: cuda0 104726528 1492910080
+halo load: cuda0 127008768 1492910080
+halo load: cuda0 144834560 1492910080
+halo load: cuda0 176029696 1492910080
+halo load: cuda0 197197824 1492910080
+halo load: cuda0 215023616 1492910080
+halo load: cuda0 236191744 1492910080
+halo load: cuda0 254017536 1492910080
+halo load: cuda0 276299776 1492910080
+halo load: cuda0 294125568 1492910080
+halo load: cuda0 325320704 1492910080
+halo load: cuda0 346488832 1492910080
+halo load: cuda0 364314624 1492910080
+halo load: cuda0 385482752 1492910080
+halo load: cuda0 403308544 1492910080
+halo load: cuda0 425590784 1492910080
+halo load: cuda0 443416576 1492910080
+halo load: cuda0 474611712 1492910080
+halo load: cuda0 495779840 1492910080
+halo load: cuda0 513605632 1492910080
+halo load: cuda0 534773760 1492910080
+halo load: cuda0 552599552 1492910080
+halo load: cuda0 573767680 1492910080
+halo load: cuda0 591593472 1492910080
+halo load: cuda0 613875712 1492910080
+halo load: cuda0 631701504 1492910080
+halo load: cuda0 662896640 1492910080
+halo load: cuda0 684064768 1492910080
+halo load: cuda0 701890560 1492910080
+halo load: cuda0 723058688 1492910080
+halo load: cuda0 740884480 1492910080
+halo load: cuda0 763166720 1492910080
+halo load: cuda0 780992512 1492910080
+halo load: cuda0 812187648 1492910080
+halo load: cuda0 833355776 1492910080
+halo load: cuda0 851181568 1492910080
+halo load: cuda0 873463808 1492910080
+halo load: cuda0 891289600 1492910080
+halo load: cuda0 922484736 1492910080
+halo load: cuda0 944766976 1492910080
+halo load: cuda0 962592768 1492910080
+halo load: cuda0 993787904 1492910080
+halo load: cuda0 1014956032 1492910080
+halo load: cuda0 1032781824 1492910080
+halo load: cuda0 1053949952 1492910080
+halo load: cuda0 1071775744 1492910080
+halo load: cuda0 1094057984 1492910080
+halo load: cuda0 1111883776 1492910080
+halo load: cuda0 1143078912 1492910080
+halo load: cuda0 1164247040 1492910080
+halo load: cuda0 1182072832 1492910080
+halo load: cuda0 1203240960 1492910080
+halo load: cuda0 1221066752 1492910080
+halo load: cuda0 1243348992 1492910080
+halo load: cuda0 1261174784 1492910080
+halo load: cuda0 1292369920 1492910080
+halo load: cuda0 1313538048 1492910080
+halo load: cuda0 1331363840 1492910080
+halo load: cuda0 1352531968 1492910080
+halo load: cuda0 1370357760 1492910080
+halo load: cuda0 1392640000 1492910080
+halo load: cuda0 1410465792 1492910080
+halo load: cuda0 1441660928 1492910080
+halo load: cuda0 1462829056 1492910080
+halo load: cuda0 1480654848 1492910080
+halo load: cuda0 1492910080 1492910080
+halo generate: 250 native projection matrices, 1423.75 MiB of weights, in 0.9 s
+halo load: ngram 0 21760487424
+halo: warning: PLE table lock incomplete (mlock failed (raise ulimit -l)): touching its pages instead
+halo load: ngram 268435456 21760487424
+halo load: ngram 536870912 21760487424
+halo load: ngram 805306368 21760487424
+halo load: ngram 1073741824 21760487424
+halo load: ngram 1342177280 21760487424
+halo load: ngram 1610612736 21760487424
+halo load: ngram 1879048192 21760487424
+halo load: ngram 2147483648 21760487424
+halo load: ngram 2415919104 21760487424
+halo load: ngram 2684354560 21760487424
+halo load: ngram 2952790016 21760487424
+halo load: ngram 3221225472 21760487424
+halo load: ngram 3489660928 21760487424
+halo load: ngram 3758096384 21760487424
+halo load: ngram 4026531840 21760487424
+halo load: ngram 4294967296 21760487424
+halo load: ngram 4563402752 21760487424
+halo load: ngram 4831838208 21760487424
+halo load: ngram 5100273664 21760487424
+halo load: ngram 5368709120 21760487424
+halo load: ngram 5637144576 21760487424
+halo load: ngram 5905580032 21760487424
+halo load: ngram 6174015488 21760487424
+halo load: ngram 6442450944 21760487424
+halo load: ngram 6710886400 21760487424
+halo load: ngram 6979321856 21760487424
+halo load: ngram 7247757312 21760487424
+halo load: ngram 7516192768 21760487424
+halo load: ngram 7784628224 21760487424
+halo load: ngram 8053063680 21760487424
+halo load: ngram 8321499136 21760487424
+halo load: ngram 8589934592 21760487424
+halo load: ngram 8858370048 21760487424
+halo load: ngram 9126805504 21760487424
+halo load: ngram 9395240960 21760487424
+halo load: ngram 9663676416 21760487424
+halo load: ngram 9932111872 21760487424
+halo load: ngram 10200547328 21760487424
+halo load: ngram 10468982784 21760487424
+halo load: ngram 10737418240 21760487424
+halo load: ngram 11005853696 21760487424
+halo load: ngram 11274289152 21760487424
+halo load: ngram 11542724608 21760487424
+halo load: ngram 11811160064 21760487424
+halo load: ngram 12079595520 21760487424
+halo load: ngram 12348030976 21760487424
+halo load: ngram 12616466432 21760487424
+halo load: ngram 12884901888 21760487424
+halo load: ngram 13153337344 21760487424
+halo load: ngram 13421772800 21760487424
+halo load: ngram 13690208256 21760487424
+halo load: ngram 13958643712 21760487424
+halo load: ngram 14227079168 21760487424
+halo load: ngram 14495514624 21760487424
+halo load: ngram 14763950080 21760487424
+halo load: ngram 15032385536 21760487424
+halo load: ngram 15300820992 21760487424
+halo load: ngram 15569256448 21760487424
+halo load: ngram 15837691904 21760487424
+halo load: ngram 16106127360 21760487424
+halo load: ngram 16374562816 21760487424
+halo load: ngram 16642998272 21760487424
+halo load: ngram 16911433728 21760487424
+halo load: ngram 17179869184 21760487424
+halo load: ngram 17448304640 21760487424
+halo load: ngram 17716740096 21760487424
+halo load: ngram 17985175552 21760487424
+halo load: ngram 18253611008 21760487424
+halo load: ngram 18522046464 21760487424
+halo load: ngram 18790481920 21760487424
+halo load: ngram 19058917376 21760487424
+halo load: ngram 19327352832 21760487424
+halo load: ngram 19595788288 21760487424
+halo load: ngram 19864223744 21760487424
+halo load: ngram 20132659200 21760487424
+halo load: ngram 20401094656 21760487424
+halo load: ngram 20669530112 21760487424
+halo load: ngram 20937965568 21760487424
+halo load: ngram 21206401024 21760487424
+halo load: ngram 21474836480 21760487424
+halo load: ngram 21743271936 21760487424
+halo load: ngram 21760487424 21760487424
+halo generate: PLE table loaded (not locked) (--ple-io ram) in 1.8 s
+halo generate: PLE on, table 160003584 rows of Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo
+halo load: kv cuda0 526018048 262144 3269092864
+halo mtp: draft geometry: n_embd 2048, n_ff 512, 256 experts, 16 heads, blob 884736
+halo hc8: the draft layer's hyper-connection matrices as 8-bit copies only (24.0 MiB of bf16 left out)
+halo load: cuda0 0 270433280
+halo load: cuda0 43940864 270433280
+halo load: cuda0 270433280 270433280
+halo load: cuda0 270433280 270433280
+halo load: kv draft cuda0 44304736 262144 312740192
+halo mtp: draft layer loaded, 270 MiB of VRAM (experts 216, dense 42), files read in 0.24 s (1096 MiB/s)
+halo load: cuda0 0 540344320
+halo load: cuda0 540344320 540344320
+halo load: cuda0 540344320 540344320
+halo generate: native head: Q8_0, 540344320 bytes, in 0.3 s
+halo generate: GPU 0: NVIDIA GeForce RTX 4090, compute capability 8.9
+halo generate: experts via mmap (--mmap-experts)
+halo load: cuda0 0 385155072
+halo load: cuda0 4718592 385155072
+halo load: cuda0 9474048 385155072
+halo load: cuda0 14229504 385155072
+halo load: cuda0 18984960 385155072
+halo load: cuda0 23740416 385155072
+halo load: cuda0 28495872 385155072
+halo load: cuda0 33251328 385155072
+halo load: cuda0 38006784 385155072
+halo load: cuda0 42762240 385155072
+halo load: cuda0 47517696 385155072
+halo load: cuda0 52273152 385155072
+halo load: cuda0 57028608 385155072
+halo load: cuda0 61784064 385155072
+halo load: cuda0 66539520 385155072
+halo load: cuda0 71294976 385155072
+halo load: cuda0 76050432 385155072
+halo load: cuda0 80805888 385155072
+halo load: cuda0 85561344 385155072
+halo load: cuda0 90316800 385155072
+halo load: cuda0 95072256 385155072
+halo load: cuda0 99827712 385155072
+halo load: cuda0 104583168 385155072
+halo load: cuda0 109338624 385155072
+halo load: cuda0 114094080 385155072
+halo load: cuda0 118849536 385155072
+halo load: cuda0 123604992 385155072
+halo load: cuda0 128360448 385155072
+halo load: cuda0 133115904 385155072
+halo load: cuda0 137871360 385155072
+halo load: cuda0 142626816 385155072
+halo load: cuda0 147382272 385155072
+halo load: cuda0 152137728 385155072
+halo load: cuda0 156893184 385155072
+halo load: cuda0 161648640 385155072
+halo load: cuda0 166404096 385155072
+halo load: cuda0 171159552 385155072
+halo load: cuda0 175915008 385155072
+halo load: cuda0 180670464 385155072
+halo load: cuda0 185425920 385155072
+halo load: cuda0 190181376 385155072
+halo load: cuda0 194936832 385155072
+halo load: cuda0 199692288 385155072
+halo load: cuda0 204447744 385155072
+halo load: cuda0 209203200 385155072
+halo load: cuda0 213958656 385155072
+halo load: cuda0 218714112 385155072
+halo load: cuda0 223469568 385155072
+halo load: cuda0 228225024 385155072
+halo load: cuda0 232980480 385155072
+halo load: cuda0 237735936 385155072
+halo load: cuda0 242491392 385155072
+halo load: cuda0 247246848 385155072
+halo load: cuda0 252002304 385155072
+halo load: cuda0 256757760 385155072
+halo load: cuda0 261513216 385155072
+halo load: cuda0 266268672 385155072
+halo load: cuda0 271024128 385155072
+halo load: cuda0 275779584 385155072
+halo load: cuda0 280535040 385155072
+halo load: cuda0 285290496 385155072
+halo load: cuda0 290045952 385155072
+halo load: cuda0 294801408 385155072
+halo load: cuda0 299556864 385155072
+halo load: cuda0 304312320 385155072
+halo load: cuda0 309067776 385155072
+halo load: cuda0 313823232 385155072
+halo load: cuda0 318578688 385155072
+halo load: cuda0 323334144 385155072
+halo load: cuda0 328089600 385155072
+halo load: cuda0 332845056 385155072
+halo load: cuda0 337600512 385155072
+halo load: cuda0 342355968 385155072
+halo load: cuda0 347111424 385155072
+halo load: cuda0 351866880 385155072
+halo load: cuda0 356622336 385155072
+halo load: cuda0 361377792 385155072
+halo load: cuda0 366133248 385155072
+halo load: cuda0 370888704 385155072
+halo load: cuda0 375644160 385155072
+halo load: cuda0 380399616 385155072
+halo load: cuda0 385155072 385155072
+halo load: cuda0 385155072 385155072
+halo hc8: 8-bit hyper-connection copies, 360 MiB of VRAM
+halo generate: expert cache auto: 19.99 GiB free, 700 MiB reserved (+6 MiB for the draft head, +169 MiB for what loads after) -> 7961 slots
+halo generate: elastic KV: 32768 cells backed per session, the other 2.80 GiB of KV are the expert cache's last 1168 slots until a request needs them
+halo generate: expert cache 7961 slots, 19.13 GiB of VRAM; policy is
+halo generate: the GPU computes the experts in the cache; it rounds differently from the CPU,
+                 so a reply can differ slightly from a run without the cache (same quality).
+                 PROFILE, ranked by routing frequency, no eviction.
+halo load: plan cuda0 23362219520
+halo load: plan ram 5880913920
+halo load: cuda0 0 20543201280
+halo load: cuda0 206438400 20543201280
+halo load: cuda0 412876800 20543201280
+halo load: cuda0 619315200 20543201280
+halo load: cuda0 825753600 20543201280
+halo load: cuda0 1032192000 20543201280
+halo load: cuda0 1238630400 20543201280
+halo load: cuda0 1445068800 20543201280
+halo load: cuda0 1651507200 20543201280
+halo load: cuda0 1857945600 20543201280
+halo load: cuda0 2064384000 20543201280
+halo load: cuda0 2270822400 20543201280
+halo load: cuda0 2477260800 20543201280
+halo load: cuda0 2683699200 20543201280
+halo load: cuda0 2890137600 20543201280
+halo load: cuda0 3096576000 20543201280
+halo load: cuda0 3303014400 20543201280
+halo load: cuda0 3509452800 20543201280
+halo load: cuda0 3715891200 20543201280
+halo load: cuda0 3922329600 20543201280
+halo load: cuda0 4128768000 20543201280
+halo load: cuda0 4335206400 20543201280
+halo load: cuda0 4541644800 20543201280
+halo load: cuda0 4748083200 20543201280
+halo load: cuda0 4954521600 20543201280
+halo load: cuda0 5160960000 20543201280
+halo load: cuda0 5367398400 20543201280
+halo load: cuda0 5573836800 20543201280
+halo load: cuda0 5780275200 20543201280
+halo load: cuda0 5986713600 20543201280
+halo load: cuda0 6193152000 20543201280
+halo load: cuda0 6399590400 20543201280
+halo load: cuda0 6606028800 20543201280
+halo load: cuda0 6812467200 20543201280
+halo load: cuda0 7018905600 20543201280
+halo load: cuda0 7225344000 20543201280
+halo load: cuda0 7431782400 20543201280
+halo load: cuda0 7638220800 20543201280
+halo load: cuda0 7844659200 20543201280
+halo load: cuda0 8051097600 20543201280
+halo load: cuda0 8257536000 20543201280
+halo load: cuda0 8463974400 20543201280
+halo load: cuda0 8670412800 20543201280
+halo load: cuda0 8876851200 20543201280
+halo load: cuda0 9083289600 20543201280
+halo load: cuda0 9289728000 20543201280
+halo load: cuda0 9496166400 20543201280
+halo load: cuda0 9702604800 20543201280
+halo load: cuda0 9909043200 20543201280
+halo load: cuda0 10115481600 20543201280
+halo load: cuda0 10321920000 20543201280
+halo load: cuda0 10528358400 20543201280
+halo load: cuda0 10734796800 20543201280
+halo load: cuda0 10941235200 20543201280
+halo load: cuda0 11147673600 20543201280
+halo load: cuda0 11354112000 20543201280
+halo load: cuda0 11560550400 20543201280
+halo load: cuda0 11766988800 20543201280
+halo load: cuda0 11973427200 20543201280
+halo load: cuda0 12179865600 20543201280
+halo load: cuda0 12386304000 20543201280
+halo load: cuda0 12592742400 20543201280
+halo load: cuda0 12799180800 20543201280
+halo load: cuda0 13005619200 20543201280
+halo load: cuda0 13212057600 20543201280
+halo load: cuda0 13418496000 20543201280
+halo load: cuda0 13624934400 20543201280
+halo load: cuda0 13831372800 20543201280
+halo load: cuda0 14037811200 20543201280
+halo load: cuda0 14244249600 20543201280
+halo load: cuda0 14450688000 20543201280
+halo load: cuda0 14657126400 20543201280
+halo load: cuda0 14863564800 20543201280
+halo load: cuda0 15070003200 20543201280
+halo load: cuda0 15276441600 20543201280
+halo load: cuda0 15482880000 20543201280
+halo load: cuda0 15689318400 20543201280
+halo load: cuda0 15895756800 20543201280
+halo load: cuda0 16102195200 20543201280
+halo load: cuda0 16308633600 20543201280
+halo load: cuda0 16515072000 20543201280
+halo load: cuda0 16721510400 20543201280
+halo load: cuda0 16927948800 20543201280
+halo load: cuda0 17134387200 20543201280
+halo load: cuda0 17340825600 20543201280
+halo load: cuda0 17547264000 20543201280
+halo load: cuda0 17753702400 20543201280
+halo load: cuda0 17960140800 20543201280
+halo load: cuda0 18166579200 20543201280
+halo load: cuda0 18373017600 20543201280
+halo load: cuda0 18579456000 20543201280
+halo load: cuda0 18785894400 20543201280
+halo load: cuda0 18992332800 20543201280
+halo load: cuda0 19198771200 20543201280
+halo load: cuda0 19405209600 20543201280
+halo load: cuda0 19611648000 20543201280
+halo load: cuda0 19818086400 20543201280
+halo load: cuda0 20024524800 20543201280
+halo load: cuda0 20230963200 20543201280
+halo load: cuda0 20437401600 20543201280
+halo load: cuda0 20543201280 20543201280
+halo generate: pre-filled 7961 of 7961 slots from the profile in 11.9 s (1732 MB/s); slot 0 verified
+halo generate: R4 hit path ON - resident experts are computed on the GPU
+halo generate: session is up (engine 0.1.0)
+halo generate: token graph hit path: 7961 resident experts, decided on the device
+halo generate: 23 expert-pool workers + the host thread
+halo: FileExpertSource: allocating 16.01 GiB page-locked cache complement
+halo load: plan ram 5880913920
+halo load: ram 0 5880913920
+halo: FileExpertSource: copied cache complement through layer 8/40 (4.48 GiB, 3 s)
+halo: FileExpertSource: copied cache complement through layer 16/40 (7.20 GiB, 4 s)
+halo load: ram 5160960 5880913920
+halo load: ram 64512000 5880913920
+halo load: ram 139345920 5880913920
+halo load: ram 227082240 5880913920
+halo: FileExpertSource: copied cache complement through layer 24/40 (10.14 GiB, 6 s)
+halo load: ram 286433280 5880913920
+halo load: ram 345784320 5880913920
+halo load: ram 412876800 5880913920
+halo load: ram 472227840 5880913920
+halo load: ram 531578880 5880913920
+halo load: ram 601251840 5880913920
+halo load: ram 665763840 5880913920
+halo load: ram 725114880 5880913920
+halo load: ram 789626880 5880913920
+halo load: ram 848977920 5880913920
+halo load: ram 916070400 5880913920
+halo load: ram 975421440 5880913920
+halo load: ram 1039933440 5880913920
+halo load: ram 1099284480 5880913920
+halo load: ram 1166376960 5880913920
+halo load: ram 1225728000 5880913920
+halo load: ram 1285079040 5880913920
+halo load: ram 1344430080 5880913920
+halo load: ram 1403781120 5880913920
+halo load: ram 1473454080 5880913920
+halo load: ram 1535385600 5880913920
+halo load: ram 1599897600 5880913920
+halo load: ram 1659248640 5880913920
+halo load: ram 1718599680 5880913920
+halo load: ram 1777950720 5880913920
+halo load: ram 1837301760 5880913920
+halo load: ram 1896652800 5880913920
+halo load: ram 1961164800 5880913920
+halo load: ram 2023096320 5880913920
+halo load: ram 2085027840 5880913920
+halo load: ram 2149539840 5880913920
+halo load: ram 2211471360 5880913920
+halo load: ram 2275983360 5880913920
+halo load: ram 2343075840 5880913920
+halo load: ram 2402426880 5880913920
+halo load: ram 2461777920 5880913920
+halo load: ram 2528870400 5880913920
+halo load: ram 2601123840 5880913920
+halo load: ram 2670796800 5880913920
+halo load: ram 2732728320 5880913920
+halo load: ram 2792079360 5880913920
+halo load: ram 2851430400 5880913920
+halo load: ram 2913361920 5880913920
+halo load: ram 2975293440 5880913920
+halo load: ram 3037224960 5880913920
+halo load: ram 3096576000 5880913920
+halo load: ram 3158507520 5880913920
+halo load: ram 3220439040 5880913920
+halo load: ram 3290112000 5880913920
+halo load: ram 3354624000 5880913920
+halo load: ram 3421716480 5880913920
+halo load: ram 3481067520 5880913920
+halo load: ram 3540418560 5880913920
+halo load: ram 3599769600 5880913920
+halo load: ram 3666862080 5880913920
+halo load: ram 3728793600 5880913920
+halo load: ram 3793305600 5880913920
+halo: FileExpertSource: copied cache complement through layer 32/40 (13.95 GiB, 8 s)
+halo load: ram 3852656640 5880913920
+halo load: ram 3914588160 5880913920
+halo load: ram 3973939200 5880913920
+halo load: ram 4033290240 5880913920
+halo load: ram 4092641280 5880913920
+halo load: ram 4151992320 5880913920
+halo load: ram 4211343360 5880913920
+halo load: ram 4273274880 5880913920
+halo load: ram 4335206400 5880913920
+halo load: ram 4399718400 5880913920
+halo load: ram 4459069440 5880913920
+halo load: ram 4518420480 5880913920
+halo load: ram 4590673920 5880913920
+halo load: ram 4660346880 5880913920
+halo load: ram 4719697920 5880913920
+halo load: ram 4781629440 5880913920
+halo load: ram 4853882880 5880913920
+halo load: ram 4913233920 5880913920
+halo load: ram 5000970240 5880913920
+halo load: ram 5065482240 5880913920
+halo load: ram 5127413760 5880913920
+halo load: ram 5197086720 5880913920
+halo load: ram 5259018240 5880913920
+halo load: ram 5318369280 5880913920
+halo load: ram 5380300800 5880913920
+halo load: ram 5447393280 5880913920
+halo load: ram 5511905280 5880913920
+halo load: ram 5571256320 5880913920
+halo load: ram 5646090240 5880913920
+halo load: ram 5705441280 5880913920
+halo load: ram 5775114240 5880913920
+halo load: ram 5839626240 5880913920
+halo: FileExpertSource: copied cache complement through layer 40/40 (16.01 GiB, 10 s)
+halo load: ram 5880913920 5880913920
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 9.7 s (1.77 GB/s, 100.0% unbuffered), registration 0.4 s
+halo: FileExpertSource: mapped pinned cache complement ready: resident 16.01 GiB, pinned 16.01 GiB in 10 s; page-locked and mapped
+halo: FileExpertSource: 4381 of the prompt path's 4381 lendable slots keep their experts in RAM too
+halo generate: resident RAM mode: 16.01 GiB of experts in RAM (page-locked), 7961 in the GPU cache; adaptive swaps off
+halo generate: prompt path lends at most 85% of the cache (65% of the expert bytes pinned)
+halo serve: prompt chunk auto: 32768 tokens, a 384-slot ring
+halo serve: the prompt path borrows 3213 CUDA0 cache slots (7.72 GiB)
+halo: mid_chain: sm_89 kernel, 128 CTAs of 512 threads
+halo: hc read: sm_89 kernel, 128 CTAs of 512 threads
+halo verify: side branches at stream priority -5
+halo verify: lazy GDN commit off, L2 read-ahead after the MoE grid: compute capability 8.x
+halo verify: the MoE tail planned on the device
+halo verify: the CPU pool warms its likeliest next-layer expert between doorbells
+halo verify: window up to 7 tokens, 70.3 MiB of device buffers
+halo serve: 693 MiB of VRAM free with everything loaded
+halo generate: experts live in VRAM 19.1 GiB (78%), RAM 5.5 GiB (22%), file (SSD) 0.0 GiB (0%); 24.6 GiB in all
+halo serve: RAM 39.34 GiB free, guard 2.00 GiB
+halo verify: captured the 1-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 2-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 3-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 4-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 5-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 6-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 7-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo serve: elastic KV: about 262144 cells fit in the 1 session (262144 at full context) before the expert cache reaches the 288 slots a prompt chunk needs
+halo serve: prompt 257 tokens = 0 reused + 257 read in 339 ms (759.2 tok/s), 255 generated in 1711 ms (149.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 89.3% (72841 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 72841 hits this request; since the start RAM 7285 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 204 ms (1261.1 tok/s), 255 generated in 1530 ms (166.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 89.2% (72759 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 72759 hits this request; since the start RAM 14508 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 246 ms (1045.1 tok/s), 255 generated in 1590 ms (160.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.3% (70415 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70415 hits this request; since the start RAM 22645 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 331 ms (777.6 tok/s), 255 generated in 1604 ms (158.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.8% (70011 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70011 hits this request; since the start RAM 30783 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 320 ms (804.4 tok/s), 255 generated in 1615 ms (157.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.2% (69516 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69516 hits this request; since the start RAM 39496 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 306 ms (838.9 tok/s), 255 generated in 1623 ms (157.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.5% (68965 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68965 hits this request; since the start RAM 48187 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 303 ms (849.5 tok/s), 255 generated in 1643 ms (155.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.8% (68380 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68380 hits this request; since the start RAM 57348 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 298 ms (862.0 tok/s), 255 generated in 1596 ms (159.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.6% (69872 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69872 hits this request; since the start RAM 65571 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 308 ms (835.4 tok/s), 255 generated in 1613 ms (158.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.4% (69695 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69695 hits this request; since the start RAM 74267 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 312 ms (824.2 tok/s), 255 generated in 1581 ms (161.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.9% (70900 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70900 hits this request; since the start RAM 82228 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 302 ms (852.1 tok/s), 255 generated in 1587 ms (160.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.4% (70503 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70503 hits this request; since the start RAM 90459 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 288 ms (891.6 tok/s), 255 generated in 1626 ms (156.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.7% (68266 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68266 hits this request; since the start RAM 99648 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 302 ms (851.8 tok/s), 255 generated in 1574 ms (162.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.3% (71260 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71260 hits this request; since the start RAM 107514 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 309 ms (830.9 tok/s), 255 generated in 1591 ms (160.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.8% (71668 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71668 hits this request; since the start RAM 115397 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 271 ms (949.7 tok/s), 255 generated in 1558 ms (163.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 88.3% (72072 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 72072 hits this request; since the start RAM 122901 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 304 ms (845.5 tok/s), 255 generated in 1570 ms (162.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.9% (71733 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71733 hits this request; since the start RAM 130733 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 205 ms (1251.6 tok/s), 255 generated in 1553 ms (164.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.3% (70415 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70415 hits this request; since the start RAM 139201 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 277 ms (926.4 tok/s), 255 generated in 1560 ms (163.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.8% (69998 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69998 hits this request; since the start RAM 148013 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 272 ms (945.0 tok/s), 255 generated in 1551 ms (164.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.5% (71411 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71411 hits this request; since the start RAM 156133 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 291 ms (884.1 tok/s), 255 generated in 1581 ms (161.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.3% (70406 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70406 hits this request; since the start RAM 164663 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 285 ms (901.4 tok/s), 255 generated in 1616 ms (157.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.4% (68854 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68854 hits this request; since the start RAM 174284 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 282 ms (911.7 tok/s), 255 generated in 1662 ms (153.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 81.3% (66322 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 66322 hits this request; since the start RAM 185339 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 272 ms (943.8 tok/s), 255 generated in 1642 ms (155.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 80.2% (65475 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 65475 hits this request; since the start RAM 197004 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 237 ms (1084.2 tok/s), 255 generated in 1655 ms (154.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 78.4% (64008 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 64008 hits this request; since the start RAM 209374 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 210 ms (1225.5 tok/s), 255 generated in 1669 ms (152.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 79.8% (65111 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 65111 hits this request; since the start RAM 221020 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 227 ms (1132.1 tok/s), 255 generated in 1628 ms (156.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 80.0% (65264 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 65264 hits this request; since the start RAM 232281 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 188 ms (1367.4 tok/s), 255 generated in 1620 ms (157.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 79.9% (65224 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 65224 hits this request; since the start RAM 243684 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 238 ms (1078.6 tok/s), 255 generated in 1664 ms (153.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 78.5% (64045 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 64045 hits this request; since the start RAM 255728 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 263 ms (977.4 tok/s), 255 generated in 1656 ms (154.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 80.4% (65585 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 65585 hits this request; since the start RAM 267278 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 249 ms (1030.4 tok/s), 255 generated in 1599 ms (159.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.3% (68799 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68799 hits this request; since the start RAM 277006 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 257 ms (1000.6 tok/s), 255 generated in 1639 ms (155.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 79.3% (64741 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 64741 hits this request; since the start RAM 288650 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 247 ms (1039.8 tok/s), 255 generated in 1624 ms (157.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 81.9% (66822 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 66822 hits this request; since the start RAM 299183 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 226 ms (1137.0 tok/s), 255 generated in 1589 ms (160.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.5% (67356 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67356 hits this request; since the start RAM 309659 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 273 ms (943.0 tok/s), 255 generated in 1589 ms (160.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.1% (69432 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69432 hits this request; since the start RAM 318632 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 278 ms (924.0 tok/s), 255 generated in 1550 ms (164.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.5% (69782 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69782 hits this request; since the start RAM 327404 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 277 ms (927.1 tok/s), 255 generated in 1604 ms (159.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.8% (67601 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67601 hits this request; since the start RAM 337219 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 280 ms (916.3 tok/s), 255 generated in 1568 ms (162.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.9% (70066 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70066 hits this request; since the start RAM 345926 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 262 ms (982.7 tok/s), 255 generated in 1566 ms (162.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.9% (70895 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70895 hits this request; since the start RAM 354231 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 274 ms (939.2 tok/s), 255 generated in 1564 ms (163.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.6% (70698 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70698 hits this request; since the start RAM 362575 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 280 ms (919.2 tok/s), 255 generated in 1554 ms (164.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.1% (71053 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71053 hits this request; since the start RAM 370722 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 259 ms (993.6 tok/s), 255 generated in 1542 ms (165.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 88.0% (71834 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71834 hits this request; since the start RAM 378209 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 256 ms (1004.8 tok/s), 255 generated in 1536 ms (166.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.9% (71752 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71752 hits this request; since the start RAM 385778 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 270 ms (953.3 tok/s), 255 generated in 1583 ms (161.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.5% (70586 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70586 hits this request; since the start RAM 394327 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 289 ms (890.3 tok/s), 255 generated in 1587 ms (160.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.8% (69185 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69185 hits this request; since the start RAM 403729 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 228 ms (1127.3 tok/s), 255 generated in 1596 ms (159.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.0% (70198 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70198 hits this request; since the start RAM 412657 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 240 ms (1071.1 tok/s), 255 generated in 1606 ms (158.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.9% (67685 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67685 hits this request; since the start RAM 423129 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 249 ms (1032.9 tok/s), 255 generated in 1633 ms (156.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.3% (68751 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68751 hits this request; since the start RAM 432675 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 273 ms (942.6 tok/s), 255 generated in 1615 ms (157.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.0% (68527 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68527 hits this request; since the start RAM 442447 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 259 ms (990.7 tok/s), 255 generated in 1566 ms (162.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.4% (71352 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71352 hits this request; since the start RAM 450445 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 281 ms (914.4 tok/s), 255 generated in 1560 ms (163.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.4% (70530 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70530 hits this request; since the start RAM 458927 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 257 ms (1000.6 tok/s), 255 generated in 1543 ms (165.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.1% (70278 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70278 hits this request; since the start RAM 467427 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 231 ms (1114.4 tok/s), 255 generated in 1560 ms (163.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.2% (70373 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70373 hits this request; since the start RAM 476038 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 256 ms (1002.3 tok/s), 255 generated in 1579 ms (161.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.5% (68971 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68971 hits this request; since the start RAM 485183 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 260 ms (988.4 tok/s), 255 generated in 1555 ms (164.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.1% (70272 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70272 hits this request; since the start RAM 493948 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 242 ms (1063.0 tok/s), 255 generated in 1594 ms (160.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.5% (68992 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68992 hits this request; since the start RAM 503452 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 257 ms (999.5 tok/s), 255 generated in 1552 ms (164.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.9% (69295 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69295 hits this request; since the start RAM 512774 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 224 ms (1149.3 tok/s), 255 generated in 1562 ms (163.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.2% (69489 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69489 hits this request; since the start RAM 521937 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 230 ms (1116.1 tok/s), 255 generated in 1559 ms (163.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.2% (69509 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69509 hits this request; since the start RAM 531164 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 254 ms (1011.2 tok/s), 255 generated in 1560 ms (163.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.8% (70029 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70029 hits this request; since the start RAM 540138 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 225 ms (1140.7 tok/s), 255 generated in 1563 ms (163.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.9% (69271 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69271 hits this request; since the start RAM 549516 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 236 ms (1090.1 tok/s), 255 generated in 1543 ms (165.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.7% (69957 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69957 hits this request; since the start RAM 558725 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 206 ms (1246.8 tok/s), 255 generated in 1555 ms (163.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.7% (69915 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69915 hits this request; since the start RAM 567582 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 261 ms (984.0 tok/s), 255 generated in 1541 ms (165.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.5% (69766 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69766 hits this request; since the start RAM 576588 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 261 ms (986.1 tok/s), 255 generated in 1589 ms (160.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.1% (69401 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69401 hits this request; since the start RAM 585471 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 279 ms (921.7 tok/s), 255 generated in 1553 ms (164.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.4% (69649 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69649 hits this request; since the start RAM 594077 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 233 ms (1102.2 tok/s), 255 generated in 1547 ms (164.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.3% (69565 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69565 hits this request; since the start RAM 603337 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 223 ms (1152.9 tok/s), 255 generated in 1587 ms (160.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.6% (69052 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69052 hits this request; since the start RAM 612610 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 209 ms (1228.9 tok/s), 255 generated in 1535 ms (166.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.0% (70147 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70147 hits this request; since the start RAM 621498 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 206 ms (1247.1 tok/s), 255 generated in 1558 ms (163.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 84.6% (69064 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69064 hits this request; since the start RAM 630475 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 245 ms (1048.1 tok/s), 255 generated in 1534 ms (166.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.6% (69864 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69864 hits this request; since the start RAM 639359 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 194 ms (1323.3 tok/s), 255 generated in 1575 ms (161.9 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.3% (69627 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69627 hits this request; since the start RAM 648180 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 226 ms (1137.0 tok/s), 255 generated in 1521 ms (167.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.6% (70681 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70681 hits this request; since the start RAM 656645 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 203 ms (1269.0 tok/s), 255 generated in 1552 ms (164.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.0% (71021 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71021 hits this request; since the start RAM 664702 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 285 ms (903.0 tok/s), 255 generated in 1562 ms (163.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.3% (71241 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71241 hits this request; since the start RAM 672743 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 261 ms (983.0 tok/s), 255 generated in 1551 ms (164.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.9% (70882 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70882 hits this request; since the start RAM 681357 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 248 ms (1037.5 tok/s), 255 generated in 1540 ms (165.6 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.3% (71233 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71233 hits this request; since the start RAM 689533 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 222 ms (1158.1 tok/s), 255 generated in 1538 ms (165.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.0% (71019 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71019 hits this request; since the start RAM 697530 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 264 ms (974.6 tok/s), 255 generated in 1616 ms (157.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.0% (69379 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69379 hits this request; since the start RAM 707232 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 181 ms (1420.2 tok/s), 255 generated in 1570 ms (162.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.6% (70645 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70645 hits this request; since the start RAM 715638 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 255 ms (1007.1 tok/s), 255 generated in 1572 ms (162.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.4% (69716 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69716 hits this request; since the start RAM 724504 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 246 ms (1045.6 tok/s), 255 generated in 1580 ms (161.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.0% (69350 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69350 hits this request; since the start RAM 733722 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 259 ms (991.1 tok/s), 255 generated in 1571 ms (162.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.9% (70938 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70938 hits this request; since the start RAM 742031 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 242 ms (1059.8 tok/s), 255 generated in 1579 ms (161.5 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.1% (69406 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69406 hits this request; since the start RAM 751174 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 269 ms (955.2 tok/s), 255 generated in 1544 ms (165.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.5% (71407 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71407 hits this request; since the start RAM 759189 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 248 ms (1038.2 tok/s), 255 generated in 1534 ms (166.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 88.2% (71964 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71964 hits this request; since the start RAM 766561 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 267 ms (961.4 tok/s), 255 generated in 1554 ms (164.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.2% (70330 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70330 hits this request; since the start RAM 775087 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 272 ms (945.8 tok/s), 255 generated in 1590 ms (160.3 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.4% (69669 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69669 hits this request; since the start RAM 783969 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 266 ms (967.6 tok/s), 255 generated in 1600 ms (159.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.5% (68156 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68156 hits this request; since the start RAM 793772 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 259 ms (990.5 tok/s), 255 generated in 1596 ms (159.8 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.2% (67043 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67043 hits this request; since the start RAM 804261 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 236 ms (1087.7 tok/s), 255 generated in 1589 ms (160.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.0% (67765 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67765 hits this request; since the start RAM 814433 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 272 ms (945.3 tok/s), 255 generated in 1624 ms (157.0 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 81.3% (66342 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 66342 hits this request; since the start RAM 824937 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 252 ms (1019.5 tok/s), 255 generated in 1599 ms (159.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.9% (67656 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67656 hits this request; since the start RAM 834973 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 258 ms (995.7 tok/s), 255 generated in 1606 ms (158.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.7% (68260 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68260 hits this request; since the start RAM 844565 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 240 ms (1070.2 tok/s), 255 generated in 1573 ms (162.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.0% (69376 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69376 hits this request; since the start RAM 853726 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 231 ms (1110.2 tok/s), 255 generated in 1597 ms (159.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 83.6% (68191 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 68191 hits this request; since the start RAM 863380 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 266 ms (965.2 tok/s), 255 generated in 1609 ms (158.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 82.2% (67071 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 67071 hits this request; since the start RAM 873755 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 230 ms (1119.2 tok/s), 255 generated in 1610 ms (158.4 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 81.6% (66619 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 66619 hits this request; since the start RAM 884523 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 262 ms (981.7 tok/s), 255 generated in 1558 ms (163.7 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 85.3% (69608 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 69608 hits this request; since the start RAM 893648 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 249 ms (1031.9 tok/s), 255 generated in 1554 ms (164.1 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 86.4% (70464 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 70464 hits this request; since the start RAM 902473 blobs, files 0 blobs 2.6 MB read
+halo serve: prompt 257 tokens = 0 reused + 257 read in 256 ms (1002.6 tok/s), 255 generated in 1544 ms (165.2 tok/s), drafts accepted 170 of 170, 0 checkpoints
+halo serve: decode expert cache hit rate: 87.4% (71353 hits / 81600 lookups)
+halo serve: resident RAM: 16.01 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 71353 hits this request; since the start RAM 910480 blobs, files 0 blobs 2.6 MB read

@@ -43,12 +43,14 @@ constexpr int kMtpChainMax = 16;
 /// The drafter's files: the `mtp/...` sections of a pack (.halo).
 struct MtpFiles {
     FileRange dense, index, experts, draft_vocab;   ///< dense, dense.index, experts, draft_vocab (optional)
-    static MtpFiles from(const ModelSources& s) {
+    /// `draft_vocab_file` (--draft-vocab): a token subset file in place of the pack's own (a pack converted without
+    /// --draft-vocab, such as the A3B's, drafts over the full head otherwise).  The verify pass scores every row.
+    static MtpFiles from(const ModelSources& s, const std::string& draft_vocab_file = {}) {
         MtpFiles f;
         f.dense = s.mtp_dense;
         f.index = s.mtp_dense_index;
         f.experts = s.mtp_experts;
-        f.draft_vocab = s.mtp_draft_vocab;
+        f.draft_vocab = draft_vocab_file.empty() ? s.mtp_draft_vocab : FileRange(draft_vocab_file);
         return f;
     }
 };

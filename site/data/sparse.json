@@ -404,7 +404,7 @@
     "facts.cycles": "docs/internal/SPECS.md line 46",
     "facts.expert_intermediate": "docs/internal/SPECS.md line 46",
     "facts.experts": "docs/internal/SPECS.md line 46",
-    "facts.hc_tensors": "README.md line 154",
+    "facts.hc_tensors": "README.md line 162",
     "facts.hidden": "docs/internal/SPECS.md line 46",
     "facts.layers": "docs/internal/SPECS.md line 46",
     "facts.native_context": "docs/internal/SPECS.md line 46",

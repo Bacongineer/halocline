@@ -1,0 +1,15 @@
+halocline-bench: starting build/bin/halocline (log: evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-frac-1.00/engine.log)
+halocline-bench: engine: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halocline-bench: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-bench: engine: warning: model 60.9 GiB, free VRAM + RAM 58.4 GiB: the rest is read from the SSD while generating (slow)
+halocline-bench: loading cuda0 8.5 / 8.5 GiB done (5 s)
+halocline-bench: loading ram 11.7 / 45.4 GiB (25%)
+halocline-bench: loading ram 27.9 / 45.4 GiB (61%)
+halocline-bench: loading ram 44.3 / 45.4 GiB (97%)
+halocline-bench: loading ram 45.4 / 45.4 GiB done (28 s)
+halocline-bench: engine: warning: the whole complement does not fit in RAM (FileExpertSource: resident complement 52.23 GiB exceeds available RAM (54.65 GiB) minus the 8 GiB safety headroom); the hottest 45.38 GiB are kept in RAM
+halocline-bench: engine: warning: 2992 experts on SSD (6.9 GiB) · free 6.9 GiB RAM, or a smaller quant
+halocline-bench: engine ready in 35 s
+  run 1 conv    60.0 tok/s, 1042 tokens
+  run 1 struct  80.1 tok/s, 7230 tokens
+  run 1 prose   63.3 tok/s, 1200 tokens

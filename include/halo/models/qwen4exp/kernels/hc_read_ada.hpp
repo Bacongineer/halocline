@@ -1,6 +1,7 @@
 // include/halo/models/qwen4exp/kernels/hc_read_ada.hpp - the hyper-connection read on compute capability 8.9 as one persistent kernel.
 //
-// The outputs of hc8_gr_read_multi (the norm, down and up kernels of hc8_gr.cu), bit for bit, on one CTA per SM.  Each
+// The outputs of hc8_gr_read_multi (the norm, down and up kernels of hc8_gr.cu), bit for bit, on one CTA per SM, at
+// the widths of Flash-Next (n_embd 2560, rank 320) and of the A3B (2048, 256).  Each
 // CTA holds a slice of the columns of w_norm and of the tokens' rows in shared memory and walks its share of the down
 // rows over them, so an SM reads only that slice; the sums meet in global memory.
 #pragma once
@@ -23,7 +24,8 @@ void hc_read_ada(const FusedGrArgs* a, int n_tok, void* stream);
 void hc_read_ada_test_grid(int ctas);
 constexpr int kHcAdaStamps = 9;
 void hc_read_ada_test_stamps(unsigned long long* stamps, int ord);
-/// Tests only: the kernel's CTAs per SM the device can hold for n_tok tokens, and the shared memory one takes.
-int hc_read_ada_occupancy(int n_tok, int* smem_bytes);
+/// Tests only: the kernel's CTAs per SM the device can hold for n_tok tokens, and the shared memory one takes, at
+/// Flash-Next's widths or the A3B's.
+int hc_read_ada_occupancy(int n_tok, int* smem_bytes, bool a3b = false);
 
 }  // namespace halo::kernels

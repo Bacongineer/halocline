@@ -74,6 +74,8 @@ struct Options : CommonOptions {
     /// own draw differs (0 = exact; the flag alone = kRelaxedDraftingDefault).  This changes the output distribution:
     /// docs/precision/qwen38-flash-next.md#relaxed-drafting.  Solo decode only; a request's relax=P key overrides it.
     float relaxed_drafting = 0.0f;
+    /// --bf16-tc: BF16 projections on tensor cores with BF16-rounded activations (lossy; default the fp32 MMVF product)
+    bool bf16_tc = false;
     /// --route-tail-skip [R]: in a decode window an expert no GPU holds is neither copied nor computed when every
     /// entry of the window that names it ranks R or lower by router weight (0 = off; the flag alone =
     /// kRouteTailSkipDefault).  The others keep their router weights.  This changes the output:

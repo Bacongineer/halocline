@@ -44,6 +44,7 @@ FORMATS = {
     "secs",
     "depth",
     "num2",
+    "num3",
 }
 
 
@@ -96,6 +97,8 @@ def format_value(value, fmt="text"):
         return f"{int(value):,}"
     if fmt == "num2":
         return f"{value:.2f}"
+    if fmt == "num3":
+        return f"{value:.3f}"
     raise ValueError(f"unknown format {fmt!r}")
 
 
@@ -1222,6 +1225,293 @@ def build_runs() -> Dataset:
     return ds
 
 
+def build_qwen4() -> Dataset:
+    """Qwen4-35B-A3B on the sparse path: the three Unsloth tiers from UD-IQ4_XS to UD-Q8_K_XL, their KLD to the BF16
+    base, the engine comparison on one base, the KV formats, decode speed and the 500K run."""
+    ds = Dataset("qwen4")
+    kld = "evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/README.md"
+    ladder = "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt"
+    tail = "evals/2026-12-04/a3b-q6kxl-tail/README.txt"
+    kv = "evals/2026-12-04/qwen4-a3b-kv/README.md"
+    q8 = "evals/2026-12-05/a3b-q8kxl"
+    text, src = text_at(kld, "# Qwen4-35B-A3B", r"# (Qwen4-35B-A3B)")
+    ds.add("facts.name", text, src)
+    text, src = text_at("README.md", "Qwen4-35B-A3B: 35B", r"Qwen4-35B-A3B: (35B), (3B) active, (256) experts")
+    ds.add("facts.total", text, src)
+    ds.add("facts.active", text_at("README.md", "Qwen4-35B-A3B: 35B", r"(3B) active")[0], src)
+    ds.add("facts.experts", int(text_at("README.md", "Qwen4-35B-A3B: 35B", r"(256) experts")[0]), src, "int")
+    # the words the page writes, each from the line that uses it
+    ds.add("word.family", text_at(kld, "Unsloth's Qwen4 page", r"(Qwen4)")[0], line_with(kld, "Unsloth's Qwen4 page"))
+    ds.add("word.p99", text_at(kld, "| p99 |", r"(p99)")[0], line_with(kld, "| p99 |"))
+    ds.add("word.fp16", text_at(kld, "| Halocline | fp16 |", r"(fp16)")[0], line_with(kld, "| Halocline | fp16 |"))
+    ds.add("word.int8", text_at(kld, "| Halocline | int8 |", r"(int8)")[0], line_with(kld, "| Halocline | int8 |"))
+    text, src = text_at(kld, "base PPL", r"base PPL ([\d.]+)")
+    ds.add("base.ppl", float(text), src, "ppl")
+    text, src = text_at(kld, "100 chunks of 512 tokens", r"(100) chunks of (512) tokens")
+    ds.add("base.chunks", int(text), src, "int")
+    ds.add("base.chunk_tokens", int(text_at(kld, "100 chunks of 512 tokens", r"(512) tokens")[0]), src, "int")
+    # the packs: name, size, how many of the experts the card holds at 262K
+    t = table_with(f"{q8}/README.md", "bytes")
+    for key, tier in [("iq4xs", "UD-IQ4_XS"), ("q6kxl", "UD-Q6_K_XL"), ("q8kxl", "UD-Q8_K_XL")]:
+        row = row_by_cell(t, "tier", tier)
+        rs = f"{q8}/README.md line {row['line']}"
+        ds.add(f"tiers.{key}.label", tier, rs)
+        ds.add(f"tiers.{key}.gib", md_number(row["by_header"]["bytes"]) / 2**30, f"computed: the bytes in {rs} / 2^30", "gib")
+        ds.add(f"tiers.{key}.on_card", md_number(row["by_header"]["experts on the card at 262K"]), rs, "pct")
+    # KLD to the BF16 base, Halocline int8 KV, 100 chunks
+    for key, tag in [("iq4xs", "quality-IQ4:"), ("q6kxl", "quality-Q6:")]:
+        for field, pat, fmt in [("kld_mean", r"KLD mean ([\d.]+)", "kld"), ("kld_p99", r"p99 ([\d.]+)", "kld"),
+                                ("top1", r"same top-1 ([\d.]+)%", "pct"), ("ppl", r"\| PPL ([\d.]+)", "ppl")]:
+            text, src = text_at(ladder, tag, pat)
+            ds.add(f"tiers.{key}.{field}", float(text), src, fmt)
+    # UD-Q8_K_XL's gate (2026-12-06): the served build's quality run
+    rel = "evals/2026-12-06/a3b-q8kxl-kld/quality-q8kxl.json"
+    q = read_json(rel)["quality"]
+    for field, key, fmt in [("kld_mean", "kld_mean", "kld"), ("kld_p99", "kld_p99", "kld"), ("top1", "top1_pct", "pct"),
+                            ("ppl", "ppl", "ppl")]:
+        ds.add(f"tiers.q8kxl.{field}", q[key], f"{rel}#quality.{key}", fmt)
+    # the engines on one base: llama.cpp and Halocline on the same UD-Q6_K_XL GGUF
+    t = table_with(kld, "mean KLD")
+    for key, eng, kvf in [("llamacpp", "llama.cpp", "f16"), ("halo_int8", "Halocline", "int8"), ("halo_fp16", "Halocline", "fp16")]:
+        row = next(r for r in t["rows"] if eng in r["by_header"]["engine"] and r["by_header"]["KV"] == kvf)
+        rs = f"{kld} line {row['line']}"
+        ds.add(f"engines.{key}.label", eng, rs)
+        ds.add(f"engines.{key}.kv", kvf, rs)
+        ds.add(f"engines.{key}.kld_mean", md_number(row["by_header"]["mean KLD"]), rs, "kld")
+        ds.add(f"engines.{key}.kld_p99", md_number(row["by_header"]["p99"]), rs, "kld")
+        ds.add(f"engines.{key}.top1", md_number(row["by_header"]["same top-1"]), rs, "pct")
+        ds.add(f"engines.{key}.ppl", md_number(row["by_header"]["PPL"]), rs, "ppl")
+    # decode, release builds, ABBA: UD-IQ4_XS against UD-Q6_K_XL (runs 4 and 3 of the tail eval)
+    t = table_with(tail, "struct")
+    for key, run in [("iq4xs", "4"), ("q6kxl", "3")]:
+        row = row_by_cell(t, "run", run)
+        rs = f"{tail} line {row['line']}"
+        for f in ("conv", "struct", "prose"):
+            ds.add(f"abba.{key}.{f}", md_number(row["by_header"][f]), rs, "tps")
+        ds.add(f"abba.{key}.pp16k", md_number(row["by_header"]["pp16384 (engine)"]), rs, "tps")
+    # decode on one branch: UD-Q6_K_XL against UD-Q8_K_XL, and Q8_K_XL with --bf16-tc
+    for key, rel in [("q6kxl", f"{q8}/bench-q6kxl-same-build.json"), ("q8kxl", f"{q8}/bench-q8kxl.json"),
+                     ("q8kxl_tc", f"{q8}/bench-q8kxl-bf16tc.json")]:
+        b = read_json(rel)
+        for row in b["summary"]:
+            name = row["test"].split()[-1]
+            ds.add(f"branch.{key}.{name}", row["tok_s_mean"], f"{rel}#summary[{row['test']}].tok_s_mean", "tps")
+        r0 = b["results"][0]
+        ds.add(f"branch.{key}.t1_ms", r0["verify_ms_by_t"]["1"], f"{rel}#results[0].verify_ms_by_t.1", "ms")
+        ds.add(f"branch.{key}.lossy", ", ".join(b.get("lossy") or []) or "none", f"{rel}#lossy")
+    # 500K on UD-Q8_K_XL
+    rel = f"{q8}/needle-500k.json"
+    n = read_json(rel)
+    ds.add("needle.prompt_tokens", n["prompt_tokens"], f"{rel}#prompt_tokens", "tokens")
+    ds.add("needle.max_context", n["max_context"], f"{rel}#max_context", "tokens")
+    ds.add("needle.kv", n["kv"], f"{rel}#kv")
+    ds.add("needle.prefill", n["prefill_tok_s"], f"{rel}#prefill_tok_s", "tps")
+    ds.add("needle.decode", n["decode_tok_s"], f"{rel}#decode_tok_s", "tps")
+    ds.add("needle.at", n["needle_at_fraction"] * 100, f"{rel}#needle_at_fraction", "pct")
+    ds.add("needle.exact", "exact" if n["answer"].strip() == n["expected"] else "wrong", f"{rel}#answer")
+    # the KV formats (measured on the UD-IQ4_XS pack): memory at 500K, divergence from the most precise cache, speed
+    t = table_with(kv, "KV + drafter")
+    for f in ("int8", "k8v4", "q4_0"):
+        row = row_by_cell(t, "KV", f)
+        rs = f"{kv} line {row['line']}"
+        ds.add(f"kv.mem.{f}.label", f, rs)
+        ds.add(f"kv.mem.{f}.kv_gib", md_number(row["by_header"]["KV + drafter"]), rs, "gib")
+        ds.add(f"kv.mem.{f}.on_card", md_number(row["by_header"]["experts in VRAM"].split("(")[1]), rs, "pct")
+    # this table's header escapes a pipe (mean |dlogp|), so its cells are read by position:
+    # depth, reference, format, same top-1, mean |dlogp|, max, mean KL, max KL
+    t = table_with(kv, "mean KL")
+    for depth, ref, f in [("250K", "fp16", "int8"), ("250K", "fp16", "k8v4"), ("250K", "fp16", "q4_0"),
+                          ("500K", "int8", "k8v4"), ("500K", "int8", "q4_0")]:
+        row = next(r for r in t["rows"] if r["cells"][0] == depth and r["cells"][2] == f)
+        if len(row["cells"]) != 8 or row["cells"][1] != ref:
+            raise LookupError(f"{kv} line {row['line']}: the divergence row is not depth/reference/format/... as read")
+        row = {"line": row["line"], "by_header": {"same top-1": row["cells"][3], "mean KL": row["cells"][6]}}
+        rs = f"{kv} line {row['line']}"
+        k = f"kv.div.d{depth.lower()}_{f}"
+        ds.add(f"{k}.depth", depth, rs)
+        ds.add(f"{k}.ref", ref, rs)
+        ds.add(f"{k}.format", f, rs)
+        ds.add(f"{k}.argmax", row["by_header"]["same top-1"], rs)
+        ds.add(f"{k}.mean_kl", md_number(row["by_header"]["mean KL"]), rs, "num3")
+    t = table_with(kv, "500K decode")
+    for f in ("int8", "k8v4", "q4_0"):
+        row = row_by_cell(t, "KV", f)
+        rs = f"{kv} line {row['line']}"
+        ds.add(f"kv.speed.{f}.d500_decode", md_number(row["by_header"]["500K decode"]), rs, "tps")
+        ds.add(f"kv.speed.{f}.d500_hit", md_number(row["by_header"]["500K cache hit"]), rs, "pct")
+    text, src = text_at(kv, "pack `Qwen4-35B-A3B-UD-IQ4_XS", r"(UD-IQ4_XS)")
+    ds.add("kv.pack", text, src)
+    return ds
+
+
+def build_kernels() -> Dataset:
+    """The sm_89 hot paths: the E0 kernels one arm at a time on the A3B, their parity, which shapes and types each
+    fused kernel takes (from the source lines that decide it), and the BF16 product."""
+    ds = Dataset("kernels")
+    e0 = "evals/2026-12-05/a3b-e0-kernels"
+    q8 = "evals/2026-12-05/a3b-q8kxl"
+    ds.add("word.sm", text_at("README.md", "sm_89", r"(sm_89)")[0], line_with("README.md", "sm_89"))
+    # the arms, each one change on the same engine, pack and flags
+    t = table_with(f"{e0}/README.md", "what it adds")
+    for key, arm, rel in [("main", "main", "bench-main.json"), ("hc", "hc read", "bench-hc-read.json"),
+                          ("heads", "heads", "bench-heads-draft-vocab.json"), ("all", "all", "bench-all.json")]:
+        row = next(r for r in t["rows"] if r["by_header"]["arm"] == arm)
+        rs = f"{e0}/README.md line {row['line']}"
+        ds.add(f"arms.{key}.label", arm, rs)
+        ds.add(f"arms.{key}.branch", row["by_header"]["branch"].split(" ")[0], rs)
+        ds.add(f"arms.{key}.adds", row["by_header"]["what it adds"], rs)
+        b = read_json(f"{e0}/{rel}")
+        for r in b["summary"]:
+            name = r["test"].split()[-1]
+            ds.add(f"arms.{key}.{name}", r["tok_s_mean"], f"{e0}/{rel}#summary[{r['test']}].tok_s_mean", "tps")
+        vt = b["results"][0]["verify_ms_by_t"]
+        for k in ("1", "2", "3"):
+            ds.add(f"arms.{key}.t{k}", vt[k], f"{e0}/{rel}#results[0].verify_ms_by_t.{k}", "ms")
+        ds.add(f"arms.{key}.window", b["results"][0]["ms_per_window"], f"{e0}/{rel}#results[0].ms_per_window", "ms")
+        ds.add(f"arms.{key}.per_window", b["results"][0]["tokens_per_window"], f"{e0}/{rel}#results[0].tokens_per_window", "num2")
+        ds.add(f"arms.{key}.draft_vocab", "yes" if "--draft-vocab" in b.get("engine_args", "") else "no",
+               f"{e0}/{rel}#engine_args")
+    # each arm's gain over main on the conversation fixture
+    base = read_json(f"{e0}/bench-main.json")
+    conv0 = next(r["tok_s_mean"] for r in base["summary"] if r["test"] == "tg conv")
+    for key, rel in [("hc", "bench-hc-read.json"), ("heads", "bench-heads-draft-vocab.json"), ("all", "bench-all.json")]:
+        conv = next(r["tok_s_mean"] for r in read_json(f"{e0}/{rel}")["summary"] if r["test"] == "tg conv")
+        ds.add(f"arms.{key}.gain", (conv / conv0 - 1) * 100,
+               f"computed: tg conv in {e0}/{rel} over {e0}/bench-main.json", "pct")
+    # parity, from the README's table and each test's own last line
+    t = table_with(f"{e0}/README.md", "result")
+    for i, row in enumerate(r for r in t["rows"] if r["by_header"]["test"]):
+        rs = f"{e0}/README.md line {row['line']}"
+        f = row["by_header"]["file"]
+        verdict_line = read_lines(f"{e0}/{f}")[-1]
+        verdict = verdict_line.split(":", 1)[1].strip()
+        ds.add(f"parity.r{i}.test", row["by_header"]["test"], rs)
+        ds.add(f"parity.r{i}.shape", row["by_header"]["shape"], rs)
+        ds.add(f"parity.r{i}.result", verdict, f"{e0}/{f} line {len(read_lines(f'{e0}/{f}'))}")
+    ds.add("parity.count", i + 1, f"computed: the rows of the parity table in {e0}/README.md", "int")
+    # the hc read's launch, from its parity run's own log
+    rel = f"{e0}/parity-hc_read_ada_parity_3_--a3b.txt"
+    text, src = text_at(rel, "hc read: sm_89 kernel", r"(\d+) CTAs of (\d+) threads")
+    ds.add("hc.ctas", int(text), src, "int")
+    ds.add("hc.threads", int(text_at(rel, "hc read: sm_89 kernel", r"CTAs of (\d+) threads")[0]), src, "int")
+    text, src = text_at(rel, "T=1: 1 CTA(s) per SM", r"at (\d+) bytes")
+    ds.add("hc.smem", int(text), src, "bytes")
+    # which shapes and types each fused kernel takes, read from the lines that decide it
+    mid = "src/models/qwen4exp/kernels/mid_chain_ada.cu"
+    ds.add("paths.mid.q8", text_at(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>", r"<(8, 8, 8),")[0],
+           line_with(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>"))
+    ds.add("paths.mid.q6", text_at(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>", r"<(14, 14, 14),")[0],
+           line_with(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>"))
+    glue = "src/models/qwen4exp/kernels/dec_moe_host.cuh"
+    ds.add("paths.glue.ff", int(text_at(glue, "L.n_ff == 640 && native_grouped_gu2", r"L\.n_ff == (\d+)")[0]),
+           line_with(glue, "L.n_ff == 640 && native_grouped_gu2"), "int")
+    tail = "src/models/qwen4exp/kernels/dec_moe.cuh"
+    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14)", r"(X\(12, 14\) X\(13, 14\) X\(14, 14\))")[0],
+           line_with(tail, "X(12, 14) X(13, 14) X(14, 14)"))
+    dtc = "src/models/qwen4exp/kernels/dense_tc.cu"
+    ds.add("paths.dense_tc.mma", text_at(dtc, "mma.sync.aligned.m16n8k32", r"mma\.sync\.aligned\.(m16n8k32\.row\.col\.s32\.s8\.s8\.s32)")[0],
+           line_with(dtc, "mma.sync.aligned.m16n8k32"))
+    tc = "src/kernels/cuda/bf16_proj.cu"
+    ds.add("paths.bf16_tc.mma", text_at(tc, "mma.sync.aligned.m16n8k16", r"mma\.sync\.aligned\.(m16n8k16\.row\.col\.f32\.bf16\.bf16\.f32)")[0],
+           line_with(tc, "mma.sync.aligned.m16n8k16"))
+    # the BF16 product: window time by token count, UD-Q6_K_XL against UD-Q8_K_XL and Q8_K_XL with --bf16-tc
+    for key, rel in [("q6", f"{q8}/bench-q6kxl-same-build.json"), ("q8", f"{q8}/bench-q8kxl.json"),
+                     ("q8tc", f"{q8}/bench-q8kxl-bf16tc.json")]:
+        vt = read_json(rel)["results"][0]["verify_ms_by_t"]
+        for k in ("1", "2", "3"):
+            ds.add(f"bf16.{key}.t{k}", vt[k], f"{rel}#results[0].verify_ms_by_t.{k}", "ms")
+    return ds
+
+
+def build_hosts() -> Dataset:
+    """The host: where pcie_frac, the CPU pool and the worker count move sparse decode on the reference machine, the
+    probe against an idle link, and the host table (one measured row, one row from a third-party bandwidth figure)."""
+    ds = Dataset("hosts")
+    ev = "evals/2026-12-06/pcie-frac-cpu-matrix"
+    sj = f"{ev}/summary.json"
+    s = read_json(sj)
+    runs = {(r["group"], r["name"]): r for r in s["runs"]}
+    fx = ("conv", "struct", "prose")
+
+    def run(group, name):
+        return runs[(group, name)], f"{sj}#runs[{group}/{name}]"
+
+    # the words the page shows that carry digits
+    ds.add("word.frac", "pcie_frac", line_with("docs/hosting.md", "## pcie_frac"))
+    ds.add("word.cpu", text_at(f"{ev}/hardware.txt", "CPU", r"CPU\s+(.*?),")[0], line_with(f"{ev}/hardware.txt", "CPU"))
+    ds.add("word.isa", *text_at(f"{ev}/probe.txt", "no AVX-512", r"run on (AVX-2)"))
+    ds.add("word.noisa", "AVX-512", line_with(f"{ev}/probe.txt", "no AVX-512"))
+    ds.add("word.zen", "Ryzen 9 7950X / 7950X3D", line_with("docs/hosting.md", "AMD Ryzen 9 7950X / 7950X3D"))
+    ds.add("word.zen_dram", "DDR5-6000", line_with("docs/hosting.md", "72.85 GB/s at DDR5-6000"))
+    # the probe and the host
+    ds.add("probe.gbps", float(text_at(f"{ev}/hardware.txt", "host-to-device", r"host-to-device ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/hardware.txt", "host-to-device"), "gbps")
+    ds.add("probe.cold1", float(text_at(f"{ev}/probe_idle_link.txt", "cold 1MiB", r"best ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/probe_idle_link.txt", "cold 1MiB"), "gbps")
+    ds.add("probe.idle_gen", int(text_at(f"{ev}/probe_idle_link.txt", "idle_gen", r"idle_gen=(\d+)")[0]),
+           line_with(f"{ev}/probe_idle_link.txt", "idle_gen"), "int")
+    ds.add("host.ram", float(text_at(f"{ev}/hardware.txt", "RAM", r"read ([\d.]+) GB/s")[0]),
+           line_with(f"{ev}/hardware.txt", "RAM"), "gbps")
+    ds.add("host.zen_ram", float(text_at("docs/hosting.md", "72.85 GB/s", r"([\d.]+) GB/s at DDR5")[0]),
+           line_with("docs/hosting.md", "72.85 GB/s"), "gbps")
+    ds.add("host.probe_workers", int(text_at(f"{ev}/probe.txt", "suggested", r"--pool-workers (\d+)")[0]),
+           line_with(f"{ev}/probe.txt", "suggested"), "int")
+    ds.add("pcie_max", s["pcie_experts_max"], f"{sj}#pcie_experts_max", "num2")
+    # table: decode against pcie_frac at the auto cache, the mean of the two runs
+    fracs = ["0.00", "0.19", "0.37", "0.55", "0.75", "1.00"]
+    for i, f in enumerate(fracs):
+        rs = [run("runs", f"frac-{f}-{x}")[0] for x in "ab"]
+        src = f"computed: the mean of {sj}#runs[runs/frac-{f}-a] and #runs[runs/frac-{f}-b]"
+        ds.add(f"frac.r{i}.label", f, f"{sj}#runs[runs/frac-{f}-a].pcie_frac")
+        for k in fx:
+            ds.add(f"frac.r{i}.{k}", sum(r["tps"][k] for r in rs) / len(rs), src, "tps")
+    ds.add("frac.count", len(fracs), f"computed: the pcie_frac values in {ev}/sweep.sh", "int")
+    sp = s["frac_spread"]["runs"]
+    for k in fx:
+        ds.add(f"frac.spread.{k}", sp[k]["range_pct"], f"{sj}#frac_spread.runs.{k}.range_pct", "pct")
+    # table: the arms
+    arms = [("auto", "timing", "frac-"), ("ctx", "lowhit", "ctx262k-frac-"), ("c3000", "lowhit", "cache3000-frac-"),
+            ("c1500", "lowhit", "cache1500-frac-")]
+    labels = {"auto": "auto cache, 8K context", "ctx": "262K context", "c3000": "--expert-cache 3000",
+              "c1500": "--expert-cache 1500"}
+    for key, group, pre in arms:
+        rs = [r for (g, n), r in runs.items() if g == group and n.startswith(pre)]
+        r, src = run(group, pre + "0.55")
+        t = r["timing"]["struct"]
+        ds.add(f"arms.{key}.label", labels[key], line_with(f"{ev}/README.md", "| " + labels[key] + " |"))
+        ds.add(f"arms.{key}.slots", r["expert_slots"], f"{src}.expert_slots", "int")
+        ds.add(f"arms.{key}.hits", r["hit_pct"]["struct"], f"{src}.hit_pct.struct", "pct")
+        ds.add(f"arms.{key}.cpu_experts", t["cpu_experts"], f"{src}.timing.struct.cpu_experts", "num2")
+        ds.add(f"arms.{key}.cpu_ms", t["cpu_ms"], f"{src}.timing.struct.cpu_ms", "ms")
+        ds.add(f"arms.{key}.wait_ms", t["gpu_wait_ms"], f"{src}.timing.struct.gpu_wait_ms", "ms")
+        ds.add(f"arms.{key}.window_ms", t["ms_per_window"], f"{src}.timing.struct.ms_per_window", "ms")
+        tps = [x["tps"]["struct"] for x in rs]
+        ds.add(f"arms.{key}.lo", min(tps), f"computed: the least struct tok/s of {sj}#runs[{group}/{pre}*]", "tps")
+        ds.add(f"arms.{key}.hi", max(tps), f"computed: the most struct tok/s of {sj}#runs[{group}/{pre}*]", "tps")
+        ds.add(f"arms.{key}.pcie", max(x["timing"]["struct"]["pcie_experts"] for x in rs),
+               f"computed: the most PCIe experts of {sj}#runs[{group}/{pre}*]", "num2")
+    # table: pool workers at the auto cache, timed
+    for w, name in [(4, "workers-4-frac-0.55"), (8, "workers-8-frac-0.55"), (15, "workers-15-frac-0.55"),
+                    (23, "frac-0.55")]:
+        r, src = run("timing", name)
+        ds.add(f"workers.w{w}.n", r["pool_workers"], f"{src}.pool_workers", "int")
+        for k in fx:
+            ds.add(f"workers.w{w}.{k}", r["tps"][k], f"{src}.tps.{k}", "tps")
+        ds.add(f"workers.w{w}.cpu_ms", r["timing"]["struct"]["cpu_ms"], f"{src}.timing.struct.cpu_ms", "ms")
+    # 23 against 8 workers where the cache is small
+    for key, name in [("c1500_w23", "cache1500-frac-0.55"), ("c1500_w8", "cache1500-w8-frac-0.55")]:
+        r, src = run("lowhit", name)
+        ds.add(f"low.{key}.n", r["pool_workers"], f"{src}.pool_workers", "int")
+        ds.add(f"low.{key}.struct", r["tps"]["struct"], f"{src}.tps.struct", "tps")
+    a, b = runs[("lowhit", "cache1500-frac-0.55")], runs[("lowhit", "cache1500-w8-frac-0.55")]
+    ds.add("low.loss", (1 - b["tps"]["struct"] / a["tps"]["struct"]) * 100,
+           f"computed: struct tok/s of {sj}#runs[lowhit/cache1500-w8-frac-0.55] over #runs[lowhit/cache1500-frac-0.55]", "pct")
+    a, b = runs[("timing", "frac-0.55")], runs[("timing", "workers-8-frac-0.55")]
+    ds.add("workers.loss8", (1 - b["tps"]["struct"] / a["tps"]["struct"]) * 100,
+           f"computed: struct tok/s of {sj}#runs[timing/workers-8-frac-0.55] over #runs[timing/frac-0.55]", "pct")
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1231,6 +1521,9 @@ BUILDERS = {
     "regress": build_regress,
     "boundary": build_boundary,
     "runs": build_runs,
+    "qwen4": build_qwen4,
+    "kernels": build_kernels,
+    "hosts": build_hosts,
 }
 
 

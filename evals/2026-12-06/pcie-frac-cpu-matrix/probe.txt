@@ -1,0 +1,26 @@
+halocline-probe: starting the engine
+halocline-probe: engine: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halocline-probe: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-probe: loading cuda0 15.5 / 21.8 GiB (71%)
+halocline-probe: loading cuda0 21.6 / 21.6 GiB done (14 s)
+halocline-probe: loading ram 8.5 / 39.1 GiB (21%)
+halocline-probe: loading ram 23.5 / 39.1 GiB (60%)
+halocline-probe: loading ram 38.9 / 39.1 GiB (99%)
+halocline-probe: loading ram 39.1 / 39.1 GiB done (27 s)
+halocline-probe: engine ready in 43 s
+halocline-probe: adaptive tier at the given swap count: PROBE end adapt every=1 swaps=96 decay=0.850 moved=0 kept=0 ms=0
+  cold conv   132.6 tok/s, 400 tokens
+  cold struct 185.1 tok/s, 400 tokens
+  cold prose  120.4 tok/s, 400 tokens
+halocline-probe: pool pick 16 frees 7 cores
+halocline-probe: warning: adapt test: ERR PROBE adapt: no free RAM place for an evicted expert
+halocline-probe: 12.0 s after READY
+halocline-probe
+  4090 920 GB/s | PCIe 23.9 GB/s | RAM 72 GB/s
+  experts 4090 7488 / RAM rest | KV fp16 | ctx 8k
+  decode cold  prose 120 conv 133 struct 185 tok/s (measured)
+  suggested: --pool-workers 16 (35 us/expert, best 35 us)
+  config: 
+  wall  55.4 s
+
+  Measured on this machine. Hand-tuned settings can still beat these.

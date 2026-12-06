@@ -288,6 +288,8 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/elementwise.cu
                         src/kernels/cuda/bf16_gemv.cu
                         src/kernels/cuda/native_mmvq.cu
+                        src/kernels/cuda/native_bf16_q8.cu
+                        src/kernels/cuda/bf16_proj.cu
                         src/kernels/cuda/native_bf16.cu
                         src/kernels/cuda/dequant_bf16.cu
                         src/kernels/cuda/wait_abort.cu
@@ -614,6 +616,10 @@ endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
 if(BUILD_TESTING)
+# `halocline --version` prints the project version and needs no GPU
+halo_cpu_test(NAME cli_version_test COMMAND halocline --version)
+set_tests_properties(cli_version_test PROPERTIES PASS_REGULAR_EXPRESSION "^halocline ${PROJECT_VERSION}\n$")
+
 # closing the engine's stdin mid-request stops it (runs the real engine on a model pack:
 # -DHALO_STDIN_STOP_MODEL=<pack>, with python3)
 if(HALO_STDIN_STOP_MODEL AND Python3_Interpreter_FOUND)
@@ -895,11 +901,21 @@ target_include_directories(hc_fused_ada_parity PRIVATE ${_gpu_include_directorie
 target_link_libraries(hc_fused_ada_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc_fused_ada_parity COMMAND hc_fused_ada_parity 20 1 8 --check-only --stress 200)
 set_tests_properties(hc_fused_ada_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+add_executable(bf16_tc_parity tests/kernels/bf16_tc_parity.cpp)
+target_include_directories(bf16_tc_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(bf16_tc_parity PRIVATE kernels ${_gpu_runtime_target})
+add_executable(hc8_up_b16_parity tests/models/qwen4exp/kernels/hc8_up_b16_parity.cpp)
+target_include_directories(hc8_up_b16_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(hc8_up_b16_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME hc8_up_b16_parity COMMAND hc8_up_b16_parity)   # the BF16 up read (UD-Q8_K_XL)
+set_tests_properties(hc8_up_b16_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_executable(hc_read_ada_parity tests/models/qwen4exp/kernels/hc_read_ada_parity.cpp)
 target_include_directories(hc_read_ada_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(hc_read_ada_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc_read_ada_parity COMMAND hc_read_ada_parity 3)
 set_tests_properties(hc_read_ada_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+halo_gpu_test(NAME hc_read_ada_parity_a3b COMMAND hc_read_ada_parity 3 --a3b)   # the A3B widths on the sm_89 read
+set_tests_properties(hc_read_ada_parity_a3b PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_executable(mid_chain_parity tests/models/qwen4exp/kernels/mid_chain_parity.cpp)
 target_include_directories(mid_chain_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(mid_chain_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
@@ -1066,10 +1082,12 @@ add_executable(q80_proxy_parity tests/models/qwen4exp/kernels/q80_proxy_parity.c
 target_include_directories(q80_proxy_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q80_proxy_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME q80_proxy_parity COMMAND q80_proxy_parity 100000 200)
+halo_gpu_test(NAME q80_proxy_parity_a3b COMMAND q80_proxy_parity 100000 200 --a3b)   # the A3B head (n_in 2048)
 add_executable(q80_vhead_parity tests/models/qwen4exp/kernels/q80_vhead_parity.cpp)
 target_include_directories(q80_vhead_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q80_vhead_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME q80_vhead_parity COMMAND q80_vhead_parity 20000 3)
+halo_gpu_test(NAME q80_vhead_parity_a3b COMMAND q80_vhead_parity 20000 3 --a3b)   # the A3B head (n_in 2048)
 add_executable(q6k_head_parity tests/models/qwen4exp/kernels/q6k_head_parity.cpp)
 target_include_directories(q6k_head_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q6k_head_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
@@ -1580,6 +1598,7 @@ if(BUILD_TESTING)
   halo_gpu_test(NAME dec_moe_parity_nvfp4 COMMAND dec_moe_parity --nvfp4)   # synthetic experts: no GGUF needed
   halo_gpu_test(NAME dec_moe_parity_kq COMMAND dec_moe_parity --kq)   # synthetic experts at the real geometry (K-quant gate/up with Q5_1 / Q8_0 down, i-quant gate/up with Q5_0 down)
   halo_gpu_test(NAME dec_moe_parity_a3b COMMAND dec_moe_parity --a3b)   # synthetic Q8_0 experts at the Qwen4-35B-A3B geometry (n_ff 512)
+  halo_cpu_test(NAME dec_moe_coverage_a3b COMMAND dec_moe_parity --a3b --coverage-only)   # the A3B coverage and refusals, on the host
   endif()
   # native expert pairs on synthetic ggml-quantized weights at 2560/640: GPU and CPU experts against the float
   # reference, GPU dequantizers against to_float.

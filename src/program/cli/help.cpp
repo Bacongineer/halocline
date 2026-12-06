@@ -6,7 +6,8 @@
 namespace halo::program::cli {
 
 void usage() {
-    halo::log::raw("halocline serve --config FILE [--python PY] [server args...]\n"
+    halo::log::raw("halocline --version\n"
+                 "halocline serve --config FILE [--python PY] [server args...]\n"
                  "halocline serve MODEL.halo [--python PY] [server args...]\n"
                  "    runs the Python server (serve/) over this binary: the server reads its options and the engine flags\n"
                  "    from the config file and the command line (the model is the config's or MODEL.halo, which stands\n"
@@ -57,9 +58,13 @@ void usage() {
                  "                       --max-context 262144 and, with a drafter, --mtp-kv int8 --mtp-window 32768;\n"
                  "                       flags given win, a different --kv is refused.  Off by default: the default\n"
                  "                       formats score closer to BF16 (docs/precision/qwen38-27b.md)\n"
-                 "  --draft-vocab FILE   the dense drafter scores a head over the token ids FILE lists (tools/draft_vocab)\n"
+                 "  --draft-vocab FILE   the MTP drafter scores a head over the token ids FILE lists (tools/draft_vocab;\n"
+                 "                       in place of the pack's own subset where the pack carries one)\n"
                  "                       instead of the full head; the verify pass still scores every row, so the output\n"
                  "                       does not change.  Default off\n"
+                 "  --bf16-tc            BF16 projections on tensor cores, BF16 x BF16 with fp32\n"
+                 "                       accumulate; the activations are rounded to BF16 first (lossy, reported as such).\n"
+                 "                       Default off: the fp32 activations through MMVF\n"
                  "  --stop-eos           stop when the model emits an end-of-turn token\n"
                  "  --eos-ids LIST       the end-of-turn token ids for --stop-eos (default the pack's); implies it\n"
                  "  --prompt-cache-root N  --serve: checkpoint a prompt's first turn boundary when it is at least N tokens\n"

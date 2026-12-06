@@ -188,7 +188,7 @@ int sessions(Context& context) {
                         (long long) draft_geometry.n_embd, (long long) draft_geometry.n_ff,
                         (long long) draft_geometry.n_expert, (long long) draft_geometry.n_head,
                         (unsigned long long) draft_blob);
-        if (!o.mtp.empty() && !mtp.load(halo::core::MtpFiles::from(srcs), draft_geometry, ss, o.spec, err, o.mtp_window)) { halo::log::error("halo generate", "%s%s", err.c_str(), vram_free_note().c_str()); return 1; }
+        if (!o.mtp.empty() && !mtp.load(halo::core::MtpFiles::from(srcs, o.draft_vocab), draft_geometry, ss, o.spec, err, o.mtp_window)) { halo::log::error("halo generate", "%s%s", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
     }
     halo::core::qsa_set_kv_elastic(0);   // every later state: whole

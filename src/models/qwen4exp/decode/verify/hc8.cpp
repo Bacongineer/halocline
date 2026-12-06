@@ -8,6 +8,7 @@
 #include "halo/core/progress.hpp"
 #include "halo/log.hpp"
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -15,6 +16,11 @@
 
 namespace halo::core {
 using namespace verify_detail;
+
+namespace {
+std::set<std::string> g_bf16_names;   // hc up matrices kept in BF16 (layer_plan)
+}  // namespace
+void hc8_set_bf16_names(const std::set<std::string>& names) { g_bf16_names = names; }
 
 bool hc8_table_has(const std::string& name, int rows, int cols) { return halo::core::hc8_find(name, rows, cols) != nullptr; }
 
@@ -65,6 +71,10 @@ bool Verifier::prepare_hc8(const WeightTable& wt, const ModelGeometry& g, std::s
     for (const Hc8Tensor& t : tensors) {
         const WeightRef* r = wt.find(t.name);
         if (r == nullptr || r->data == nullptr) continue;   // not held on this device
+        if (g_bf16_names.count(t.name)) {   // read as BF16 (hc8_gr's BF16 up)
+            halo::kernels::hc8_keep_bf16(r->data);
+            continue;
+        }
         if (hc8_table_adopt(t.name, (const uint16_t*) r->data, t.rows, t.cols) == nullptr) {
             err = "hc8: no 8-bit copy of " + t.name;
             return false;

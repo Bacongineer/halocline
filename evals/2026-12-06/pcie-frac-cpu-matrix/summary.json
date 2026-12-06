@@ -1,0 +1,2093 @@
+{
+ "runs": [
+  {
+   "name": "affinity-all",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-affinity all --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/affinity-all/draft.log",
+   "tps": {
+    "conv": 144.752,
+    "struct": 273.752,
+    "prose": 144.227
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "affinity-pcores",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-affinity p-cores --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/affinity-pcores/draft.log",
+   "tps": {
+    "conv": 144.701,
+    "struct": 273.703,
+    "prose": 144.591
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.00-a",
+   "group": "runs",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.00-a/draft.log",
+   "tps": {
+    "conv": 144.394,
+    "struct": 274.625,
+    "prose": 144.437
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.00-b",
+   "group": "runs",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.00-b/draft.log",
+   "tps": {
+    "conv": 144.744,
+    "struct": 273.642,
+    "prose": 144.571
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.19-a",
+   "group": "runs",
+   "pcie_frac": 0.19,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.19-a/draft.log",
+   "tps": {
+    "conv": 144.711,
+    "struct": 274.291,
+    "prose": 144.672
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.19-b",
+   "group": "runs",
+   "pcie_frac": 0.19,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.19-b/draft.log",
+   "tps": {
+    "conv": 144.559,
+    "struct": 273.551,
+    "prose": 144.481
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.37-a",
+   "group": "runs",
+   "pcie_frac": 0.37,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.37-a/draft.log",
+   "tps": {
+    "conv": 144.54,
+    "struct": 274.746,
+    "prose": 144.62
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.37-b",
+   "group": "runs",
+   "pcie_frac": 0.37,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.37-b/draft.log",
+   "tps": {
+    "conv": 144.612,
+    "struct": 273.838,
+    "prose": 144.229
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.55-a",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.55-a/draft.log",
+   "tps": {
+    "conv": 144.717,
+    "struct": 274.968,
+    "prose": 144.559
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.55-b",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.55-b/draft.log",
+   "tps": {
+    "conv": 144.838,
+    "struct": 273.715,
+    "prose": 144.531
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.75-a",
+   "group": "runs",
+   "pcie_frac": 0.75,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.75-a/draft.log",
+   "tps": {
+    "conv": 144.152,
+    "struct": 273.102,
+    "prose": 144.596
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.75-b",
+   "group": "runs",
+   "pcie_frac": 0.75,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-0.75-b/draft.log",
+   "tps": {
+    "conv": 144.635,
+    "struct": 273.836,
+    "prose": 144.578
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-1.00-a",
+   "group": "runs",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-1.00-a/draft.log",
+   "tps": {
+    "conv": 144.342,
+    "struct": 274.226,
+    "prose": 144.168
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-1.00-b",
+   "group": "runs",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-1.00-b/draft.log",
+   "tps": {
+    "conv": 144.319,
+    "struct": 274.855,
+    "prose": 144.087
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-auto-a",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-auto-a/draft.log",
+   "tps": {
+    "conv": 144.727,
+    "struct": 273.379,
+    "prose": 144.561
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-auto-b",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/frac-auto-b/draft.log",
+   "tps": {
+    "conv": 144.462,
+    "struct": 274.504,
+    "prose": 144.47
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "workers-12",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 12,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-workers 12 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/workers-12/draft.log",
+   "tps": {
+    "conv": 143.484,
+    "struct": 271.503,
+    "prose": 143.525
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "workers-16",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 16,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-workers 16 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/workers-16/draft.log",
+   "tps": {
+    "conv": 143.963,
+    "struct": 273.188,
+    "prose": 143.711
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "workers-20",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 20,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-workers 20 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/workers-20/draft.log",
+   "tps": {
+    "conv": 144.052,
+    "struct": 274.258,
+    "prose": 144.106
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "workers-23",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-workers 23 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/workers-23/draft.log",
+   "tps": {
+    "conv": 144.514,
+    "struct": 273.855,
+    "prose": 144.545
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "workers-8",
+   "group": "runs",
+   "pcie_frac": 0.55,
+   "pool_workers": 8,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/runs/workers-8/draft.log",
+   "tps": {
+    "conv": 142.831,
+    "struct": 269.105,
+    "prose": 142.959
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473
+  },
+  {
+   "name": "frac-0.00",
+   "group": "timing",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/frac-0.00/draft.log",
+   "tps": {
+    "conv": 144.59,
+    "struct": 274.906,
+    "prose": 144.066
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 16.86,
+     "verify_ms": 13.23,
+     "gpu_wait_ms": 7.45,
+     "host_ms": 5.31,
+     "cpu_ms": 5.14,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.85480981063219
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.28,
+     "verify_ms": 21.83,
+     "gpu_wait_ms": 10.18,
+     "host_ms": 11.09,
+     "cpu_ms": 10.78,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 75.81974371363891
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 15.93,
+     "verify_ms": 12.77,
+     "gpu_wait_ms": 7.52,
+     "host_ms": 4.78,
+     "cpu_ms": 4.56,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.57739597262825
+    }
+   }
+  },
+  {
+   "name": "frac-0.55",
+   "group": "timing",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/frac-0.55/draft.log",
+   "tps": {
+    "conv": 144.75,
+    "struct": 274.297,
+    "prose": 144.486
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 16.84,
+     "verify_ms": 13.21,
+     "gpu_wait_ms": 7.45,
+     "host_ms": 5.28,
+     "cpu_ms": 5.13,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.99097903053595
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.34,
+     "verify_ms": 21.89,
+     "gpu_wait_ms": 10.15,
+     "host_ms": 11.18,
+     "cpu_ms": 10.78,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 75.81974371363891
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 15.88,
+     "verify_ms": 12.72,
+     "gpu_wait_ms": 7.56,
+     "host_ms": 4.7,
+     "cpu_ms": 4.55,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.73031332641425
+    }
+   }
+  },
+  {
+   "name": "frac-1.00",
+   "group": "timing",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/frac-1.00/draft.log",
+   "tps": {
+    "conv": 144.421,
+    "struct": 273.823,
+    "prose": 144.587
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 16.88,
+     "verify_ms": 13.25,
+     "gpu_wait_ms": 7.44,
+     "host_ms": 5.33,
+     "cpu_ms": 5.14,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.85480981063219
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.39,
+     "verify_ms": 21.94,
+     "gpu_wait_ms": 10.13,
+     "host_ms": 11.24,
+     "cpu_ms": 10.79,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 75.74947518378383
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 15.87,
+     "verify_ms": 12.71,
+     "gpu_wait_ms": 7.56,
+     "host_ms": 4.69,
+     "cpu_ms": 4.55,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 69.73031332641425
+    }
+   }
+  },
+  {
+   "name": "workers-15-frac-0.55",
+   "group": "timing",
+   "pcie_frac": 0.55,
+   "pool_workers": 15,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 15 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-15-frac-0.55/draft.log",
+   "tps": {
+    "conv": 143.699,
+    "struct": 272.487,
+    "prose": 143.628
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 16.96,
+     "verify_ms": 13.37,
+     "gpu_wait_ms": 7.42,
+     "host_ms": 5.48,
+     "cpu_ms": 5.31,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 67.6184034701788
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.53,
+     "verify_ms": 22.1,
+     "gpu_wait_ms": 10.12,
+     "host_ms": 11.43,
+     "cpu_ms": 11.05,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.9671345912242
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 15.97,
+     "verify_ms": 12.85,
+     "gpu_wait_ms": 7.52,
+     "host_ms": 4.88,
+     "cpu_ms": 4.73,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 67.07672846409825
+    }
+   }
+  },
+  {
+   "name": "workers-15-frac-1.00",
+   "group": "timing",
+   "pcie_frac": 1.0,
+   "pool_workers": 15,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 15 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-15-frac-1.00/draft.log",
+   "tps": {
+    "conv": 143.444,
+    "struct": 271.754,
+    "prose": 143.082
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 16.99,
+     "verify_ms": 13.41,
+     "gpu_wait_ms": 7.42,
+     "host_ms": 5.52,
+     "cpu_ms": 5.36,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 66.98763478109132
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.61,
+     "verify_ms": 22.17,
+     "gpu_wait_ms": 10.13,
+     "host_ms": 11.49,
+     "cpu_ms": 11.14,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.36955450924843
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 16.04,
+     "verify_ms": 12.92,
+     "gpu_wait_ms": 7.5,
+     "host_ms": 4.95,
+     "cpu_ms": 4.77,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 66.51424017509116
+    }
+   }
+  },
+  {
+   "name": "workers-4-frac-0.55",
+   "group": "timing",
+   "pcie_frac": 0.55,
+   "pool_workers": 4,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 4 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-4-frac-0.55/draft.log",
+   "tps": {
+    "conv": 133.073,
+    "struct": 246.383,
+    "prose": 131.699
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.3873,
+    "prose": 89.9097
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 18.32,
+     "verify_ms": 14.93,
+     "gpu_wait_ms": 7.28,
+     "host_ms": 7.19,
+     "cpu_ms": 7.05,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 50.92960601796446
+    },
+    "struct": {
+     "windows": 931,
+     "ms_per_window": 31.52,
+     "verify_ms": 25.18,
+     "gpu_wait_ms": 9.75,
+     "host_ms": 14.89,
+     "cpu_ms": 14.56,
+     "cpu_experts": 6.18,
+     "vram_hits": 72.51,
+     "pcie_experts": 0.0,
+     "pool_gbps": 55.41838173318415
+    },
+    "prose": {
+     "windows": 534,
+     "ms_per_window": 17.06,
+     "verify_ms": 14.1,
+     "gpu_wait_ms": 7.38,
+     "host_ms": 6.27,
+     "cpu_ms": 6.13,
+     "cpu_experts": 2.39,
+     "vram_hits": 26.27,
+     "pcie_experts": 0.0,
+     "pool_gbps": 50.905436547512515
+    }
+   }
+  },
+  {
+   "name": "workers-4-frac-1.00",
+   "group": "timing",
+   "pcie_frac": 1.0,
+   "pool_workers": 4,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 4 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-4-frac-1.00/draft.log",
+   "tps": {
+    "conv": 132.785,
+    "struct": 245.089,
+    "prose": 131.4
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.3873,
+    "prose": 89.9097
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 18.36,
+     "verify_ms": 14.97,
+     "gpu_wait_ms": 7.27,
+     "host_ms": 7.25,
+     "cpu_ms": 7.04,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 51.001949208330885
+    },
+    "struct": {
+     "windows": 931,
+     "ms_per_window": 31.69,
+     "verify_ms": 25.34,
+     "gpu_wait_ms": 9.75,
+     "host_ms": 15.05,
+     "cpu_ms": 14.59,
+     "cpu_experts": 6.18,
+     "vram_hits": 72.51,
+     "pcie_experts": 0.0,
+     "pool_gbps": 55.30443029713237
+    },
+    "prose": {
+     "windows": 534,
+     "ms_per_window": 17.1,
+     "verify_ms": 14.14,
+     "gpu_wait_ms": 7.37,
+     "host_ms": 6.32,
+     "cpu_ms": 6.13,
+     "cpu_experts": 2.39,
+     "vram_hits": 26.27,
+     "pcie_experts": 0.0,
+     "pool_gbps": 50.905436547512515
+    }
+   }
+  },
+  {
+   "name": "workers-8-frac-0.55",
+   "group": "timing",
+   "pcie_frac": 0.55,
+   "pool_workers": 8,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-8-frac-0.55/draft.log",
+   "tps": {
+    "conv": 142.876,
+    "struct": 269.645,
+    "prose": 143.019
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 17.06,
+     "verify_ms": 13.55,
+     "gpu_wait_ms": 7.41,
+     "host_ms": 5.68,
+     "cpu_ms": 5.52,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.04596420772636
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.83,
+     "verify_ms": 22.44,
+     "gpu_wait_ms": 10.1,
+     "host_ms": 11.79,
+     "cpu_ms": 11.45,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 71.38312988934739
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 16.04,
+     "verify_ms": 12.98,
+     "gpu_wait_ms": 7.53,
+     "host_ms": 4.99,
+     "cpu_ms": 4.86,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.28249498666354
+    }
+   }
+  },
+  {
+   "name": "workers-8-frac-1.00",
+   "group": "timing",
+   "pcie_frac": 1.0,
+   "pool_workers": 8,
+   "expert_slots": 7531,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/timing/workers-8-frac-1.00/draft.log",
+   "tps": {
+    "conv": 142.861,
+    "struct": 269.918,
+    "prose": 142.669
+   },
+   "hit_pct": {
+    "conv": 88.7541,
+    "struct": 91.2964,
+    "prose": 90.02
+   },
+   "complement_gib": 43.18,
+   "mean_miss_bytes": 2720103.9577776473,
+   "timing": {
+    "conv": {
+     "windows": 441,
+     "ms_per_window": 17.06,
+     "verify_ms": 13.53,
+     "gpu_wait_ms": 7.4,
+     "host_ms": 5.67,
+     "cpu_ms": 5.52,
+     "cpu_experts": 2.75,
+     "vram_hits": 26.77,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.04596420772636
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 28.8,
+     "verify_ms": 22.41,
+     "gpu_wait_ms": 10.09,
+     "host_ms": 11.77,
+     "cpu_ms": 11.43,
+     "cpu_experts": 6.26,
+     "vram_hits": 72.61,
+     "pcie_experts": 0.0,
+     "pool_gbps": 71.50803475354572
+    },
+    "prose": {
+     "windows": 523,
+     "ms_per_window": 16.08,
+     "verify_ms": 13.01,
+     "gpu_wait_ms": 7.48,
+     "host_ms": 5.06,
+     "cpu_ms": 4.87,
+     "cpu_experts": 2.43,
+     "vram_hits": 26.75,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.14844468894965
+    }
+   }
+  },
+  {
+   "name": "cache1500-frac-0.00",
+   "group": "lowhit",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-frac-0.00/draft.log",
+   "tps": {
+    "conv": 61.0804,
+    "struct": 80.3086,
+    "prose": 63.9236
+   },
+   "hit_pct": {
+    "conv": 22.2733,
+    "struct": 13.8874,
+    "prose": 24.6664
+   },
+   "complement_gib": 44.97,
+   "mean_miss_bytes": 2114383.2300775056,
+   "timing": {
+    "conv": {
+     "windows": 440,
+     "ms_per_window": 44.06,
+     "verify_ms": 41.01,
+     "gpu_wait_ms": 6.5,
+     "host_ms": 34.09,
+     "cpu_ms": 33.65,
+     "cpu_experts": 18.17,
+     "vram_hits": 7.4,
+     "pcie_experts": 0.0,
+     "pool_gbps": 54.801797264320875
+    },
+    "struct": {
+     "windows": 928,
+     "ms_per_window": 97.01,
+     "verify_ms": 90.7,
+     "gpu_wait_ms": 9.88,
+     "host_ms": 80.32,
+     "cpu_ms": 79.23,
+     "cpu_experts": 47.66,
+     "vram_hits": 11.04,
+     "pcie_experts": 0.0,
+     "pool_gbps": 61.050514044979266
+    },
+    "prose": {
+     "windows": 527,
+     "ms_per_window": 35.62,
+     "verify_ms": 32.93,
+     "gpu_wait_ms": 6.18,
+     "host_ms": 26.34,
+     "cpu_ms": 25.89,
+     "cpu_experts": 15.17,
+     "vram_hits": 7.01,
+     "pcie_experts": 0.0,
+     "pool_gbps": 59.46733460074301
+    }
+   }
+  },
+  {
+   "name": "cache1500-frac-0.19",
+   "group": "lowhit",
+   "pcie_frac": 0.19,
+   "pool_workers": 23,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-frac-0.19/draft.log",
+   "tps": {
+    "conv": 61.18,
+    "struct": 79.9477,
+    "prose": 61.9722
+   },
+   "hit_pct": {
+    "conv": 22.3243,
+    "struct": 13.5243,
+    "prose": 24.4202
+   },
+   "complement_gib": 45.39,
+   "mean_miss_bytes": 2134130.6384971756,
+   "timing": {
+    "conv": {
+     "windows": 418,
+     "ms_per_window": 42.9,
+     "verify_ms": 39.93,
+     "gpu_wait_ms": 6.44,
+     "host_ms": 33.06,
+     "cpu_ms": 32.63,
+     "cpu_experts": 17.73,
+     "vram_hits": 7.2,
+     "pcie_experts": 0.0,
+     "pool_gbps": 55.6613710875463
+    },
+    "struct": {
+     "windows": 932,
+     "ms_per_window": 97.03,
+     "verify_ms": 90.73,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 80.32,
+     "cpu_ms": 79.34,
+     "cpu_experts": 47.9,
+     "vram_hits": 10.74,
+     "pcie_experts": 0.0,
+     "pool_gbps": 61.845136930082
+    },
+    "prose": {
+     "windows": 538,
+     "ms_per_window": 35.3,
+     "verify_ms": 32.62,
+     "gpu_wait_ms": 6.18,
+     "host_ms": 26.04,
+     "cpu_ms": 25.59,
+     "cpu_experts": 15.18,
+     "vram_hits": 6.89,
+     "pcie_experts": 0.0,
+     "pool_gbps": 60.76643018501688
+    }
+   }
+  },
+  {
+   "name": "cache1500-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-frac-0.55/draft.log",
+   "tps": {
+    "conv": 61.5939,
+    "struct": 79.8395,
+    "prose": 61.9723
+   },
+   "hit_pct": {
+    "conv": 23.4316,
+    "struct": 13.4168,
+    "prose": 23.7087
+   },
+   "complement_gib": 45.26,
+   "mean_miss_bytes": 2128018.345414897,
+   "timing": {
+    "conv": {
+     "windows": 438,
+     "ms_per_window": 39.81,
+     "verify_ms": 37.05,
+     "gpu_wait_ms": 6.26,
+     "host_ms": 30.38,
+     "cpu_ms": 29.98,
+     "cpu_experts": 16.31,
+     "vram_hits": 6.94,
+     "pcie_experts": 0.0,
+     "pool_gbps": 55.569813284136565
+    },
+    "struct": {
+     "windows": 933,
+     "ms_per_window": 97.06,
+     "verify_ms": 90.76,
+     "gpu_wait_ms": 9.86,
+     "host_ms": 80.39,
+     "cpu_ms": 79.34,
+     "cpu_experts": 47.82,
+     "vram_hits": 10.63,
+     "pcie_experts": 0.0,
+     "pool_gbps": 61.56501372991603
+    },
+    "prose": {
+     "windows": 558,
+     "ms_per_window": 34.7,
+     "verify_ms": 32.09,
+     "gpu_wait_ms": 6.12,
+     "host_ms": 25.57,
+     "cpu_ms": 25.24,
+     "cpu_experts": 14.9,
+     "vram_hits": 6.5,
+     "pcie_experts": 0.0,
+     "pool_gbps": 60.29947387641579
+    }
+   }
+  },
+  {
+   "name": "cache1500-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-frac-1.00/draft.log",
+   "tps": {
+    "conv": 60.0196,
+    "struct": 80.1068,
+    "prose": 63.3349
+   },
+   "hit_pct": {
+    "conv": 22.5383,
+    "struct": 13.5003,
+    "prose": 23.4562
+   },
+   "complement_gib": 45.38,
+   "mean_miss_bytes": 2133660.462106231,
+   "timing": {
+    "conv": {
+     "windows": 415,
+     "ms_per_window": 41.83,
+     "verify_ms": 38.95,
+     "gpu_wait_ms": 6.37,
+     "host_ms": 32.15,
+     "cpu_ms": 31.74,
+     "cpu_experts": 17.19,
+     "vram_hits": 7.03,
+     "pcie_experts": 0.0,
+     "pool_gbps": 55.467105245529105
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 97.05,
+     "verify_ms": 90.75,
+     "gpu_wait_ms": 9.92,
+     "host_ms": 80.32,
+     "cpu_ms": 79.3,
+     "cpu_experts": 47.85,
+     "vram_hits": 10.73,
+     "pcie_experts": 0.0,
+     "pool_gbps": 61.798125464887676
+    },
+    "prose": {
+     "windows": 525,
+     "ms_per_window": 36.09,
+     "verify_ms": 33.36,
+     "gpu_wait_ms": 6.23,
+     "host_ms": 26.72,
+     "cpu_ms": 26.34,
+     "cpu_experts": 15.51,
+     "vram_hits": 6.81,
+     "pcie_experts": 0.0,
+     "pool_gbps": 60.30628476950824
+    }
+   }
+  },
+  {
+   "name": "cache1500-w8-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 8,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-w8-frac-0.55/draft.log",
+   "tps": {
+    "conv": 57.6947,
+    "struct": 73.6631,
+    "prose": 58.5429
+   },
+   "hit_pct": {
+    "conv": 22.593,
+    "struct": 13.5296,
+    "prose": 24.6727
+   },
+   "complement_gib": 45.59,
+   "mean_miss_bytes": 2143534.1663160664,
+   "timing": {
+    "conv": {
+     "windows": 437,
+     "ms_per_window": 45.14,
+     "verify_ms": 42.16,
+     "gpu_wait_ms": 6.45,
+     "host_ms": 35.3,
+     "cpu_ms": 34.98,
+     "cpu_experts": 17.64,
+     "vram_hits": 7.31,
+     "pcie_experts": 0.0,
+     "pool_gbps": 51.88602771020983
+    },
+    "struct": {
+     "windows": 933,
+     "ms_per_window": 105.2,
+     "verify_ms": 98.91,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 88.5,
+     "cpu_ms": 87.76,
+     "cpu_experts": 47.9,
+     "vram_hits": 10.73,
+     "pcie_experts": 0.0,
+     "pool_gbps": 56.1578595623735
+    },
+    "prose": {
+     "windows": 535,
+     "ms_per_window": 38.31,
+     "verify_ms": 35.61,
+     "gpu_wait_ms": 6.2,
+     "host_ms": 29.02,
+     "cpu_ms": 28.74,
+     "cpu_experts": 15.28,
+     "vram_hits": 7.05,
+     "pcie_experts": 0.0,
+     "pool_gbps": 54.7026339228551
+    }
+   }
+  },
+  {
+   "name": "cache1500-w8-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 8,
+   "expert_slots": 1739,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 1500 --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache1500-w8-frac-1.00/draft.log",
+   "tps": {
+    "conv": 57.1693,
+    "struct": 74.081,
+    "prose": 59.2353
+   },
+   "hit_pct": {
+    "conv": 22.5873,
+    "struct": 13.5337,
+    "prose": 24.0043
+   },
+   "complement_gib": 45.48,
+   "mean_miss_bytes": 2138362.2260156763,
+   "timing": {
+    "conv": {
+     "windows": 434,
+     "ms_per_window": 45.83,
+     "verify_ms": 42.82,
+     "gpu_wait_ms": 6.48,
+     "host_ms": 35.92,
+     "cpu_ms": 35.58,
+     "cpu_experts": 17.85,
+     "vram_hits": 7.4,
+     "pcie_experts": 0.0,
+     "pool_gbps": 51.49378176644833
+    },
+    "struct": {
+     "windows": 932,
+     "ms_per_window": 104.72,
+     "verify_ms": 98.42,
+     "gpu_wait_ms": 9.91,
+     "host_ms": 88.0,
+     "cpu_ms": 87.28,
+     "cpu_experts": 47.98,
+     "vram_hits": 10.76,
+     "pcie_experts": 0.0,
+     "pool_gbps": 56.4245387374329
+    },
+    "prose": {
+     "windows": 530,
+     "ms_per_window": 38.22,
+     "verify_ms": 35.52,
+     "gpu_wait_ms": 6.21,
+     "host_ms": 28.92,
+     "cpu_ms": 28.64,
+     "cpu_experts": 15.27,
+     "vram_hits": 6.88,
+     "pcie_experts": 0.0,
+     "pool_gbps": 54.725348365239185
+    }
+   }
+  },
+  {
+   "name": "cache3000-frac-0.00",
+   "group": "lowhit",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-frac-0.00/draft.log",
+   "tps": {
+    "conv": 81.4145,
+    "struct": 83.9051,
+    "prose": 74.8849
+   },
+   "hit_pct": {
+    "conv": 42.9019,
+    "struct": 17.0955,
+    "prose": 39.3002
+   },
+   "complement_gib": 48.91,
+   "mean_miss_bytes": 2490241.956083266,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 31.78,
+     "verify_ms": 28.87,
+     "gpu_wait_ms": 6.35,
+     "host_ms": 22.11,
+     "cpu_ms": 21.71,
+     "cpu_experts": 13.23,
+     "vram_hits": 13.59,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.84215807421083
+    },
+    "struct": {
+     "windows": 932,
+     "ms_per_window": 92.46,
+     "verify_ms": 86.16,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 75.75,
+     "cpu_ms": 74.99,
+     "cpu_experts": 45.88,
+     "vram_hits": 13.58,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.13122343465545
+    },
+    "prose": {
+     "windows": 537,
+     "ms_per_window": 29.84,
+     "verify_ms": 27.14,
+     "gpu_wait_ms": 6.16,
+     "host_ms": 20.59,
+     "cpu_ms": 20.32,
+     "cpu_experts": 12.28,
+     "vram_hits": 11.23,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.23662493079333
+    }
+   }
+  },
+  {
+   "name": "cache3000-frac-0.19",
+   "group": "lowhit",
+   "pcie_frac": 0.19,
+   "pool_workers": 23,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-frac-0.19/draft.log",
+   "tps": {
+    "conv": 82.005,
+    "struct": 83.7497,
+    "prose": 75.5144
+   },
+   "hit_pct": {
+    "conv": 41.5323,
+    "struct": 17.0402,
+    "prose": 40.6089
+   },
+   "complement_gib": 48.94,
+   "mean_miss_bytes": 2491769.3995239222,
+   "timing": {
+    "conv": {
+     "windows": 439,
+     "ms_per_window": 31.14,
+     "verify_ms": 28.33,
+     "gpu_wait_ms": 6.29,
+     "host_ms": 21.63,
+     "cpu_ms": 21.34,
+     "cpu_experts": 12.99,
+     "vram_hits": 12.65,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.8054384250776
+    },
+    "struct": {
+     "windows": 931,
+     "ms_per_window": 92.73,
+     "verify_ms": 86.42,
+     "gpu_wait_ms": 9.91,
+     "host_ms": 76.01,
+     "cpu_ms": 75.24,
+     "cpu_experts": 46.01,
+     "vram_hits": 13.54,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.13959175253312
+    },
+    "prose": {
+     "windows": 455,
+     "ms_per_window": 29.16,
+     "verify_ms": 26.52,
+     "gpu_wait_ms": 6.12,
+     "host_ms": 20.01,
+     "cpu_ms": 19.72,
+     "cpu_experts": 11.93,
+     "vram_hits": 11.34,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.35734426690563
+    }
+   }
+  },
+  {
+   "name": "cache3000-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-frac-0.55/draft.log",
+   "tps": {
+    "conv": 77.0838,
+    "struct": 84.2525,
+    "prose": 73.9408
+   },
+   "hit_pct": {
+    "conv": 42.1781,
+    "struct": 17.0965,
+    "prose": 40.5187
+   },
+   "complement_gib": 48.87,
+   "mean_miss_bytes": 2488205.364829058,
+   "timing": {
+    "conv": {
+     "windows": 424,
+     "ms_per_window": 30.26,
+     "verify_ms": 27.54,
+     "gpu_wait_ms": 6.18,
+     "host_ms": 20.95,
+     "cpu_ms": 20.34,
+     "cpu_experts": 12.38,
+     "vram_hits": 12.25,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.69376381494686
+    },
+    "struct": {
+     "windows": 928,
+     "ms_per_window": 92.47,
+     "verify_ms": 86.17,
+     "gpu_wait_ms": 9.91,
+     "host_ms": 75.75,
+     "cpu_ms": 74.97,
+     "cpu_experts": 45.9,
+     "vram_hits": 13.56,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.12276990518048
+    },
+    "prose": {
+     "windows": 557,
+     "ms_per_window": 29.14,
+     "verify_ms": 26.53,
+     "gpu_wait_ms": 6.09,
+     "host_ms": 20.04,
+     "cpu_ms": 19.46,
+     "cpu_experts": 11.75,
+     "vram_hits": 11.12,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.11448231056467
+    }
+   }
+  },
+  {
+   "name": "cache3000-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-frac-1.00/draft.log",
+   "tps": {
+    "conv": 77.0883,
+    "struct": 83.7932,
+    "prose": 72.0271
+   },
+   "hit_pct": {
+    "conv": 42.2589,
+    "struct": 17.2317,
+    "prose": 39.1065
+   },
+   "complement_gib": 49.01,
+   "mean_miss_bytes": 2495333.434218787,
+   "timing": {
+    "conv": {
+     "windows": 413,
+     "ms_per_window": 31.0,
+     "verify_ms": 28.22,
+     "gpu_wait_ms": 6.23,
+     "host_ms": 21.57,
+     "cpu_ms": 20.95,
+     "cpu_experts": 12.74,
+     "vram_hits": 12.55,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.83753230040442
+    },
+    "struct": {
+     "windows": 933,
+     "ms_per_window": 92.48,
+     "verify_ms": 86.18,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 75.78,
+     "cpu_ms": 75.01,
+     "cpu_experts": 45.92,
+     "vram_hits": 13.69,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.32507855442849
+    },
+    "prose": {
+     "windows": 576,
+     "ms_per_window": 28.92,
+     "verify_ms": 26.39,
+     "gpu_wait_ms": 6.04,
+     "host_ms": 19.95,
+     "cpu_ms": 19.37,
+     "cpu_experts": 11.68,
+     "vram_hits": 10.39,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.22425072588646
+    }
+   }
+  },
+  {
+   "name": "cache3000-w8-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 8,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-w8-frac-0.55/draft.log",
+   "tps": {
+    "conv": 76.2099,
+    "struct": 78.6058,
+    "prose": 69.5418
+   },
+   "hit_pct": {
+    "conv": 40.9738,
+    "struct": 17.1022,
+    "prose": 40.0401
+   },
+   "complement_gib": 48.84,
+   "mean_miss_bytes": 2486677.9213884016,
+   "timing": {
+    "conv": {
+     "windows": 440,
+     "ms_per_window": 34.3,
+     "verify_ms": 31.39,
+     "gpu_wait_ms": 6.34,
+     "host_ms": 24.65,
+     "cpu_ms": 24.37,
+     "cpu_experts": 13.4,
+     "vram_hits": 12.81,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.63115465888468
+    },
+    "struct": {
+     "windows": 930,
+     "ms_per_window": 98.9,
+     "verify_ms": 92.62,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 82.22,
+     "cpu_ms": 81.53,
+     "cpu_experts": 45.86,
+     "vram_hits": 13.55,
+     "pcie_experts": 0.0,
+     "pool_gbps": 67.13938887273224
+    },
+    "prose": {
+     "windows": 566,
+     "ms_per_window": 30.49,
+     "verify_ms": 27.92,
+     "gpu_wait_ms": 6.06,
+     "host_ms": 21.47,
+     "cpu_ms": 21.18,
+     "cpu_experts": 11.7,
+     "vram_hits": 10.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.93570919035534
+    }
+   }
+  },
+  {
+   "name": "cache3000-w8-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 8,
+   "expert_slots": 3487,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --expert-cache 3000 --pool-workers 8 --gpu 0 --max-context 8306 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/cache3000-w8-frac-1.00/draft.log",
+   "tps": {
+    "conv": 74.0895,
+    "struct": 78.4065,
+    "prose": 69.8698
+   },
+   "hit_pct": {
+    "conv": 43.4854,
+    "struct": 17.1858,
+    "prose": 39.3707
+   },
+   "complement_gib": 48.89,
+   "mean_miss_bytes": 2489223.660456162,
+   "timing": {
+    "conv": {
+     "windows": 448,
+     "ms_per_window": 32.12,
+     "verify_ms": 29.34,
+     "gpu_wait_ms": 6.24,
+     "host_ms": 22.7,
+     "cpu_ms": 22.44,
+     "cpu_experts": 12.55,
+     "vram_hits": 12.98,
+     "pcie_experts": 0.0,
+     "pool_gbps": 66.82300949459857
+    },
+    "struct": {
+     "windows": 932,
+     "ms_per_window": 98.94,
+     "verify_ms": 92.66,
+     "gpu_wait_ms": 9.9,
+     "host_ms": 82.26,
+     "cpu_ms": 81.6,
+     "cpu_experts": 45.9,
+     "vram_hits": 13.63,
+     "pcie_experts": 0.0,
+     "pool_gbps": 67.20903883231637
+    },
+    "prose": {
+     "windows": 557,
+     "ms_per_window": 30.83,
+     "verify_ms": 28.27,
+     "gpu_wait_ms": 6.08,
+     "host_ms": 21.81,
+     "cpu_ms": 21.56,
+     "cpu_experts": 11.84,
+     "vram_hits": 10.69,
+     "pcie_experts": 0.0,
+     "pool_gbps": 65.61575096059582
+    }
+   }
+  },
+  {
+   "name": "ctx262k-frac-0.00",
+   "group": "lowhit",
+   "pcie_frac": 0.0,
+   "pool_workers": 23,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-frac-0.00/draft.log",
+   "tps": {
+    "conv": 136.332,
+    "struct": 271.509,
+    "prose": 138.674
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.093,
+    "prose": 88.6609
+   },
+   "complement_gib": 48.7,
+   "mean_miss_bytes": 3033837.7134369924,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.14,
+     "verify_ms": 12.83,
+     "gpu_wait_ms": 7.34,
+     "host_ms": 5.02,
+     "cpu_ms": 4.86,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 80.60270073230132
+    },
+    "struct": {
+     "windows": 931,
+     "ms_per_window": 28.6,
+     "verify_ms": 22.18,
+     "gpu_wait_ms": 10.03,
+     "host_ms": 11.57,
+     "cpu_ms": 11.09,
+     "cpu_experts": 6.44,
+     "vram_hits": 72.44,
+     "pcie_experts": 0.0,
+     "pool_gbps": 84.56446474099577
+    },
+    "prose": {
+     "windows": 542,
+     "ms_per_window": 15.97,
+     "verify_ms": 12.86,
+     "gpu_wait_ms": 7.34,
+     "host_ms": 5.05,
+     "cpu_ms": 4.87,
+     "cpu_experts": 2.65,
+     "vram_hits": 25.5,
+     "pcie_experts": 0.0,
+     "pool_gbps": 79.24110003063356
+    }
+   }
+  },
+  {
+   "name": "ctx262k-frac-0.19",
+   "group": "lowhit",
+   "pcie_frac": 0.19,
+   "pool_workers": 23,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-frac-0.19/draft.log",
+   "tps": {
+    "conv": 135.821,
+    "struct": 272.573,
+    "prose": 141.443
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.0609,
+    "prose": 89.7645
+   },
+   "complement_gib": 48.2,
+   "mean_miss_bytes": 3002689.4822928756,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.2,
+     "verify_ms": 12.9,
+     "gpu_wait_ms": 7.33,
+     "host_ms": 5.09,
+     "cpu_ms": 4.91,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.96278328995034
+    },
+    "struct": {
+     "windows": 931,
+     "ms_per_window": 28.49,
+     "verify_ms": 22.06,
+     "gpu_wait_ms": 10.07,
+     "host_ms": 11.43,
+     "cpu_ms": 11.1,
+     "cpu_experts": 6.46,
+     "vram_hits": 72.39,
+     "pcie_experts": 0.0,
+     "pool_gbps": 83.88053645670043
+    },
+    "prose": {
+     "windows": 552,
+     "ms_per_window": 15.37,
+     "verify_ms": 12.39,
+     "gpu_wait_ms": 7.42,
+     "host_ms": 4.5,
+     "cpu_ms": 4.36,
+     "cpu_experts": 2.38,
+     "vram_hits": 25.56,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.6759739580592
+    }
+   }
+  },
+  {
+   "name": "ctx262k-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 23,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-frac-0.55/draft.log",
+   "tps": {
+    "conv": 136.024,
+    "struct": 272.75,
+    "prose": 142.056
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.172,
+    "prose": 88.8583
+   },
+   "complement_gib": 48.29,
+   "mean_miss_bytes": 3008296.1638988163,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.17,
+     "verify_ms": 12.87,
+     "gpu_wait_ms": 7.33,
+     "host_ms": 5.06,
+     "cpu_ms": 4.9,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 79.27167360869696
+    },
+    "struct": {
+     "windows": 932,
+     "ms_per_window": 28.44,
+     "verify_ms": 22.02,
+     "gpu_wait_ms": 10.1,
+     "host_ms": 11.36,
+     "cpu_ms": 10.99,
+     "cpu_experts": 6.37,
+     "vram_hits": 72.47,
+     "pcie_experts": 0.0,
+     "pool_gbps": 83.69578117140148
+    },
+    "prose": {
+     "windows": 535,
+     "ms_per_window": 15.79,
+     "verify_ms": 12.69,
+     "gpu_wait_ms": 7.44,
+     "host_ms": 4.79,
+     "cpu_ms": 4.64,
+     "cpu_experts": 2.52,
+     "vram_hits": 25.33,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.42316896232776
+    }
+   }
+  },
+  {
+   "name": "ctx262k-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 23,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-frac-1.00/draft.log",
+   "tps": {
+    "conv": 135.873,
+    "struct": 273.545,
+    "prose": 141.924
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.1033,
+    "prose": 89.9442
+   },
+   "complement_gib": 48.18,
+   "mean_miss_bytes": 3001443.553047111,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.19,
+     "verify_ms": 12.88,
+     "gpu_wait_ms": 7.34,
+     "host_ms": 5.06,
+     "cpu_ms": 4.91,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.93001864958106
+    },
+    "struct": {
+     "windows": 926,
+     "ms_per_window": 28.54,
+     "verify_ms": 22.12,
+     "gpu_wait_ms": 10.1,
+     "host_ms": 11.46,
+     "cpu_ms": 11.12,
+     "cpu_experts": 6.45,
+     "vram_hits": 72.47,
+     "pcie_experts": 0.0,
+     "pool_gbps": 83.56537086541236
+    },
+    "prose": {
+     "windows": 551,
+     "ms_per_window": 15.35,
+     "verify_ms": 12.41,
+     "gpu_wait_ms": 7.49,
+     "host_ms": 4.45,
+     "cpu_ms": 4.23,
+     "cpu_experts": 2.3,
+     "vram_hits": 25.11,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.33554805115863
+    }
+   }
+  },
+  {
+   "name": "ctx262k-w8-frac-0.55",
+   "group": "lowhit",
+   "pcie_frac": 0.55,
+   "pool_workers": 8,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --pool-workers 8 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-w8-frac-0.55/draft.log",
+   "tps": {
+    "conv": 133.935,
+    "struct": 268.85,
+    "prose": 139.979
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.1777,
+    "prose": 89.473
+   },
+   "complement_gib": 48.12,
+   "mean_miss_bytes": 2997705.7653098167,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.43,
+     "verify_ms": 13.19,
+     "gpu_wait_ms": 7.29,
+     "host_ms": 5.43,
+     "cpu_ms": 5.29,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.16895433209896
+    },
+    "struct": {
+     "windows": 926,
+     "ms_per_window": 29.04,
+     "verify_ms": 22.68,
+     "gpu_wait_ms": 10.07,
+     "host_ms": 12.04,
+     "cpu_ms": 11.7,
+     "cpu_experts": 6.37,
+     "vram_hits": 72.6,
+     "pcie_experts": 0.0,
+     "pool_gbps": 78.34004400009654
+    },
+    "prose": {
+     "windows": 536,
+     "ms_per_window": 15.99,
+     "verify_ms": 12.95,
+     "gpu_wait_ms": 7.44,
+     "host_ms": 5.06,
+     "cpu_ms": 4.93,
+     "cpu_experts": 2.5,
+     "vram_hits": 25.84,
+     "pcie_experts": 0.0,
+     "pool_gbps": 72.96646893249049
+    }
+   }
+  },
+  {
+   "name": "ctx262k-w8-frac-1.00",
+   "group": "lowhit",
+   "pcie_frac": 1.0,
+   "pool_workers": 8,
+   "expert_slots": 7340,
+   "engine_args": "--model PACKS/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --kv int8 --decode-timing --max-context 262144 --pool-workers 8 --gpu 0 --draft-log evals/2026-12-06/pcie-frac-cpu-matrix/lowhit/ctx262k-w8-frac-1.00/draft.log",
+   "tps": {
+    "conv": 133.945,
+    "struct": 267.286,
+    "prose": 146.21
+   },
+   "hit_pct": {
+    "conv": 88.3278,
+    "struct": 91.0168,
+    "prose": 90.1626
+   },
+   "complement_gib": 48.39,
+   "mean_miss_bytes": 3014525.8101276397,
+   "timing": {
+    "conv": {
+     "windows": 405,
+     "ms_per_window": 16.42,
+     "verify_ms": 13.21,
+     "gpu_wait_ms": 7.28,
+     "host_ms": 5.45,
+     "cpu_ms": 5.3,
+     "cpu_experts": 2.69,
+     "vram_hits": 24.8,
+     "pcie_experts": 0.0,
+     "pool_gbps": 73.4406740761662
+    },
+    "struct": {
+     "windows": 929,
+     "ms_per_window": 29.12,
+     "verify_ms": 22.75,
+     "gpu_wait_ms": 9.97,
+     "host_ms": 12.21,
+     "cpu_ms": 11.81,
+     "cpu_experts": 6.51,
+     "vram_hits": 72.34,
+     "pcie_experts": 0.0,
+     "pool_gbps": 79.76113676110793
+    },
+    "prose": {
+     "windows": 525,
+     "ms_per_window": 15.63,
+     "verify_ms": 12.68,
+     "gpu_wait_ms": 7.51,
+     "host_ms": 4.7,
+     "cpu_ms": 4.57,
+     "cpu_experts": 2.35,
+     "vram_hits": 26.46,
+     "pcie_experts": 0.0,
+     "pool_gbps": 74.40667645129054
+    }
+   }
+  }
+ ],
+ "frac_spread": {
+  "runs": {
+   "conv": {
+    "min": 144.152,
+    "max": 144.838,
+    "n": 17,
+    "range_pct": 0.4745050186778928
+   },
+   "struct": {
+    "min": 273.102,
+    "max": 274.968,
+    "n": 17,
+    "range_pct": 0.6809359402462875
+   },
+   "prose": {
+    "min": 144.087,
+    "max": 144.672,
+    "n": 17,
+    "range_pct": 0.40493940567355474
+   }
+  },
+  "timing": {
+   "conv": {
+    "min": 144.421,
+    "max": 144.75,
+    "n": 3,
+    "range_pct": 0.22754466169158205
+   },
+   "struct": {
+    "min": 273.823,
+    "max": 274.906,
+    "n": 3,
+    "range_pct": 0.3947627413957859
+   },
+   "prose": {
+    "min": 144.066,
+    "max": 144.587,
+    "n": 3,
+    "range_pct": 0.36085413689369
+   }
+  },
+  "lowhit:cache1500": {
+   "conv": {
+    "min": 60.0196,
+    "max": 61.5939,
+    "n": 4,
+    "range_pct": 2.5821541378556723
+   },
+   "struct": {
+    "min": 79.8395,
+    "max": 80.3086,
+    "n": 4,
+    "range_pct": 0.5860039862262172
+   },
+   "prose": {
+    "min": 61.9722,
+    "max": 63.9236,
+    "n": 4,
+    "range_pct": 3.107287731436328
+   }
+  },
+  "lowhit:cache3000": {
+   "conv": {
+    "min": 77.0838,
+    "max": 82.005,
+    "n": 4,
+    "range_pct": 6.198148817537994
+   },
+   "struct": {
+    "min": 83.7497,
+    "max": 84.2525,
+    "n": 4,
+    "range_pct": 0.5991054526281533
+   },
+   "prose": {
+    "min": 72.0271,
+    "max": 75.5144,
+    "n": 4,
+    "range_pct": 4.706728679826904
+   }
+  },
+  "lowhit:ctx262k": {
+   "conv": {
+    "min": 135.821,
+    "max": 136.332,
+    "n": 4,
+    "range_pct": 0.37570076279753384
+   },
+   "struct": {
+    "min": 271.509,
+    "max": 273.545,
+    "n": 4,
+    "range_pct": 0.7468976326536607
+   },
+   "prose": {
+    "min": 138.674,
+    "max": 142.056,
+    "n": 4,
+    "range_pct": 2.39816910921349
+   }
+  }
+ },
+ "pcie_experts_max": 0.0
+}

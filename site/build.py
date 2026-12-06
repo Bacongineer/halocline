@@ -1321,6 +1321,42 @@ def build() -> int:
             ),
             "dense.html",
         ),
+        (
+            "models/qwen4.html",
+            page(
+                f"Qwen4 sparse: {v('qwen4.facts.name')}",
+                "Qwen4's first release from the four-bit to the eight-bit tier: KLD to the full-precision base, the engine comparison, cache formats, speed and long context.",
+                SITE_URL + "models/qwen4.html",
+                "../",
+                "page-model",
+                "qwen4",
+            ),
+            "qwen4.html",
+        ),
+        (
+            "models/kernels.html",
+            page(
+                f"The {v('kernels.word.sm')} hot paths",
+                "Halocline's fused decode kernels one at a time: what each changed, the parity that proves it, which shapes and types each takes, and the BF16 product.",
+                SITE_URL + "models/kernels.html",
+                "../",
+                "page-model",
+                "kernels",
+            ),
+            "kernels.html",
+        ),
+        (
+            "models/hosts.html",
+            page(
+                "The host under the card",
+                "What the CPU, RAM and PCIe link change in Halocline's sparse decode: the PCIe share, the pool's workers and the vector width, measured.",
+                SITE_URL + "models/hosts.html",
+                "../",
+                "page-model",
+                "hosts",
+            ),
+            "hosts.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:
