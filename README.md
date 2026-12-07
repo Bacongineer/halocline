@@ -21,7 +21,7 @@
 
 ## Branches
 
-This branch, `main`, is the default install; the rest of this README describes it. Three optional research branches
+This branch, `main`, is the default install; the rest of this README describes it. Four optional research branches
 add other weights for people who want them: install none, one or more, alone or beside `main`. Only `main` is
 supported; the others are published for people to build and test on their own.
 Each keeps its own docs, configs and data under `branches/<name>/`; an engine change a branch needs for its model is
@@ -33,9 +33,17 @@ listed in that folder's README.
 | [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | The sparse path on ISTA-DASLab's per-tensor bit allocation, a smaller expert pool for Ada cards with less VRAM | ISTA-DASLab GSQ-RCO IQ3_S, and SC117's abliterated build of it | experimental, untested |
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's OrcaSAQ-2 Cyber 27B Uncensored, byte-identical, at its native 262,144 tokens | bring your own copy; the repository hosts none | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini (Thinking Machines' looped MoE, 26B with 3.4B active) on its own forward: greedy identical to llama.cpp, KLD 0.0032 against the released precision | Unsloth UD-Q4_K_XL, tensors copied byte for byte | experimental |
+| [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models. First: the dense path on HauhauCS's Qwen3.8-27B Uncensored Aggressive, byte-identical, at 249,856 tokens with vision; `--chat-template` for persona templates such as Defiance | HauhauCS Q4_K_P; bring your own copy, the repository hosts none | research |
+
+`halo-uncensored` is where I test and work on abliterated models. For each model I scope the best uncensored build I
+can find, gate it against its maker's own 8-bit file, and keep it on that branch. Its first model, HauhauCS's
+Q4_K_P, scores mean KLD 0.0077 against HauhauCS's Q8_K_P at 65,536 tokens with the served rotated 4-bit cache, and
+decodes within 8% of NInfer on the same weights
+([`branches/halo-uncensored/evals/2026-11-22/`](https://github.com/T-Crypt/halocline/tree/halo-uncensored/branches/halo-uncensored/evals/2026-11-22)).
+New abliterated work starts there, never on `main`.
 
 Each branch builds from its own clone, and its examples pass its own `--port` (`main` 8092 and 8093, `halo-ista` 8094
-and 8095, `halo-cyber` 8096, `halo-inkling` 8097), so they never share a build, a pack or a port. Without `--port`,
+and 8095, `halo-cyber` 8096, `halo-inkling` 8097, `halo-uncensored` 8098 and 8099), so they never share a build, a pack or a port. Without `--port`,
 `halocline serve` listens on 8080.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
