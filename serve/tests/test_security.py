@@ -203,7 +203,8 @@ class OverHttp(unittest.TestCase):
 
     def test_cross_site_page_is_refused(self):
         self.start()
-        for path in ("/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens"):
+        for path in ("/v1/chat/completions", "/v1/chat/completions/count_tokens", "/v1/messages",
+                     "/v1/messages/count_tokens"):
             for ctype in ("text/plain", "application/json"):
                 code, body, log = self.req("POST", path, self.chat_body(),
                                            {"Content-Type": ctype, "Origin": "http://evil.example.com"})

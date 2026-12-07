@@ -26,7 +26,7 @@ from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
 from serve.api.responses import ResponsesError
-from serve.prompt import primed
+from serve.prompt import CTX_SLACK, primed
 from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
 from serve.router import Router
@@ -514,6 +514,8 @@ def make_handler(target: Service | Router):
                         self._responses(req)
                     elif path == "/v1/chat/completions":
                         self._openai(req)
+                    elif path == "/v1/chat/completions/count_tokens":
+                        self._count_chat_tokens(req)
                     elif path == "/v1/messages":
                         self._anthropic(req)
                     elif path == "/v1/messages/count_tokens":
@@ -679,8 +681,7 @@ def make_handler(target: Service | Router):
                 self._json(404, responses_error_body(text, "invalid_request_error", "model", "model_not_found"))
 
         def _openai(self, req):
-            messages, tools, kw = openai_to_messages(req)
-            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # a bad choice is a 400 before streaming
+            messages, tools, kw, force = self._openai_input(req)
             check_format(req.get("response_format"))
             self.svc.require_grammar(req.get("response_format"))
             checked_sampling(req)                             # a sampling value out of range is a 400 likewise
@@ -855,6 +856,28 @@ def make_handler(target: Service | Router):
             asm = responses_api.Assembler(req, self.svc.model, len(ids), names,
                                           "reasoning.encrypted_content" in include, rid=self.live.id)
             return ids, thinking, tools, max_new, asm, req, force
+
+        def _openai_input(self, req):
+            messages, tools, kw = openai_to_messages(req)
+            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
+            return messages, tools, kw, force
+
+        def _count_chat_tokens(self, req):
+            """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
+
+            The same rule as `_count_tokens`: media is neither read nor encoded, so an image or a video counts as the
+            marker its template puts in the prompt, and a count costs no fetch and no encoder run. Like that counter it
+            refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and not the generation's
+            sampling, grammar or logprob options. `output_max` is the room the prompt leaves for the answer, the same
+            arithmetic the completion's own overflow check applies."""
+            messages, tools, kw, _ = self._openai_input(req)   # the head the completion parses; force is unused here
+            check_format(req.get("response_format"))
+            self.svc.reasoning_budget(req)
+            stop_strings(req)
+            count = len(self.svc.encode_prompt(messages, tools, kw))
+            context = self.svc.engine.max_context
+            self._json(200, {"input_tokens": count, "context_max": context,
+                             "output_max": max(0, context - CTX_SLACK - count)})
 
         def _tokenize(self, req):
             """llama.cpp's /tokenize: the model's token ids for `content`, special-token text read as its token unless

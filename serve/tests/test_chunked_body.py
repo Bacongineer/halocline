@@ -75,7 +75,8 @@ class ChunkedBody(unittest.TestCase):
         self.assertEqual(status, 200, body)
 
     def test_every_body_route_reads_chunked(self):
-        for path in (b"/v1/messages", b"/v1/messages/count_tokens", b"/v1/responses"):
+        for path in (b"/v1/chat/completions/count_tokens", b"/v1/messages", b"/v1/messages/count_tokens",
+                     b"/v1/responses"):
             body = json.dumps({"model": "halo", "max_tokens": 8, "input": "hi",
                                "messages": [{"role": "user", "content": "hi"}]}).encode()
             with self.subTest(path=path):
