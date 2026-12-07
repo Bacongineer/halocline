@@ -25,6 +25,8 @@ python3 -m venv ~/.local/lib/halocline/.venv
 halocline serve PACK.halo --port 8080        # ~/.local/bin is on PATH
 ```
 
+Windows users run the same build under WSL2; the setup steps are in [windows.md](windows.md).
+
 To keep several versions side by side, install each into its own prefix (`--prefix ~/opt/halocline-0.5.0`) and put a
 symlink to the one you use in a directory on `PATH`. A release archive (`tools/package_release.py`) is the same prefix
 in one `.tar.gz`, with a `.sha256` beside it and the commit and toolchain in `lib/halocline/BUILD.txt`.

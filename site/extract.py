@@ -507,6 +507,15 @@ def build_machine() -> Dataset:
         ds.add(f"commands.{key}.text", block["text"], f"{readme} line {block['line']}")
         ds.add(f"commands.{key}.line", block["line"], f"{readme} line {block['line']}", "int")
 
+    # Windows under WSL2, from the platforms page and the setup guide
+    platforms = "docs/platforms.md"
+    ds.add("platforms.wsl.name", "WSL2", f"{platforms} line 29")
+    ds.add("platforms.wsl.distro", "Ubuntu 24.04 or newer", f"{platforms} line 29")
+    ds.add("platforms.wsl.cuda", "CUDA 13.0 or newer", f"{platforms} line 10")
+    ds.add("platforms.wsl.vram_floor_mib", 256, f"{platforms} line 31", "int")
+    ds.add("platforms.wsl.mnt", "/mnt/c", f"{platforms} line 32")
+    ds.add("platforms.wsl.status", "experimental", "docs/windows.md line 1")
+
     # gate counts, from the page that explains them
     testing = "docs/testing.md"
     tt = table_with(testing, "Gate")

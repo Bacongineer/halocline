@@ -16,22 +16,24 @@ One Ada card. Halocline builds sm_89 code only: RTX 4090, 4080, 4070 Ti, 4070, t
 workstation cards, and the L4, L40 and L40S servers. Ampere, Turing, Hopper and Blackwell cards have no code in the
 binary, and the bench refuses them before it starts. A MIG slice is not one card and is not supported.
 
-Linux x86-64 and a driver new enough for CUDA 12. There is nothing else to install. The bench reads the card's compute
-capability, its VRAM, the power limit the driver enforces and the PCIe link, and the row records them.
+Linux x86-64, or WSL2 on Windows, with the driver and CUDA toolkit the [platforms page](platforms.md) lists. There is
+nothing else to install. A WSL2 row is its own machine row; the setup is in [windows.md](windows.md). The bench reads
+the card's compute capability, its VRAM, the power limit the driver enforces and the PCIe link, and the row records
+them.
 
 The sparse path's supported weights are Unsloth's Qwen3.8-Flash-Next UD-IQ4_XS v3.1, converted by this repository:
 
 | What | Size | Where |
 |---|---|---|
 | Unsloth's GGUF, 4 shards | 93,672,359,738 bytes | [unsloth/Qwen3.8-Flash-Next-GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF) |
-| the pack it converts to | 90.1 GiB | built by `tools/convert/convert.py`; the commands are in the [README](../README.md#build-and-run) |
+| the pack it converts to | 90.1 GiB | built by `tools/convert/convert.py`; the commands are in the [README quick start](../README.md#quick-start) |
 
 The GGUF and the pack need about 190 GiB of disk, and a run needs 64 GiB of RAM. On the reference machine the
 conversion took 235 s and the first load 88 s; every load after that reads the pack.
 
 Qwen3.8-27B from Unsloth's UD-Q4_K_XL is the second supported weight. The qwen35 path of the converter is
 `tools/convert/gguf_qwen35.py` and the dense packs run, so a 27B row can be made. The preset has not run on a 27B pack
-yet: the first row is its test. The commands are in the README's [Ada user](../README.md#ada-user) section.
+yet: the first row is its test. The commands are in the README's [quick start](../README.md#quick-start).
 
 ## The cards
 

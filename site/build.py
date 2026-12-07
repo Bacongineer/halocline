@@ -1357,6 +1357,18 @@ def build() -> int:
             ),
             "hosts.html",
         ),
+        (
+            "windows.html",
+            page(
+                f"Windows via {v('machine.platforms.wsl.name')}",
+                "Halocline's Linux build in the Windows Subsystem for Linux: what works, what differs and where the setup guide is.",
+                SITE_URL + "windows.html",
+                "",
+                "page-model",
+                "windows",
+            ),
+            "windows.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:

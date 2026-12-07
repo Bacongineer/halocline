@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<main id="main" class="model-page">
+  <header class="model-head">
+    <div class="layer-inner">
+      <p class="crumb"><a href="{{ page.prefix }}index.html">The dive</a> · Windows</p>
+      <h1>Windows via {{ v('machine.platforms.wsl.name') }}</h1>
+      <p class="tagline">The Linux build runs inside the Windows Subsystem for Linux. The card, the kernels and the quality checks are the same.</p>
+      <p class="lede">Halocline has no native Windows build. Windows users run the Linux binary under {{ v('machine.platforms.wsl.name') }}, with the NVIDIA Windows driver and the CUDA toolkit for WSL. It is {{ v('machine.platforms.wsl.status') }} until a few Windows users have run it and posted a bench row.</p>
+      <ul class="fact-row">
+        <li><span>Status</span><strong>{{ v('machine.platforms.wsl.status') }}</strong></li>
+        <li><span>Distribution</span><strong>{{ v('machine.platforms.wsl.distro') }} {{ m.src('machine.platforms.wsl.distro') }}</strong></li>
+        <li><span>CUDA</span><strong>{{ v('machine.platforms.wsl.cuda') }} {{ m.src('machine.platforms.wsl.cuda') }}</strong></li>
+        <li><span>VRAM reserve floor</span><strong>{{ m.num('machine.platforms.wsl.vram_floor_mib', 'MiB') }}</strong></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="layer layer-sunlit">
+    <div class="layer-inner">
+      <div class="split-head"><h2>What is the same</h2><p>The binary, the kernels and the quality checks.</p></div>
+      <p>The engine runs the same Ada kernels and the same quality gate as on Linux. The Windows driver passes the card through, so <code>nvidia-smi</code> inside the distribution sees it. The same binary and kernels run.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-twilight">
+    <div class="layer-inner">
+      <div class="split-head"><h2>What differs</h2><p>The differences that matter.</p></div>
+      <ul>
+        <li>The driver pages GPU memory, so the engine raises the VRAM reserve floor to {{ m.num('machine.platforms.wsl.vram_floor_mib', 'MiB') }}. Do not lower it.</li>
+        <li>Keep packs on the WSL filesystem, not {{ v('machine.platforms.wsl.mnt') }}. A pack there crosses the Windows filesystem bridge.</li>
+        <li>A {{ v('machine.platforms.wsl.name') }} bench row is its own machine row.</li>
+        <li>There is no native Windows build.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="layer layer-deep">
+    <div class="layer-inner">
+      <div class="split-head"><h2>Set it up</h2><p>The full steps are in the Windows guide.</p></div>
+      <p>The guide covers WSL, the NVIDIA Windows driver, the CUDA toolkit for WSL, the build and the first serve. The build and serve commands are the same as the Linux <a href="{{ v('machine.commands.serve_dense.text').href }}">install path</a>.</p>
+      <p><a href="https://github.com/T-Crypt/halocline/blob/main/docs/windows.md">The Windows setup guide</a> · <a href="https://github.com/T-Crypt/halocline/blob/main/docs/community.md">Post a bench row</a></p>
+      <p class="note">If it works, post a bench row with <code>halocline-bench --community</code>. If it fails, open an issue with the command, the full output, <code>nvidia-smi</code>, and the WSL and driver versions.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}
