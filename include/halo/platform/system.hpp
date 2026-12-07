@@ -53,6 +53,11 @@ std::string meminfo_path();
 std::string self_cgroup_path();
 std::string cgroup_root();
 
+/// Where the OS keeps one PCI function's own accounting as text files, for the readers that parse it: the device
+/// directory named by `bus_id` (a CUDA bus id, "0000:01:00.0"), so `<dir>/current_link_speed` is the link's speed
+/// now. Empty where the OS has no such listing. The kernel names PCI devices in lower case, so `bus_id` is folded.
+std::string pci_device_dir(const std::string& bus_id);
+
 /// This process's own memory use, for the stall report. Every field is 0 where the OS gives no reading.
 struct ProcessMemory {
     unsigned long long faults = 0;       ///< hard page faults

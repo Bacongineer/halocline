@@ -36,10 +36,18 @@ read rate against the startup link probe; below 8 GB/s it stages nothing. The ra
 
 ## A low PCIe reading
 
-The probe copies 1 GiB of pinned memory as four 256 MiB bursts and keeps the fastest. On the reference machine the link
-idles at Gen1 and still reads 23.9 GB/s on every burst; even a cold 1 MiB copy reads above 20 GB/s, so the link trains up
-well inside the first burst. A reading near 7 GB/s matches a link that carries about 8 GB/s: Gen4 x4, Gen3 x8 or Gen2
-x16. Check, in this order:
+The probe copies 64 MiB of pinned memory in bursts until the card's link reports its device maximum in sysfs
+(`max_link_speed` and `max_link_width`), times three more bursts there, and keeps the fastest. Three more, because sysfs
+reports a retrained link one burst late. A link already at its maximum is done in three bursts. A link that cannot reach
+the maximum its device names, a card wider than the slot it sits in, drives the bound of 32 bursts instead (2 GiB, under
+a second even at Gen1), and its best burst is that slot's real figure, about half of x16, which is the share the default
+gives an x8 link. A burst therefore reads what the link's state allows, not what the copy costs: on the other machine
+this engine serves from (an RTX 4090 at 450 W with a Ryzen 9 7950X3D), a card quiet for three minutes retrained under
+the eleventh burst, reading 3.4 GB/s up to it, 18.8 through it and 26.8 after. On the reference machine the link idles
+at Gen1 and still reads 23.9 GB/s on every burst, and even a cold 1 MiB copy reads above 20 GB/s, so it trains up well
+inside the first burst there.
+
+A trained reading near 7 GB/s still matches a link that carries about 8 GB/s: Gen4 x4, Gen3 x8 or Gen2 x16. Check, in this order:
 
 ```sh
 # under load (start a request first): the trained link, not the idle one

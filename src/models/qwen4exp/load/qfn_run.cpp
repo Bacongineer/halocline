@@ -175,8 +175,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         }
     }
     // The PCIe share of the missed experts.  The GPU's SMs read that share over the link (the copy kernel), so on a
-    // slower link it must shrink or the window waits for it.  The real H2D bandwidth is probed once; from 20 GB/s up
-    // the default stays.
+    // slower link it must shrink or the window waits for it.  The probe drives the link to the speed the slot reports
+    // it can carry and copies at that: a link that has been quiet parks below it, and the parked speed is not what a
+    // serving decode copies at.
     {
         const double base = 0.55;
         std::string bursts;
