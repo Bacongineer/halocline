@@ -43,7 +43,7 @@
           </tbody>
         </table>
       </div>
-      <p class="note">On the same weights Halocline lands closer to the base than llama.cpp, and its {{ v('qwen4.word.int8') }} and {{ v('qwen4.word.fp16') }} caches differ by about one standard error of llama.cpp's mean.</p>
+      <p class="note">On this tier Halocline lands closer to the base than llama.cpp. On {{ v('qwen4.tiers.q8kxl.label') }} the two engines score the same, and llama.cpp scored against its own output in another batch shape lands further from it than this gap. Until that floor has a figure on the {{ v('machine.formats.bf16') }} weights, read the gap as inside it. See the <a href="{{ repo_dir('evals/2026-12-07/a3b-q8kxl-same-weights/') }}">same-weights run</a>.</p>
     </div>
   </section>
 

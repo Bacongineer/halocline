@@ -30,9 +30,27 @@ built with `llama-perplexity --kl-divergence-base` from Unsloth's BF16 GGUF: wik
 | UD-IQ4_XS | 0.06587 | 0.02309 | 0.7574 | 89.72% | 7.6005 |
 
 Sources: [`a3b-q8kxl-kld`](../../evals/2026-12-06/a3b-q8kxl-kld/) for UD-Q8_K_XL and
-[`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/) for UD-Q6_K_XL and UD-IQ4_XS. The comparison
-against llama.cpp on the same GGUF has run for UD-Q6_K_XL: 0.02690 with int8 KV against llama.cpp's 0.03053 with f16
-KV ([`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)). UD-Q8_K_XL has not run it.
+[`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/) for UD-Q6_K_XL and UD-IQ4_XS.
+
+### Against llama.cpp, and the floor under every row
+
+| Weights | llama.cpp `fb8774a79`, f16 KV | Halocline, int8 KV | Source |
+|---|--:|--:|---|
+| UD-Q8_K_XL | 0.02120 | 0.02164 | [`a3b-q8kxl-same-weights`](../../evals/2026-12-07/a3b-q8kxl-same-weights/), [`a3b-q8kxl-kld`](../../evals/2026-12-06/a3b-q8kxl-kld/) |
+| UD-Q6_K_XL | 0.03053 | 0.02690 | [`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/) |
+
+At UD-Q8_K_XL the two engines score the same against BF16. Halocline's lead at UD-Q6_K_XL does not repeat there, so do
+not read it as an engine difference until the floor below has a BF16 figure.
+
+The floor: a llama.cpp base written from the UD-Q8_K_XL GGUF itself reads back exactly (KLD 0) when llama.cpp scores
+in the batch shape that wrote it. Any other way of doing the same arithmetic costs about 0.0175: a different batch
+shape 0.0180, the CPU's experts computed on the CPU 0.0173, one token per ubatch 0.0179, each with about 5.5% of top-1
+tokens flipped. Halocline against that same-weights base scores 0.0194 (fp16 KV) and 0.0198 (int8 KV) on the same
+positions. So about 0.0175 of the UD-Q8_K_XL row above comes from this floor, which no weight change can remove, and
+the gate cannot rank two lossless kernels on this model. The dense Qwen3.8-27B does not show it (0.00582 at
+UD-Q4_K_XL). The suspected cause, untested, is the router: a small change in activations flips a token's expert
+choice. The run is [`a3b-q8kxl-same-weights`](../../evals/2026-12-07/a3b-q8kxl-same-weights/); issues #42 and #43
+track the BF16 floor and a reference that measures arithmetic error before the router.
 
 ## Speed
 
@@ -147,8 +165,9 @@ run without the drafter.
 
 ## Not measured yet
 
-- KLD and greedy identity against llama.cpp on UD-Q8_K_XL. UD-Q6_K_XL has run (0.02690 with int8 KV against
-  llama.cpp's 0.03053 with f16 KV, [`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)).
+- The BF16 floor: BF16 scored against its own base in another batch shape. On this model a KLD row means something
+  only as its excess over that figure.
+- Greedy identity against llama.cpp on UD-Q8_K_XL. KLD against llama.cpp has run (above).
 - Prefill at 16K and 64K on UD-Q8_K_XL.
 - Generation at 1,048,576 tokens. 500,000 is measured (above); 1M is a memory question.
 - Vision quality beyond smoke images. The ChartQA, DocVQA and TextVQA gates have not run.
