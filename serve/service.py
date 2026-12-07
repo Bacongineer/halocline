@@ -119,6 +119,10 @@ class LineLoop:
 # ANSWER_ROOM_MIN_CAP is too small to split and is left as it is.
 ANSWER_ROOM_MIN_CAP = 32
 ANSWER_RESERVE_MIN = 512
+# An answer-room budget closes the thinking at the first line end within this many tokens past the budget, so the close
+# does not land mid-sentence or mid-number; past it the close is where the count ran out. Bounded by a quarter of the
+# reserve, so the answer keeps its room. A budget the request names is a hard cap and gets no grace.
+THINK_CLOSE_GRACE = 128
 QUEUE_BEAT_S = 10.0         # a request waiting for the single turn sends a keep-alive this often
 KEEPALIVE_S = 10.0          # a stream quiet this long (a held-back tool argument) gets a keep-alive
 # live tok/s is a windowed rate: a mean since the first token spikes at the start of an answer
@@ -274,6 +278,14 @@ class Service:
                   flush=True)
             return room
         return budget
+
+    def answer_budget_grace(self, req, max_new: int, budget: int | None) -> tuple[int | None, int]:
+        """The thinking budget after the answer room, and the grace it may run on to a line end (0 unless the answer
+        room set the budget)."""
+        room = self.answer_budget(req, max_new, budget)
+        if room is None or room == budget:
+            return room, 0
+        return room, min(THINK_CLOSE_GRACE, (max_new - room) // 4)
 
     def _vision_down(self) -> bool:
         return self.vision is not None and hasattr(self.vision, "alive") and not self.vision.alive()
@@ -1192,6 +1204,8 @@ class Service:
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
+        grace = 0                                      # tokens an answer-room budget may run on to reach a line end
+        closed = None                                  # how the server closed the thinking, for the client's usage
         stop_list = stop_strings(sampling)
         stops = StopMatcher(stop_list) if stop_list else None
 
@@ -1312,12 +1326,12 @@ class Service:
                         # exactly what was kept: the next pass extends its live state instead of reading the overshoot
                         # again through the prompt path (which rounds differently from decoding).
                         if thinking and not budget_ready and not isinstance(ids, PromptText):
-                            budget = self.answer_budget(budget_req, max_new, budget)
+                            budget, grace = self.answer_budget_grace(budget_req, max_new, budget)
                             budget_ready = True
                         cap = max_new - n
-                        capped = bool(budget) and parser.state == "reasoning" and budget - thought < cap
+                        capped = bool(budget) and parser.state == "reasoning" and budget + grace - thought < cap
                         if capped:
-                            cap = max(1, budget - thought)
+                            cap = max(1, budget + grace - thought)
                         n_passes += 1
                         gen = self.engine.generate(prompt, cap, sampling, cancel, embeddings=emb,
                                                    session=session, **more) if emb \
@@ -1343,7 +1357,7 @@ class Service:
                                         max_new = ids.max_new
                                     text_cap_settled = True
                                 if thinking and not budget_ready and (not isinstance(ids, PromptText) or ids.n is not None):
-                                    budget = self.answer_budget(budget_req, max_new, budget)
+                                    budget, grace = self.answer_budget_grace(budget_req, max_new, budget)
                                     budget_ready = True
                                 if t is None:               # heartbeat
                                     if isinstance(ids, PromptText) and ids.n is not None and st.get("prompt_tokens") != ids.n:
@@ -1412,8 +1426,10 @@ class Service:
                                     break
                                 if budget and parser.state == "reasoning":
                                     thought += 1
-                                    # only at a clean point: no held tag or split character
-                                    if thought >= budget and not parser.buf and not detok.pending():
+                                    # only at a clean point (no held tag or split character), and at a line end
+                                    # while an answer-room budget's grace lasts
+                                    if (thought >= budget and not parser.buf and not detok.pending()
+                                            and (thought >= budget + grace or piece.endswith("\n"))):
                                         wrap = True
                                         break
                                 if live is not None:
@@ -1474,6 +1490,7 @@ class Service:
                         # one, so the engine keeps its prefix
                         if ended_thinking:
                             closed_early = True
+                            closed = {"by": "end_in_thinking", "after_tokens": thinking_n}
                             extra = self.tok.encode(self.dialect.reasoning_close + (force or ""), parse_special=True)
                             force = None
                             if max_new - n - len(extra) < 1:
@@ -1482,6 +1499,8 @@ class Service:
                             print("[server] the model ended while thinking, closing it for an answer", flush=True)
                         elif wrap:
                             budget = None
+                            closed = {"by": "answer_now" if asked else "loop" if looped else "budget",
+                                      "after_tokens": thinking_n}
                             extra = self.tok.encode(self.dialect.reasoning_close + (force or ""), parse_special=True)
                             force = None
                             if max_new - n - len(extra) < 1:
@@ -1627,6 +1646,8 @@ class Service:
                 "timings": timings, "reasoning_tokens": thinking_n, "prompt_tokens": len(ids)}
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
+        if closed is not None:
+            done["thinking_closed"] = closed
         yield "done", done
 
 

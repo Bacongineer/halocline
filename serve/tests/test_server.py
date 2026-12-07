@@ -2930,6 +2930,12 @@ class CachingThinkingEngine(ThinkingEngine):
             self.passes.append(self.last)
 
 
+def room_cut(cap: int, room: int) -> int:
+    """Where an answer-room close lands in a thought with no line end: the budget plus its grace."""
+    from serve.service import THINK_CLOSE_GRACE
+    return room + min(THINK_CLOSE_GRACE, (cap - room) // 4)
+
+
 class ThinkingBudget(unittest.TestCase):
     """reasoning_budget_tokens: at the budget the thinking is wrapped up and the model answers."""
 
@@ -3153,13 +3159,16 @@ class ThinkingBudget(unittest.TestCase):
         self.assertEqual((msg["content"], b["choices"][0]["finish_reason"]), ("The ", "stop"))
 
     def test_answer_room_wraps_up_long_thinking_without_a_budget(self):
-        """From max_tokens 1024 on, thinking with no budget keeps the answer a quarter of the cap: 1024 - 512."""
+        """From max_tokens 1024 on, thinking with no budget keeps the answer a quarter of the cap: 1024 - 512, and runs on
+        through its grace to a line end (this thought has none)."""
         from serve.service import REASONING_CLOSE
         self.engine.THOUGHT = ThinkingEngine.THOUGHT * 4               # 736 reasoning tokens, more than the 512
         code, b = self.openai(max_tokens=1024)
         self.assertEqual(code, 200, b)
         msg = b["choices"][0]["message"]
-        self.assertEqual(msg["reasoning_content"], self.engine.THOUGHT[:512] + REASONING_CLOSE.split("</think>")[0])
+        self.assertEqual(msg["reasoning_content"],
+                         self.engine.THOUGHT[:room_cut(1024, 512)] + REASONING_CLOSE.split("</think>")[0])
+        self.assertEqual(b["usage"]["thinking_closed"], {"by": "budget", "after_tokens": room_cut(1024, 512)})
         self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
         self.assertEqual(b["choices"][0]["finish_reason"], "stop")
 
@@ -3169,7 +3178,8 @@ class ThinkingBudget(unittest.TestCase):
         code, b = self.openai(max_tokens=1024, reasoning_budget_tokens=1000)
         self.assertEqual(code, 200, b)
         msg = b["choices"][0]["message"]
-        self.assertEqual(msg["reasoning_content"], self.engine.THOUGHT[:512] + REASONING_CLOSE.split("</think>")[0])
+        self.assertEqual(msg["reasoning_content"],
+                         self.engine.THOUGHT[:room_cut(1024, 512)] + REASONING_CLOSE.split("</think>")[0])
         self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
 
     def test_answer_room_zero_reserves_nothing(self):
@@ -3187,7 +3197,8 @@ class ThinkingBudget(unittest.TestCase):
                 code, b = self.openai(max_tokens=cap)
                 self.assertEqual(code, 200, b)
                 msg = b["choices"][0]["message"]
-                self.assertEqual(msg["reasoning_content"], self.engine.THOUGHT[:cap // 2] + REASONING_CLOSE.split("</think>")[0])
+                self.assertEqual(msg["reasoning_content"],
+                                 self.engine.THOUGHT[:room_cut(cap, cap // 2)] + REASONING_CLOSE.split("</think>")[0])
                 self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
 
     def test_answer_room_fixed_reserve_lets_the_model_think_more(self):
@@ -3212,7 +3223,7 @@ class ThinkingBudget(unittest.TestCase):
         from serve.service import REASONING_CLOSE
         self.engine.THOUGHT = ThinkingEngine.THOUGHT * 4
         for default, fields, expected in ((0, {"reasoning_budget_tokens": 100}, 100),
-                                          (100, {}, 100), (1000, {}, 512),
+                                          (100, {}, 100), (1000, {}, room_cut(1024, 512)),
                                           (1000, {"reasoning_budget_tokens": 100}, 100)):
             with self.subTest(default=default, fields=fields):
                 self.svc.reasoning_budget_tokens = default
@@ -3295,14 +3306,14 @@ class ThinkingBudget(unittest.TestCase):
         code, b = self.openai(max_tokens=8192)
         self.assertEqual(code, 200, b)
         self.assertEqual(b["choices"][0]["message"]["reasoning_content"],
-                         self.engine.THOUGHT[:512] + REASONING_CLOSE.split("</think>")[0])
+                         self.engine.THOUGHT[:room_cut(1024, 512)] + REASONING_CLOSE.split("</think>")[0])
         self.assertEqual(b["choices"][0]["message"]["content"], ThinkingEngine.ANSWER)
         self.assertLessEqual(b["usage"]["completion_tokens"], 1024)
         effective_cap = 400
         code, b = self.openai(max_tokens=8192)
         self.assertEqual(code, 200, b)
         self.assertEqual(b["choices"][0]["message"]["reasoning_content"],
-                         self.engine.THOUGHT[:200] + REASONING_CLOSE.split("</think>")[0])
+                         self.engine.THOUGHT[:room_cut(400, 200)] + REASONING_CLOSE.split("</think>")[0])
         self.assertEqual(b["choices"][0]["message"]["content"], ThinkingEngine.ANSWER)
 
     def test_answer_room_reserves_a_quarter_of_an_8192_token_cap(self):
@@ -3312,10 +3323,11 @@ class ThinkingBudget(unittest.TestCase):
         code, b = self.openai(max_tokens=8192)
         self.assertEqual(code, 200, b)
         self.assertEqual(b["choices"][0]["message"]["reasoning_content"],
-                         self.engine.THOUGHT[:6144] + REASONING_CLOSE.split("</think>")[0])
+                         self.engine.THOUGHT[:room_cut(8192, 6144)] + REASONING_CLOSE.split("</think>")[0])
         self.assertEqual(b["choices"][0]["message"]["content"], ThinkingEngine.ANSWER)
         extra = self.tok.encode(REASONING_CLOSE, parse_special=True)
-        self.assertEqual(b["usage"]["completion_tokens"], 6144 + len(extra) + len(ThinkingEngine.ANSWER) + 1)
+        self.assertEqual(b["usage"]["completion_tokens"],
+                         room_cut(8192, 6144) + len(extra) + len(ThinkingEngine.ANSWER) + 1)
 
     def test_answer_room_on_both_apis_streaming_and_nonstreaming(self):
         self.engine.THOUGHT = ThinkingEngine.THOUGHT * 4

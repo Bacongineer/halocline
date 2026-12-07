@@ -49,6 +49,8 @@ without them.
   token give each label's probability (a classifier); in an agent, a tool call whose least likely token sits far below
   its alternative is one the model was unsure of.
 - Tokens the server writes itself (the close of a thinking budget) have none.
+- 2026-12-06: every close the server writes is also named in the usage (`thinking_closed`, below), so a client need not
+  infer it from a missing logprobs entry.
 
 ## Thinking
 
@@ -62,6 +64,20 @@ without them.
     `--answer-room 100`. A negative number, `true`, `false` or any other text is refused at start.
   Examples: `"answer-room": "auto"`, `"answer-room": 2048` (think longer at large caps), `"answer-room": 0` (no reserve).
   - A request's explicit budget of 0 or less opts out in every mode.
+  - 2026-12-06: **where the close lands.** When the answer room set the budget, the thinking runs on to its first line end
+    within a grace of `min(128, reserve // 4)` tokens past the budget and closes there; with no line end in that span it
+    closes where the grace ends. Before this the close landed on the budget's last token, mid-sentence or mid-number.
+    A budget the request or the entry names is a hard cap: it closes where it runs out, with no grace. The server
+    writes only the dialect's own close (`</think>`), never words in the model's voice (the invented wrap-up sentence
+    went in 0.2.0).
+- **The close is reported** (2026-12-06). When the server writes the thinking's close itself, the usage says so and
+  why: `usage.thinking_closed` on `/v1/chat/completions` (with `usage.completion_tokens_details.reasoning_tokens`),
+  the `message_delta` usage on `/v1/messages`, and `response.usage` on `/v1/responses`, streaming or not:
+  `{"by": "budget" | "loop" | "answer_now" | "end_in_thinking", "after_tokens": N}`. `budget` is a thinking budget or
+  the answer room, `loop` the thinking-loop guard, `answer_now` the client's `POST /v1/answer_now`, and
+  `end_in_thinking` a turn the model ended inside its thinking. A reply whose thinking closed itself has no field.
+- **Comparing with another engine.** llama.cpp and most servers do not cap thinking. Set `answer-room 0` (or send
+  `reasoning_budget_tokens: 0`) for any run compared with another engine, or the two engines think to different lengths.
 
 ## Answer now
 

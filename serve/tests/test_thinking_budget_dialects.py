@@ -1,6 +1,7 @@
 """A thinking budget on every chat dialect, through the real handlers against a scripted engine (no GPU, no pack): the
 first engine pass asks for the budget's tokens only, the server closes the thinking with the dialect's own close, and a
-tool call the capped pass cuts in two goes on in a further pass with nothing inserted."""
+tool call the capped pass cuts in two goes on in a further pass with nothing inserted. An answer-room budget closes at the
+first line end within its grace, a named budget exactly where it runs out, and either close is reported in the usage."""
 from __future__ import annotations
 
 import json
@@ -37,9 +38,9 @@ class ScriptEngine(MockEngine):
     """Thinks THOUGHT, ends it and writes `reply`. A pass whose prompt ends with the dialect's close (the server's
     wrap-up) gets the reply at once; any other pass picks up where its prompt leaves the script. Records every pass."""
 
-    def __init__(self, case, reply):
+    def __init__(self, case, reply, thought=THOUGHT):
         super().__init__(case.tok, "x", max_context=32768)
-        self.case, self.reply = case, reply
+        self.case, self.reply, self.thought = case, reply, thought
         self.prompts, self.caps = [], []
 
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None):
@@ -49,7 +50,7 @@ class ScriptEngine(MockEngine):
         if text.endswith(c.dialect.reasoning_close):
             out = self.reply
         else:
-            full = THOUGHT + c.close + self.reply
+            full = self.thought + c.close + self.reply
             said = text[text.rfind(c.opener) + len(c.opener):]
             out = full[len(said):] if full.startswith(said) else full
         for t in (self.tok.encode(out) + self.tok.encode(c.end, parse_special=True))[:max_new]:
@@ -61,8 +62,8 @@ class ScriptEngine(MockEngine):
 class Budget:
     case = None
 
-    def start(self, reply):
-        self.engine = ScriptEngine(self.case, reply)
+    def start(self, reply, thought=THOUGHT):
+        self.engine = ScriptEngine(self.case, reply, thought)
         self.svc = Service(self.engine, self.case.tok, self.case.template, dialect=self.case.dialect)
         self.httpd = serve(self.svc, port=0)
         self.addCleanup(self.httpd.server_close)
@@ -93,6 +94,58 @@ class Budget:
         # the next pass extends the first with what the engine wrote and the dialect's close, nothing else
         self.assertEqual(second, first + self.case.tok.encode(THOUGHT[:20]) +
                          self.case.tok.encode(close, parse_special=True))
+
+    def test_a_named_budget_is_reported_and_gets_no_grace(self):
+        self.start(ANSWER)
+        code, b = self.chat(reasoning_budget_tokens=20)
+        self.assertEqual(code, 200, b)
+        self.assertEqual(self.engine.caps[0], 20)
+        self.assertEqual(b["usage"]["thinking_closed"], {"by": "budget", "after_tokens": 20})
+        self.assertGreaterEqual(b["usage"]["completion_tokens_details"]["reasoning_tokens"], 20)
+
+    def test_the_answer_room_closes_at_a_line_end_within_its_grace(self):
+        # max_tokens 200: the answer room keeps 100 (half the cap), so the budget is 100 and the grace 25
+        thought = "x" * 105 + "\n" + "y" * 100
+        self.start(ANSWER, thought)
+        code, b = self.chat(max_tokens=200)
+        self.assertEqual(code, 200, b)
+        self.assertEqual(self.engine.caps[0], 125)
+        msg = b["choices"][0]["message"]
+        self.assertTrue(msg["reasoning_content"].startswith("x" * 105 + "\n"), msg)
+        self.assertNotIn("y", msg["reasoning_content"])
+        self.assertEqual(msg["content"], ANSWER)
+        self.assertEqual(b["usage"]["thinking_closed"], {"by": "budget", "after_tokens": 106})
+
+    def test_the_answer_room_closes_where_its_grace_ends_without_a_line_end(self):
+        self.start(ANSWER, "z" * 300)
+        code, b = self.chat(max_tokens=200)
+        self.assertEqual(code, 200, b)
+        self.assertEqual(self.engine.caps[0], 125)
+        self.assertEqual(b["usage"]["thinking_closed"], {"by": "budget", "after_tokens": 125})
+        self.assertEqual(b["choices"][0]["message"]["content"], ANSWER)
+
+    def test_a_reply_that_closes_its_own_thinking_reports_no_close(self):
+        self.start(ANSWER)
+        code, b = self.chat()
+        self.assertEqual(code, 200, b)
+        self.assertNotIn("thinking_closed", b["usage"])
+        self.assertEqual(b["choices"][0]["message"]["content"], ANSWER)
+
+    def post(self, path, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.httpd.server_address[1]}{path}",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+
+    def test_the_close_is_reported_on_messages_and_responses(self):
+        self.start(ANSWER)
+        closed = {"by": "budget", "after_tokens": 20}
+        msg = self.post("/v1/messages", {"model": "halo", "max_tokens": 2000, "messages": [{"role": "user", "content": "2+2?"}],
+                                         "thinking": {"type": "enabled", "budget_tokens": 20}})
+        self.assertEqual(msg["usage"]["thinking_closed"], closed)
+        resp = self.post("/v1/responses", {"model": "halo", "max_output_tokens": 2000, "input": "2+2?",
+                                           "reasoning_budget_tokens": 20})
+        self.assertEqual(resp["usage"]["thinking_closed"], closed)
 
     def test_a_call_the_capped_pass_cuts_goes_on_with_nothing_inserted(self):
         self.start(self.case.call)

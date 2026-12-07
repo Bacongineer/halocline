@@ -235,7 +235,7 @@ class SlotRows(Slots):
 
     def test_an_idle_slot_keeps_the_last_requests_context_and_drafts(self):
         self.Engine = Drafting
-        self.start({"go": "word " * 20}, delay=0.03)
+        self.start({"go": "word " * 30}, delay=0.03)            # longer than the answer room's budget and grace
         ts, res = self.run_all([lambda: self.chat("go a")])
         slot = self.busy_rows(1, "one slot busy")[0]["id"]
         ts[0].join(10)
