@@ -1,292 +1,73 @@
 <p align="center">
-  <img src="assets/halocline-hero.svg" alt="Halocline: the engine that hides nothing. A water column split by one bright boundary, labelled with the measured KLD to BF16, and a depth gauge with the decode speed measured at 36K and 137K tokens." width="100%">
+  <img src="assets/halocline-hero.svg" alt="Halocline: a water column split by one bright boundary, with the measured distance to the full-precision model and the speed at 36,000 and 137,000 tokens." width="100%">
 </p>
 
 <p align="center">
   <b>Halocline: the engine that hides nothing.</b><br>
-  <b>One engine, two paths, three models.</b> Sparse and dense Qwen models on one NVIDIA Ada GPU (sm_89), a 24 GB RTX 4090:
-  Qwen4-35B-A3B, Qwen3.8-Flash-Next and Qwen3.8-27B. Each result names the run directory that produced it.
+  An inference engine for large Qwen models on one NVIDIA Ada GPU, the RTX 4090 with 24 GB.
+  It runs sparse and dense models and records the measured cost of every compression step.
 </p>
 
 <p align="center">
   <code>status: pre-alpha</code> &nbsp; <code>target: sm_89 only</code> &nbsp; <code>models: Qwen4 family</code> &nbsp; <code>licence: MIT</code>
 </p>
 
-<p align="center">
-  <img src="docs/img/console-main.png" alt="A simulated preview of the Halocline console on the three-model main install: live decode and prefill speed, context fill, drafts kept and prefix reuse for the request in flight, the card's VRAM, power and temperature, and a card for each model with Load, Swap and Unload. Here a 46,791-token prompt reads at 6,719 tok/s." width="100%">
-</p>
-<p align="center">
-  <sub><a href="docs/console.md">The console</a>: one page and one API port for every model on the machine. A preview of the three-model main install, one on the card, a 46,791-token prompt reading at 6,719 tok/s. Monitoring only, no chat.</sub>
-</p>
-
-## Branches
-
-This branch, `main`, is the default install; the rest of this README describes it. Four optional research branches
-add other weights for people who want them: install none, one or more, alone or beside `main`. Only `main` is
-supported; the others are published for people to build and test on their own.
-Each keeps its own docs, configs and data under `branches/<name>/`; an engine change a branch needs for its model is
-listed in that folder's README.
-
-| Branch | What it runs | Weights | Status |
-|---|---|---|---|
-| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, both paths, sparse and dense | Qwen4-35B-A3B: Unsloth UD-Q8_K_XL by default, UD-Q6_K_XL and UD-IQ4_XS optional; Flash-Next: UD-IQ4_XS; dense: UD-Q4_K_XL and UD-IQ4_XS, tensors copied byte for byte | supported, the default |
-| [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | The sparse path on ISTA-DASLab's per-tensor bit allocation, a smaller expert pool for Ada cards with less VRAM | ISTA-DASLab GSQ-RCO IQ3_S, and SC117's abliterated build of it | experimental, untested |
-| [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's OrcaSAQ-2 Cyber 27B Uncensored, byte-identical, at its native 262,144 tokens | bring your own copy; the repository hosts none | research |
-| [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini (Thinking Machines' looped MoE, 26B with 3.4B active) on its own forward: greedy identical to llama.cpp, KLD 0.0032 against the released precision | Unsloth UD-Q4_K_XL, tensors copied byte for byte | experimental |
-| [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models. First: the dense path on HauhauCS's Qwen3.8-27B Uncensored Aggressive, byte-identical, at 249,856 tokens with vision; `--chat-template` for persona templates such as Defiance | HauhauCS Q4_K_P; bring your own copy, the repository hosts none | research |
-
-`halo-uncensored` is where I test and work on abliterated models. For each model I scope the best uncensored build I
-can find, gate it against its maker's own 8-bit file, and keep it on that branch. Its first model, HauhauCS's
-Q4_K_P, scores mean KLD 0.0077 against HauhauCS's Q8_K_P at 65,536 tokens with the served rotated 4-bit cache, and
-decodes within 8% of NInfer on the same weights
-([`branches/halo-uncensored/evals/2026-11-22/`](https://github.com/T-Crypt/halocline/tree/halo-uncensored/branches/halo-uncensored/evals/2026-11-22)).
-New abliterated work starts there, never on `main`.
-
-Each branch builds from its own clone, and its examples pass its own `--port` (`main` 8092 and 8093, `halo-ista` 8094
-and 8095, `halo-cyber` 8096, `halo-inkling` 8097, `halo-uncensored` 8098 and 8099), so they never share a build, a pack or a port. Without `--port`,
-`halocline serve` listens on 8080.
-
-<img src="assets/halocline-divider.svg" width="100%" alt="">
-
-## Two paths
-
-| | **Sparse: Qwen3.8-Flash-Next** | **Sparse: Qwen4-35B-A3B** | **Dense: Qwen3.8-27B** |
-|---|---|---|---|
-| Model | Qwen3.8-Flash-Next: 125B, 6B active, 512 experts | Qwen4-35B-A3B: 35B, 3B active, 256 experts (8 routed + 1 shared) | Qwen3.8-27B: 64 layers, no experts (stands in for Qwen4-27B) |
-| How it fits 24 GB | experts that miss the card live in page-locked RAM | all 10,240 layer/expert slots in VRAM (15.9 GiB); the 262,144-token server holds 18.1 GiB of weights and state with elastic KV, so every slot stays in VRAM (a CLI run that allocates the full 5.45 GiB KV up front trades 1.7 GiB back to RAM: 14.2 GiB, 88%) | every layer on the card; the token embedding in page-locked RAM |
-| Weights | Unsloth UD-IQ4_XS v3.1, repacked | Unsloth UD-Q8_K_XL v3.1 by default, UD-Q6_K_XL and UD-IQ4_XS optional ([quant options](#qwen4-35b-a3b-quant-options)), repacked; the MTP head from the base checkpoint's BF16 `mtp.*` tensors | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, every tensor copied as stored |
-| Mean KLD to BF16, top-1 | 0.08195, 90.45% | **0.02164, 93.98% (UD-Q8_K_XL)**; 0.02690, 93.33% (UD-Q6_K_XL); 0.06587, 89.72% (UD-IQ4_XS), against our own BF16 base ([`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/), [`a3b-gdn-a3b-and-kld`](evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 0.00582, 96.67% (UD-Q4_K_XL); 0.01618, 94.31% (UD-IQ4_XS) |
-| Against llama.cpp, same GGUF | | closer to BF16 on UD-Q6_K_XL: 0.02690 (int8 KV) against llama.cpp's 0.03053 (f16 KV) ([`a3b-q6kxl-kld-vs-llamacpp`](evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)) | at parity: 0.00573 (f16 KV) and 0.01638 (q8_0 KV) |
-| Prefill | 5,322 t/s at 16K, 5,070 at 64K | UD-Q6_K_XL: 10,700 t/s at 16K, 11,400 at 64K ([`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/)). UD-IQ4_XS: 8,400-11,300 t/s at 16K and 12,100 at 64K, 1.8x Flash-Next at both; 111 t/s for a 32-token prompt ([`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/)) | 3,383 t/s at 36K (UD-IQ4_XS); served, UD-Q4_K_XL: 3,309-3,325 t/s on a fresh 12-14K prompt, a median 2,220 on agent turns of 1,000+ new tokens over a warm cache |
-| Decode, MTP drafter | 212 t/s over three fixtures | UD-Q8_K_XL: 171 conversation, 217 structured, 162 prose; UD-Q6_K_XL on the same build 223 / 273 / 205, with the A3B draft vocabulary ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)). UD-Q6_K_XL before the A3B head and hc read: 178 / 210 / 165 ([`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/)). UD-IQ4_XS: 216.7 t/s on live agent traffic, 207-214 t/s on a 33K prompt, 155 t/s at 8K with the drafter (72.7% of drafts kept); 177.8 t/s direct and 186.3 through the console at 262,144 (78.5% and 68.8% kept) ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | 113 t/s conversation, 98 prose (UD-IQ4_XS); served, UD-Q4_K_XL, a coding agent's replies of 200+ tokens at up to 73K context: median 117 t/s, p95 156, up to 166 ([`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/)) |
-| Context | 262,144, int8 KV | 1,048,576 native; **262,144 served** at int8 KV, 10,000 of 10,000 expert slots on the card; 500,000 measured on k8v4 (5.1 GiB of KV with the drafter's, 93% of the slots, 124.6 t/s, [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/)); since 2026-12-06 both the 262K and the 500K console entries serve UD-Q8_K_XL; on UD-Q8_K_XL at 500,000 a passphrase planted at 40% of a 375,799-token prompt came back exactly ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)) | **262,144 served with q4_0 KV** by default (`--long-context`: K and V rotated 4-bit, +0.0011 mean KLD over K8V4 at 65K, 140K and 174K; a needle at 252,483 tokens found, [`halocline-long-context`](evals/2026-11-18/halocline-long-context/)); 175,616 with K8V4 KV as the lower-KLD lever ([two profiles](docs/models/qwen38-27b.md#two-profiles)) |
-| Vision | `--vision dynamic`: the encoder on the card, 1.2 s median to the first token on an image ([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)) | `--vision dynamic` with the BF16 projector: a 1,021-token image prompt read at 4,143 tok/s and answered in 0.9 s ([`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/)) | `--vision dynamic`: the encoder borrows the prompt workspace, 0.53 s median to the first token on an image against 14.4 s on the CPU ([`halocline-vision-lend`](evals/2026-11-21/halocline-vision-lend/)) |
-| Status | **runs**, served through llama-swap | **runs**, served through the console with vision | **runs**, gated, served at 262,144 tokens; about 10 times closer to BF16 than NInfer, 1-5% behind it on prose decode and up to 7% ahead on JSON at depth ([below](#dense-against-ninfer)) |
-| Evidence | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/), [community row](docs/community.md) | [`qwen4-a3b-first-light`](evals/2026-12-03/qwen4-a3b-first-light/), [`qwen4-a3b-prefill-ab`](evals/2026-12-03/qwen4-a3b-prefill-ab/), [`qwen4-a3b-kv`](evals/2026-12-04/qwen4-a3b-kv/), [`a3b-q6kxl-tail`](evals/2026-12-04/a3b-q6kxl-tail/), [`a3b-gdn-a3b-and-kld`](evals/2026-12-04/a3b-gdn-a3b-and-kld/), [`a3b-midada-q6kxl`](evals/2026-12-04/a3b-midada-q6kxl/) | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/), [`halocline-dense-load`](evals/2026-11-17/halocline-dense-load/), [`halocline-d8-kv`](evals/2026-11-17/halocline-d8-kv/), [`halocline-dense-served`](evals/2026-11-21/halocline-dense-served/) |
-
-## Dense against NInfer
-
-## Qwen4-35B-A3B quant options
-
-Measured 2026-12-04 to 2026-12-06 on one RTX 4090 at 350 W. KLD comes from Halocline's quality gate against a BF16 base built
-with `llama-perplexity --kl-divergence-base` from Unsloth's BF16 GGUF (wikitext-2, 100 chunks of 512, base PPL 7.5364,
-sha256 `ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641`). The gate scores 25,500 rows through
-the decode path.
-
-| Unsloth tier | Mean KLD | Same top-1 | PPL (base 7.5257 on the scored rows) | Decode t/s, conversation / structured / prose | Prefill t/s, 16K / 64K | Pack | Status |
-|---|--:|--:|--:|--:|--:|--:|---|
-| **UD-Q8_K_XL** (default) | **0.02164** | **93.98%** | 7.5387 | 171 / 217 / 162 | | 61.3 GiB | served |
-| UD-Q6_K_XL | 0.02690 | 93.33% | 7.5236 | 178 / 210 / 165 | 10,700 / 11,400 | 50.0 GiB | optional |
-| UD-IQ4_XS | 0.06587 | 89.72% | 7.6005 | 208 / 246 / 198 | 11,500 / 12,200 | 31.5 GiB | optional |
-
-UD-Q6_K_XL cuts the mean KLD to BF16 by 59% and costs 15% of decode speed. Two kernel changes made it possible: the MoE tail and
-the sm_89 mid chain now run at the A3B's widths (n_ff 512, n_embd 2048), and the tail takes a Q6_K down projection.
-Before them the engine refused Q6_K experts at this shape.
-
-UD-Q8_K_XL takes another fifth off the mean KLD. It keeps every attention, GDN, indexer and shared-expert projection in
-BF16, and the engine reads them on their fp32 activations (llama.cpp's MMVF); its decode cost against UD-Q6_K_XL is
-those projections' bytes, read once per pass. `--bf16-tc` runs them on tensor cores with BF16-rounded activations: the
-engine reports it as lossy, and on this model it decodes slower. UD-Q8_K_XL's decode row is from `a3b-integ`, where
-UD-Q6_K_XL decodes 223 / 273 / 205 ([`a3b-q8kxl`](evals/2026-12-05/a3b-q8kxl/)); its gate is
-[`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/). The other numbers name their runs in `evals/2026-12-04/`.
-
-NInfer serves the same Qwen3.8-27B on the same card from its own requantized weights. I measure the two engines with
-the same prompts, through the same llama-swap, one engine on the card at a time.
-
-**Quality.** NInfer exposes no logits, so the comparison scores the same tokens on both and takes the gap to BF16 on
-each target token (dNLL; lower is closer). At 65,536 tokens of context Halocline sits at +0.0018 and NInfer at +0.0199;
-at 140,288, +0.0020 against +0.0201. Most of NInfer's distance comes from its weight conversion: with an 8-bit KV cache
-it still reads +0.0172. Halocline copies Unsloth's tensors as stored.
-[`ninfer-depth-ppl`](evals/2026-11-18/ninfer-depth-ppl/)
-
-**Speed.** Thinking off on both, so neither engine splits its reply into a thinking pass and an answer; greedy, 1,200
-tokens, streamed, decode rate as the client sees it, both at 262,144 tokens of context. Halocline is release aa156951
-with the frequency-ranked draft head (`--draft-vocab`, 32,768 rows; FR-Spec, arXiv 2502.14856). The verify pass still
-scores all 248,320 rows, so the output is the model's own. Both columns are from 2026-11-19:
-
-| workload | Halocline t/s | NInfer t/s | Halocline vs NInfer |
-|---|---|---|---|
-| short prose | 91.7 | 92.7 | -1.1% |
-| short JSON | 146.5 | 154.9 | -5.4% |
-| 36K prose | 81.5 | 85.5 | -4.6% |
-| 36K JSON | 143.5 | 136.9 | +4.8% |
-| 137K prose | 68.7 | 70.7 | -2.8% |
-| 137K JSON | 124.3 | 116.2 | +7.0% |
-
-[`halocline-rc-aa156951`](evals/2026-11-19/halocline-rc-aa156951/),
-[`halocline-ninfer-bar`](evals/2026-11-19/halocline-ninfer-bar/). The draft head moved prose from about -12% to within 5%
-and cost JSON 3-5%. The remaining gap is round cost. On short prose Halocline keeps 2.30 tokens a round to NInfer's
-2.21, but its round takes 25.1 ms to NInfer's 23.8. A fixed-width profile puts the extra time in the GEMVs: the
-17,408-input down projection slows by 1.2 ms at four rows, and the small projections run at 71-76% of the card's
-bandwidth ([`halocline-dense-profile-fixed`](evals/2026-11-19/halocline-dense-profile-fixed/)). Prefill trails as well,
-16% slower at 36K and 31% at 137K.
-
-Both paths share the build, the pack format, the server and the gates: the same BF16 KLD method, greedy identity, the
-GPU suite. The sparse path pays for a model 4.6 times larger: mean KLD 0.0820 against the dense path's 0.0058. The
-dense path keeps every weight on the card and lands within llama.cpp's error bar on the same quant.
-
-## Agent benchmark
-
-[airbench](https://airbench.ai/) Benchmark v1.0 gives an agent 49 challenges (math, vision, email, purchasing, coding)
-on one 2-hour clock. I ran both models through the HADAL harness on this card, served through llama-swap:
-
-| | Sparse | Dense |
-|---|---|---|
-| Score | **49/49** | **48/49** |
-| Time | 25m 00s | 1h 29m |
-| Board, 2026-11-20 | #13 | #65 |
-| Report | [64baefc1](https://airbench.ai/checkup/64baefc1-476e-41e8-ab11-938f248f8389/report) | [02db2264](https://airbench.ai/checkup/02db2264-4211-4dc1-93ba-da42b616e7cc/report) |
-
-The dense model missed one vision challenge because the harness never told it that it could see. It worked all 19
-images out with numpy and OCR and misread one arrow. I added the model's name and its image input to the harness
-prompt. The sparse run spent about 340 s of its 15m41s vision section waiting on the CPU image encoder, so I moved
-sparse to `--vision dynamic`: on the same 19 images, time to first token fell from 317 s to 22 s with the same replies
-([`halocline-vision-dynamic`](evals/2026-11-20/halocline-vision-dynamic/)).
-
-> [!IMPORTANT]
-> **Halocline is for sm_89 (Ada) only, and it is tuned for one machine: [mine](docs/internal/SPECS.md).** The build refuses any compute
-> capability except 8.9, and that will not change. It runs the Qwen4 family only. Its speeds and settings come from that
-> one machine, so to reproduce them you need the same parts. On another Ada card it builds, and every number has to be
-> measured again.
->
-> Do not run the shipped flags on another host unchanged. The expert tier, the CPU share, the page-locked RAM and the
-> n-gram table's disk reads all size to the parts. [The recipe](docs/internal/RESEARCH.md#using-halocline-as-a-base-for-your-own-card)
-> lists the knobs and the order to re-measure in.
-
-A halocline is the layer in deep water where salinity changes so sharply that the water above and below barely mix.
-This repository works on one such boundary: the distance between what Qwen3.8-Flash-Next says at BF16 and what it says
-from 4-bit weights, an int8 KV cache and a draft layer, on a single 24 GB card.
-
 ## What it is
 
-|  |  |
-|---|---|
-| **Card** | One NVIDIA Ada GPU, compute capability 8.9: an RTX 4090, 24 GB, at 350 W. No other architecture is compiled, now or later. |
-| **Host** | The machine in [SPECS.md](docs/internal/SPECS.md): i9-14900K (AVX2, AVX-VNNI), 64 GB RAM, Arch Linux, CUDA 13.4. |
-| **Models** | The Qwen4 family only. Another architecture belongs in its own fork (`halocline-<family>`). |
-| **Paths** | Sparse (Qwen3.8-Flash-Next: 512 experts, 10 routed plus 1 shared, expert offload; and Qwen4-35B-A3B: 256 experts, 8 plus 1) and dense (Qwen3.8-27B: 64 layers, no experts, no router). All three run. |
-| **Sparse** | Qwen3.8-Flash-Next (`qwen4_exp`): 512 experts, 10 active plus 1 shared, QSA sparse attention, gated residual, n-gram embedding, MTP drafter. Experts that do not fit the card live in page-locked RAM. **Runs.** Qwen4-35B-A3B: 40 layers, 30 Gated DeltaNet and 10 QSA, 256 experts (8 plus 1), hidden 2,048, the MTP head inside the quant. **Runs**, served through the console with vision. |
-| **Dense** | Qwen3.8-27B (`qwen35`), standing in for Qwen4-27B until its weights exist: Gated DeltaNet and gated attention (3 to 1), SwiGLU, MTP drafter. Unsloth's v3.1 UD GGUFs repacked with every tensor as stored; the matrices run on llama.cpp's MMQ and MMVQ kernels in their stored types. **Runs, at 262,144 tokens by default** ([two profiles](docs/models/qwen38-27b.md#two-profiles)). |
-| **Weights** | Unsloth GGUFs, converted to a pack that copies the quantized tensors byte for byte. One interim exception: the 195 `hc_*` tensors (Q8_0 in the GGUF) are cast to BF16. |
-| **API** | OpenAI chat completions and Responses, Anthropic Messages, streaming and tool calls, and a stats page, all from one standalone server (`halocline serve`). One request at a time is the supported mode. Run it alone, or add it to [llama-swap](https://github.com/mostlygeek/llama-swap) as one entry ([Ada user?](#ada-user) step 6). No chat UI. Several models, from any branch: [the console](docs/console.md), one page and one port that loads, swaps and watches them. |
+Halocline is an inference engine for one GPU and one model family: NVIDIA's Ada generation (compute capability 8.9)
+and the Qwen4 family. It runs on an RTX 4090 with 24 GB of VRAM.
 
+The engine has two paths. The sparse path runs mixture-of-experts models. Each token uses a small set of experts, and
+the experts that do not fit on the card stay in page-locked RAM (RAM the GPU can read directly). The dense path keeps
+every layer on the card.
 
-## The question
+Three models run on `main`:
 
-Qwen3.8-Flash-Next holds [125B parameters with 6B active](https://huggingface.co/Qwen/Qwen3.8-Flash-Next), plus a 51B
-n-gram embedding table and a 4B MTP draft layer. At BF16 it does not fit one 24 GB card. Halocline serves it from
-[Unsloth's UD-IQ4_XS GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF): 93,672,359,738 bytes of weights,
-18.2 GiB of experts in VRAM and 38.0 to 41.3 GiB page-locked in RAM, 262,144 tokens of context.
+- The large sparse model is Qwen3.8-Flash-Next. It has 125B parameters with 6B active, a 51B n-gram embedding table
+  and a 4B MTP draft layer. The draft head proposes tokens for the main model to check. Unsloth's UD-IQ4_XS pack is
+  93,672,359,738 bytes of weights. Of that, 18.2 GiB of experts sit in VRAM and up to 41.3 GiB in page-locked RAM.
+- The smaller sparse model is Qwen4-35B-A3B: 35B, 3B active, 256 experts. All of its expert slots stay on the card at
+  262,144 tokens.
+- The dense model is Qwen3.8-27B. It has 64 layers and no experts, and it stands in for Qwen4-27B until its weights
+  exist. Its default context is **262,144 served with q4_0 KV**, a 4-bit cache of past tokens.
 
-Each step away from BF16 carries a measurement:
+The engine copies Unsloth's compressed weights as stored. One interim exception remains: 195 `hc_*` tensors are
+widened to BF16 at conversion. All three models serve images with `--vision dynamic`.
 
-| Step | Who sets it | What the repo measures |
-|---|---|---|
-| Expert and dense weights, UD-IQ4_XS | Unsloth's quant, copied byte for byte | mean KLD, top-1 and PPL against BF16 (`evals/2026-11-17/halocline-kv-kld/`) |
-| KV cache format | Halocline, `--kv` | paired per-chunk dKLD with a 95% interval, prefill at 32K and 131K (same directory) |
-| Draft layer | Halocline, `--spec` | decode speed by prompt type and tokens accepted per pass (`evals/2026-11-17/halocline-kv-kld/`) |
-| Expert placement | Halocline, from the VRAM budget | greedy identity across builds (`evals/2026-11-17/halocline-greedy-identity/`) |
+The server speaks the OpenAI chat completions and Responses APIs, and the Anthropic Messages API. It supports
+streaming and tool calls. It has a stats page and no chat UI. One server process serves one model file; `--parallel N` serves up to 8
+requests at once. The console runs several models behind one page and one port.
 
-## The reference
+A halocline is a layer in deep water where salinity changes sharply, so the water above and below barely mix. The name
+comes from that layer. The engine's numbers measure a similar boundary: the difference between a model's BF16 output
+and its output from compressed weights.
 
-One frozen BF16 file anchors every quality number:
+## Requirements
 
-| Item | Value |
-|---|---|
-| Model | [Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540), revision `de4b8e4d`: 48 layers, 512 experts (10 routed plus 1 shared), Gated DeltaNet and Qwen Sparse Attention, 262,144 native context |
-| BF16 weights | [Unsloth BF16 GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/main/BF16), `Qwen3.8-Flash-Next-BF16-0000*-of-00008.gguf`; the base file's sha256 pins the score, not the repo revision |
-| Base file | `flashnext-bf16-base.kld`, 12,664,728,820 bytes, sha256 `c4e0221632607324d314556b8813d772867c300454ecdea37f1bf9d5555cf1a9` |
-| Made by | `llama-perplexity --kl-divergence-base`, llama.cpp `436f6f89e`, wikitext-2 `wiki.test.raw`, 100 chunks of 512 tokens, `-b 8192 -ub 8192`, base PPL 3.2749 (3.2733 on the scored rows) |
-| Hosted at | [jesdga/basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases/tree/a65bae55f703e9c6dab6e9f335146c532fb7dd95), checksums in `SHA256SUMS` |
-| Reported | mean, median and p99 KLD, top-1 agreement, PPL, and a paired per-chunk difference with a 95% t interval |
+- One NVIDIA Ada GPU with compute capability 8.9. The build refuses anything else. The reference card is an RTX 4090
+  with 24 GB of VRAM at a 350 W power limit.
+- Linux x86-64 and the CUDA toolkit. The reference machine runs Arch Linux and CUDA 13.4.
+- 64 GB of RAM and a fast NVMe disk for the Flash-Next pack. The pack holds up to 41 GiB of experts in page-locked
+  RAM, and the engine reads its n-gram lookup table from disk while it reads a prompt.
+- The dense 27B pack keeps every layer on the card, so it does not need 64 GB of RAM for experts.
 
-The base stores the tokens and the full-vocabulary log-probabilities of every scored position. It is never regenerated;
-each numerics change is scored against the same bytes.
+Other Ada cards build, but the split of experts between the card and RAM, the cache size and every speed number change
+from card to card. Nobody has measured a smaller Ada card. The reference machine is in [docs/internal/SPECS.md](docs/internal/SPECS.md).
 
-## Results
+## Quick start
 
-Qwen3.8-Flash-Next UD-IQ4_XS v3.1 with the MTP drafter, `--kv int8 --spec 8`, on the [reference machine](docs/internal/SPECS.md).
-The quality and draft-window tables are [`evals/2026-11-17/halocline-kv-kld/`](evals/2026-11-17/halocline-kv-kld/); the speed
-table is [`halocline-llama-swap`](evals/2026-11-17/halocline-llama-swap/) against the Strata column of
-[`halocline-p0-floors`](evals/2026-11-16/halocline-p0-floors/); identity is
-[`halocline-greedy-identity`](evals/2026-11-17/halocline-greedy-identity/).
+These steps take a clean checkout to a served dense model. For a sparse model, use the pack commands in the model
+guides under [docs/models](docs/models/index.md).
 
-### Quality against BF16
+### 1. Check the card
 
-| KV | PPL | mean KLD | top-1 | paired dKLD vs int8 [95% CI] | prefill 131K |
-|---|---|---|---|---|---|
-| **int8** | 3.2323 | **0.08195** | **90.45%** | reference | **6,019 t/s** |
-| fp16 | 3.2320 | 0.08230 | 90.33% | +0.00035 [-0.00061, +0.00131] | 2,997 t/s |
-| k8v4 | 3.2424 | 0.08621 | 90.26% | +0.00426 [+0.00307, +0.00545] | 5,694 t/s |
-| q4_0 | 3.2399 | 0.08843 | 90.03% | +0.00647 [+0.00499, +0.00795] | 5,700 t/s |
+```sh
+nvidia-smi --query-gpu=name,compute_cap --format=csv
+```
 
-`--kv int8` is the setting. fp16's interval holds zero, so this gate cannot rank it ahead of int8, and fp16 halves the
-131K prefill. k8v4 and q4_0 sit measurably further from BF16. The four formats span 0.0065 KLD; the weight quant's own
-contribution is not isolated in this repo.
+The output has to include `8.9`. The build refuses anything else.
 
-### Speed
-
-| Test | Halocline | Strata 0.2.10, same card and quant | Ratio |
-|---|---|---|---|
-| Warm decode, short prompt | 148 to 182 tok/s | 95 to 101 tok/s | 1.6 to 1.8x |
-| 36K needle: decode / prompt | 123 / 6,298 tok/s | 68 / 2,403 tok/s | 1.8x / 2.6x |
-| 137K needle: decode / prompt | 121 / 5,664 tok/s | 87 / 2,864 tok/s | 1.4x / 2.0x |
-
-Halocline ran MTP with int8 KV; Strata ran DFlash2 with q4_0 KV. The Strata column is its quiet-host rerun, and its
-earlier runs plus the memory-pressure explanation are in the floors README. Nobody has run the KLD gate on Strata here,
-so the table compares speed only.
-
-### Identity across the scope removals
-
-900 of 900 greedy tokens from `901fd9c9`, before the multi-GPU removals, to the published build. Both placed 7,961
-experts in VRAM (18.23 GiB) and 41.30 GiB page-locked in RAM, with slot 0 verified.
-
-### Draft window
-
-| `--spec` | chat | structured | prose | structured tokens per pass |
-|---|---|---|---|---|
-| 5 | 134.8 | 238.1 | 136.3 | 5.04 |
-| **8** | **137.5** | **266.0** | 133.0 | 7.80 |
-| 12 | 133.4 | 267.9 | 133.3 | 7.80 |
-
-Window 5 caps structured output 11% below window 8. Window 12 accepts no further than 8, so it buys nothing and costs
-one extra draft step.
-
-### Limits
-
-- One machine. Nothing has been measured on another GPU, CPU or RAM size.
-- The gate scores 512-token chunks, so it cannot see KV rounding that builds up deep in a long context. The needle
-  checks at 36K and 137K cover retrieval there.
-- The weight quant and the KV format are not separated: 0.0820 is the KLD of the whole 4-bit build.
-- 195 `hc_*` tensors (Q8_0 in the GGUF) are cast to BF16 at conversion. That is an interim step, and the KLD numbers
-  include it.
-- The dense path loads its Q8_0 `ssm_alpha`/`ssm_beta` as BF16 (the gating kernels read BF16): the one rounding on that
-  path, at load; the pack holds the GGUF's bytes. Its 262K context is open (roadmap D8).
-
-## How a change gets in
-
-Every engine commit in this history passed these gates, and its logs and hash files are in the repo:
-
-1. A clean build for sm_89 (728 targets).
-2. SASS hashes per object and per function (`gates/`): kernels whose source did not change come out byte-identical, and
-   inside a changed object only the functions the change targets may differ.
-3. The CPU suite (86 tests) and the GPU suite (122 tests, 7 skip on sm_89), plus the Python server suite (1,079 tests).
-4. For numerics changes: paired KLD against the frozen BF16 base, and greedy identity against the previous build.
-
-The engine ships every test and the data behind every number: an `evals/` tree with the command, the raw JSON and the
-log that made each measurement, and `gates/` with the SASS hashes per step.
-
-## Ada user?
-
-Take these steps on an RTX 40-series card, or an Ada workstation or server card. Halocline is pre-alpha: one
-maintainer, one reference machine, and its numbers hold there until you measure your own. The steps go from a clean
-checkout to a validated pack and a posted bench.
-
-**1. Check the card.** `nvidia-smi --query-gpu=name,compute_cap --format=csv` has to print `8.9`. The build refuses
-anything else, and that stays. You need Linux x86-64 and the CUDA toolkit (the reference machine runs 13.4). The dense
-packs need a 24 GB card: RTX 4090, RTX 5000 or 6000 Ada, L40, L40S. Nobody has measured a smaller Ada card yet.
-
-**2. Build**, with the tests:
+### 2. Build
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON
@@ -294,163 +75,155 @@ ninja -C build
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
-**3. Test**, with nothing else on the card:
+The binaries land in `build/bin/`. A clean build takes about 25 minutes on 24 threads. See
+[docs/building.md](docs/building.md) for install targets, partial model builds and the release archive.
+
+### 3. Test
+
+Run the GPU suite with nothing else on the card.
 
 ```sh
-ctest --test-dir build -L cpu -j 16                          # host logic, formats, tokenizers
-ctest --test-dir build -L gpu -j 1                           # kernels against CPU references; the summary lists the sm_89 skips
-.venv/bin/python -m unittest discover -s serve/tests -t .    # the server
+ctest --test-dir build -L cpu -j 16
+ctest --test-dir build -L gpu -j 1
+.venv/bin/python -m unittest discover -s serve/tests -t .
 ```
 
-**4. Convert a pack.** Start with the dense 27B: it lives on the card, so the host RAM and the expert tiers do not enter
-into it. Download `Qwen3.8-27B-UD-Q4_K_XL.gguf` from [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF), then:
+The CPU suite covers the code that runs on the host, the file formats and the tokenizers. The GPU suite checks each
+GPU kernel against a CPU reference. The server suite covers the Python server.
+
+### 4. Convert the dense pack
+
+Download `Qwen3.8-27B-UD-Q4_K_XL.gguf` and `mmproj-BF16.gguf` from
+[unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF). Then convert the vision pack and compare
+it with the GGUF it came from:
 
 ```sh
-.venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf --no-vision --out Qwen3.8-27B-UD-Q4_K_XL.halo
-.venv/bin/python tools/convert/gguf_qwen35.py verify Qwen3.8-27B-UD-Q4_K_XL.halo Qwen3.8-27B-UD-Q4_K_XL.gguf
+.venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \
+    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo
+.venv/bin/python tools/convert/gguf_qwen35.py verify Qwen3.8-27B-UD-Q4_K_XL-vision.halo \
+    Qwen3.8-27B-UD-Q4_K_XL.gguf --mmproj mmproj-BF16.gguf
 ```
 
-The sparse model needs 64 GiB of RAM and about 190 GiB of disk; its commands are under [Build and run](#build-and-run).
+### 5. Check quality
 
-**5. Validate.** Fetch `qwen38-27b-bf16-base.kld` (12.7 GB) from
-[basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases), check its SHA-256 against
-[the precision page](docs/precision/qwen38-27b.md), and score your pack:
+Download `qwen38-27b-bf16-base.kld` (12.7 GB) from
+[basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases). Check its SHA-256 against
+[the precision page](docs/precision/qwen38-27b.md), then score the pack:
 
 ```sh
-halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL.halo --quality 100 --kld-base qwen38-27b-bf16-base.kld -- --kv int8
+build/bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL-vision.halo --quality 100 \
+    --kld-base qwen38-27b-bf16-base.kld -- --kv int8
 ```
 
 The reference machine reads mean KLD 0.00582 and top-1 96.67%. The pack copies the GGUF's tensors as stored, so your
 result should land close to that. A clear gap points at the conversion or a bug: open an issue with the full output.
 
-**6. Serve.** `halocline serve` is a standalone server and needs nothing else:
+### 6. Serve
 
 ```sh
-halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 --spec 8 --long-context --vision dynamic
+build/bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \
+    --spec 8 --long-context --vision dynamic
 ```
 
-That is the default profile: 262,144 tokens on rotated 4-bit K and V. For the lower-KLD profile at 175,616 tokens,
-replace `--long-context` with `--max-context 175616 --kv k8v4 --mtp-kv int8`; `examples/` has both as config files.
+That is the default dense profile: 262,144 tokens, a 4-bit cache of past tokens, MTP drafting and vision on the card.
+Without `--port`, the server listens on 8080.
 
-OpenAI and Anthropic clients talk to `http://127.0.0.1:8093/v1`, and the same address in a browser shows the stats page.
-Leave out `--port` and the server listens on 8080.
-It binds to loopback by default. To expose it, read [security](docs/configuration/index.md) and set `--api-key`. To run
-it beside other models under [llama-swap](https://github.com/mostlygeek/llama-swap), add one entry whose `cmd` is that
-line and whose `proxy` is that port.
+## Serve and use
 
-**7. Post a bench.** `halocline-bench --community --model PACK.halo --submitter YOUR_NAME` runs the fixed preset
-and adds one row to `docs/community/benchmarks.json`. The row records the card, its power limit, the PCIe link, the CPU
-and the RAM. Open a pull request with that file, and paste the step 5 summary lines in the description if you ran it.
-[docs/community.md](docs/community.md) explains the preset. The preset has only run on the sparse pack so far, so the
-first 27B row also tests it on the dense path: say so in the pull request if it fails.
+OpenAI and Anthropic clients use `http://127.0.0.1:8093/v1`. The same address in a browser shows the stats page. The
+server binds to loopback by default. To expose it, read [security](docs/configuration/index.md) and set `--api-key`.
 
-**8. Contribute.** Read [CONTRIBUTING.md](CONTRIBUTING.md) before you write code. It lists the work this repo takes and
-the work it closes. In short: sm_89 only, the Qwen4 family only, and no change merges that slows the reference profiles
-or moves their KLD past the paired interval.
+One server process serves one model file. `--parallel N` serves up to 8 requests at once; the shared context is split
+across the requests unless you pass `--slot-full-context`. See [docs/running.md](docs/running.md) for how sessions keep
+their cache, the server log, saved conversations, sleep and memory limits.
 
-## Build and run
+To run the server beside other models under [llama-swap](https://github.com/mostlygeek/llama-swap), add one entry with
+the `cmd` above and its `proxy` port. To run several models on one card, use [the console](docs/console.md): one page
+and one port that loads, swaps and watches them.
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89
-ninja -C build                       # binaries land in bin/: halocline, halocline-bench, halocline-probe, halocline-vision
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+To use another Ada card, run `build/bin/halocline-bench --community --model PACK.halo --submitter NAME` and open a
+pull request with the row it adds. [docs/community.md](docs/community.md) explains the preset and what a row records.
 
-# the draft layer: Qwen's BF16 mtp.* tensors, hash-checked
-.venv/bin/python tools/convert/mtp_fetch.py fetch --out mtp-qfn
+## Measurements
 
-# the pack: Unsloth's GGUF shards, quantized tensors copied as published
-.venv/bin/python tools/convert/convert.py --gguf Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf \
-    --no-vision --compat-bf16 --mtp-source mtp-qfn --out QFN-UD-IQ4_XS.halo
+BF16 is the full-precision version of the model. KLD measures how different two probability distributions are. Lower is
+closer. Mean KLD to BF16 is the average difference between a pack's output and the BF16 model's output. Top-1 is the
+share of positions where the pack picks the same most likely token as the BF16 model. Every number names the run that
+produced it, and [the research site](https://t-crypt.github.io/halocline/) has the full record with a source line for
+each value.
 
-# serve, with the settings the evals above used
-halocline serve QFN-UD-IQ4_XS.halo --host 127.0.0.1 --port 8092 \
-    --spec 8 --prefill auto --max-context 262144 --kv int8
+| Model | Weights | Mean KLD | Top-1 | Run |
+|---|---|---:|---:|---|
+| Qwen3.8-Flash-Next | UD-IQ4_XS | 0.08195 | 90.45% | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/) |
+| Qwen4-35B-A3B | UD-Q8_K_XL | 0.02164 | 93.98% | [`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/) |
+| Qwen3.8-27B | UD-Q4_K_XL | 0.00582 | 96.67% | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/) |
 
-# the quality gate against the BF16 base
-halocline-bench --model QFN-UD-IQ4_XS.halo --quality 100 --kld-base flashnext-bf16-base.kld -- --kv int8 --prefill auto
-```
+The dense pack is at parity with [llama.cpp](https://github.com/ggml-org/llama.cpp) on the same weights: 0.00582 with
+an 8-bit cache against llama.cpp's 0.00573 with a 16-bit cache. Flash-Next is 4.6 times larger than the dense model.
+Its mean KLD is 0.0820 against the dense model's 0.0058.
 
-The pack format is version 2, the layout Halocline inherited (`.halo`, magic `HALOCLMF`). Every pack written before the
-rename carries `BASALTMF` and still loads; nothing rewrites a pack in place, so a `.basalt` file keeps its name and
-the engine reads it as it is.
+The site also has prompt-reading and generation speed for every profile, the cache-format comparisons, the long-context
+tests at 36,000 and 137,000 tokens, and the open work. The raw runs are in `evals/`; the per-kernel machine-code hashes
+are in `gates/`.
 
-On any other Ada card, `halocline-bench --community --model PACK.halo --submitter NAME` runs the fixed preset, checks the
-card and prints one row for [the community table](docs/community.md). That page lists the supported cards, what each VRAM
-size does to the expert pool, and what a row records.
+## Branches
 
-## Repository
+`main` is the default install and the branch this README describes. Four research branches add other weights. Install
+none, one or more, alone or beside `main`. Only `main` is supported; the others are published for people to build and
+test on their own. Each branch keeps its own docs, configs and data under `branches/<name>/`, and its README lists its
+model, weights and the engine changes it needs.
 
-| Path | What |
+| Branch | What it adds | Status |
+|---|---|---|
+| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, sparse and dense, with the packs and flags in this README. | supported |
+| [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | A smaller expert pool for Ada cards with less VRAM, built on ISTA-DASLab's bit allocation. | experimental |
+| [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's Cyber 27B, byte-identical, at 262,144 tokens. | research |
+| [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini, a 26B model from Thinking Machines, on its own forward. | experimental |
+| [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models, starting with HauhauCS's Qwen3.8-27B Uncensored Aggressive. | research |
+
+Each branch builds from its own clone and serves on its own port. `main` uses 8092 and 8093; the research branches use
+8094 to 8099. Without `--port`, `halocline serve` listens on 8080.
+
+## Documentation
+
+| Where | What |
 |---|---|
-| `src/`, `include/halo/`, `serve/`, `tools/` | the engine, the Python server, the converter and the bench |
-| `evals/` | every measurement: command, raw JSON, logs, and the script that made it |
-| `gates/` | SASS hashes per step, whole objects and per function |
-| `console/`, [`docs/console.md`](docs/console.md) | the console: one page and one API port for every model on the machine |
-| [`docs/hosting.md`](docs/hosting.md) | your CPU, RAM and PCIe link: what moves sparse decode, what to measure, the host table |
-| [`docs/roadmap.md`](docs/roadmap.md) | the ordered open work, with accept criteria |
-| [`docs/testing.md`](docs/testing.md) | every gate, what it proves, and what is still missing |
-| [`docs/internal/`](docs/internal/) | working notes, not user docs: the reference machine, the recipe, the port notes, the build spec and review notes (`design/`), and the research notes with sources (`research/`) |
-| [`docs/internal/SPECS.md`](docs/internal/SPECS.md) | the reference machine |
-| [`docs/internal/RESEARCH.md`](docs/internal/RESEARCH.md) | the recipe and the sources, applied or read |
-| [`docs/internal/LIFTS.md`](docs/internal/LIFTS.md) | the base snapshot's hashes and what came from where |
-| `docs/` | user docs; the pages still carried over from Basalt are the next to rewrite (open work 6) |
+| [docs/models](docs/models/index.md) | The three model guides: shapes, packs, flags and numbers. |
+| [docs/precision](docs/precision/index.md) | What each compression step costs and how the quality check works. |
+| [docs/building.md](docs/building.md) | Build, install, tests, pack checks and benchmarks. |
+| [docs/running.md](docs/running.md) | Server start-up, parallel requests, the log, the stats page, sleep and memory limits. |
+| [docs/configuration](docs/configuration/index.md) | Every setting, security, GPU choice, documents and sampling. |
+| [docs/console.md](docs/console.md) | The console: one page and one port for every model on the machine. |
+| [docs/hosting.md](docs/hosting.md) | CPU, RAM and PCIe: what makes the sparse path faster and what to measure. |
+| [docs/community.md](docs/community.md) | The community benchmark and its fixed preset. |
+| [docs/testing.md](docs/testing.md) | Every check, what it proves and what is missing. |
+| [docs/roadmap.md](docs/roadmap.md) | The ordered open work, with accept criteria. |
+| [docs/changelog](docs/changelog/index.md) | Released versions and what changed. |
+| [docs/internal](docs/internal/README.md) | Working notes: the reference machine, the recipe, the port notes and the research. |
+| [The research site](https://t-crypt.github.io/halocline/) | The measured record: quality, speed, context and the run behind each number. |
+| `evals/` | Every measurement: the command, the raw data and the log. |
+| `gates/` | Per-kernel machine-code hashes for each build step. |
 
-## Sources
+## Contributing
 
-| Source | What this repo took from it |
-|---|---|
-| [Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) at `de4b8e4d`, [technical report](https://arxiv.org/abs/2608.30320) | the model, its 31 BF16 `mtp.*` tensors, and the architecture the adapter implements |
-| [Unsloth GGUFs](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/814db05f88b3b827ea7cfcab5344fd218de494d2) at `814db05f`, [BF16 shards](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/main/BF16) | the UD-IQ4_XS weights and the BF16 weights the reference was scored from |
-| [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) at `a65bae55` | the frozen BF16 KLD base |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) `436f6f89e`, [perplexity tool](https://github.com/ggml-org/llama.cpp/tree/master/tools/perplexity) | `--kl-divergence-base`, the quantization formats and the reference quantizers |
-| [arXiv 2606.19558](https://arxiv.org/abs/2606.19558), Displacement Is Not Direction | KLD tracks benchmark scores across a quant cohort and loses that link near the baseline, so each serve also runs needle retrieval at 36K and 137K |
-| [arXiv 2608.06564](https://arxiv.org/abs/2608.06564), Which Decisions Low-Bit Quantization Breaks | low-bit quantization flips whether to call a tool more often than which tool, so the smoke test keeps a tool-call check |
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you write code. The scope is sm_89 and the Qwen4 family on Linux x64. A
+change merges only when the builds in this README keep their speed and quality within the measured range. The full
+checks are in [docs/testing.md](docs/testing.md).
 
-[`docs/internal/RESEARCH.md`](docs/internal/RESEARCH.md) lists the papers read but not applied, with the reason for each.
+## Lineage and licence
 
-## Open work
+Halocline starts from a one-time snapshot and has no upstream after it. The code comes from:
 
-The ordered list, with status, accept criteria and blockers, is in [`docs/roadmap.md`](docs/roadmap.md). The testing that
-is missing is in [`docs/testing.md`](docs/testing.md). The short list:
-
-1. **Dense round cost (Qwen3.8-27B).** At 262K the dense path trails NInfer by 1-5% on prose and leads JSON at depth
-   ([above](#dense-against-ninfer)). The time goes to the verify round: the down projection's multi-row GEMV at four
-   and five rows first, then the small projections at 71-76% of bandwidth, then the 262K prefill (16% and 31% behind
-   at 36K and 137K).
-2. **Task-level eval.** SWE-bench Lite, one scaffold, the same flags for every arm.
-3. **Gaps in the current gates.** Strata KLD, sampling distribution, KLD at 64K to 200K of context, a broader tool-call
-   set.
-4. **The sm_89 overlaps the sm_90 code had:** the decode cluster kernels, the sm_120 hc read, the non-Ada mid chain, the
-   GDN cluster recurrence and dense_tc's bulk-copy paths are gone (they never ran on Ada; the sm_89 SASS is unchanged).
-   What they did that Ada still lacks: the MoE glue ring and the read's q8_1 rows (Ada's hc read could write them), and
-   the draft's L2 prefetch (now a plain launch that does nothing).
-5. A DFlash2 drafter A/B against MTP, and the `hc_*` BF16 cast revisited against the KLD numbers.
-6. Rewrite the carried-over docs.
-
-## Design rules
-
-Targets the engine is being built toward. Not all of them exist in code yet.
-
-- One architecture, one toolchain, recorded per release.
-- Every choice that affects speed or output (expert cache, prefill mode, drafter, KV format) resolved once per model
-  into a checked-in profile, never keyed on a model's name.
-- Expert swaps copy exact bytes, so where an expert lives changes speed, never text.
-- A regression in mean or tail KLD beyond its interval, or in speed beyond run-to-run range, fails the release.
-
-## Lineage
-
-Halocline starts from a one-time snapshot and has no upstream after it. Credit where the code came from:
-
-- [Strata](https://github.com/Niko1221/Strata) by Niko1221 and contributors (MIT), the expert-offload engine the rest
-  descends from.
+- [Strata](https://github.com/Niko1221/Strata) by Niko1221 and contributors (MIT), the engine that keeps experts in RAM.
 - [Basalt](https://github.com/jesdga95/basalt) by Jesús Gulfo (MIT), the multi-model engine forked from Strata.
-- [basalt_ada](https://github.com/Ex3c4Def/basalt_ada) (MIT), the Ada port of Basalt this snapshot merges.
-- [Infernix](https://github.com/Wallawalla47/Infernix) (Apache-2.0), tile layouts in several kernels.
-- [Unsloth](https://huggingface.co/unsloth) for the GGUFs, and [Qwen](https://huggingface.co/Qwen) for the models, which
-  carry their own licences.
+- [basalt_ada](https://github.com/Ex3c4Def/basalt_ada) (MIT), the Ada port of Basalt.
+- [Infernix](https://github.com/Wallawalla47/Infernix) (Apache-2.0), tile layouts in several GPU kernels.
+- [Unsloth](https://huggingface.co/unsloth) for the GGUFs and [Qwen](https://huggingface.co/Qwen) for the models, each
+  under its own licence.
 
-Original notices are kept in `LICENSE` and `THIRD_PARTY_LICENSES`; [`LIFTS.md`](docs/internal/LIFTS.md) records the snapshot.
+The original notices are in `LICENSE` and `THIRD_PARTY_LICENSES`. [docs/internal/LIFTS.md](docs/internal/LIFTS.md)
+records the snapshot. Halocline is MIT.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
-<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-04. The repository holds the runs.</sub></p>
+<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-06. The repository holds the runs.</sub></p>
