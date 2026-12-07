@@ -1,0 +1,7 @@
+llama-L1.txt {'MeanKLD': ('0.021203', '0.000398'), 'MeanPPL': ('7.546967', '0.127329'), 'Samep': ('94.016', '0.149')}
+llama-L2.txt {'MeanKLD': None, 'MeanPPL': None, 'Samep': None}
+llama-L3.txt {'MeanKLD': ('0.017887', '0.000758'), 'MeanPPL': ('7.358125', '0.273886'), 'Samep': ('94.451', '0.321')}
+bench-H1-int8.json KLD 0.0211649 top1 94.2078 PPL 7.53868 base 7.53635
+bench-H2-fp16.json KLD 0.020092 top1 94.2392 PPL 7.54077 base 7.53635
+paired KLD int8-minus-fp16 +0.001073 SE 0.000427 z +2.51 over 25500 rows
+RAM avail min MiB 28585 VRAM max 23626 MiB
