@@ -14,33 +14,41 @@ user guide. The port's development notes are in [`docs/qwen4-a3b.md`](../qwen4-a
 | Vocabulary | 248,320 |
 | Drafting | MTP layer, `--spec 8` |
 | Vision | Qwen3-VL projector (`qwen3vl_merger`, 27 layers, 1152 hidden, projection 2048), `--vision dynamic` |
-| Weights | Unsloth Dynamic v3.1: `UD-Q6_K_XL` (the default) or `UD-IQ4_XS` |
+| Weights | Unsloth Dynamic v3.1: `UD-Q8_K_XL` (the default), `UD-Q6_K_XL` or `UD-IQ4_XS` |
 
 ## Quality against BF16
 
-Measured 2026-12-04 on one RTX 4090 at 350 W, with Halocline's quality gate (`halocline-bench --quality 100`, the
-method in [how quality is measured](../precision/quality.md)) against a BF16 base built with
-`llama-perplexity --kl-divergence-base` from Unsloth's BF16 GGUF: wikitext-2, 100 chunks of 512, base PPL 7.5364
-(7.5257 on the scored rows), sha256 `ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641`.
+Measured 2026-12-04 to 2026-12-06 on one RTX 4090 at 350 W, with Halocline's quality gate
+(`halocline-bench --quality 100`, the method in [how quality is measured](../precision/quality.md)) against a BF16 base
+built with `llama-perplexity --kl-divergence-base` from Unsloth's BF16 GGUF: wikitext-2, 100 chunks of 512, base PPL
+7.5364 (7.5257 on the scored rows), sha256 `ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641`.
 
 | Weights | Mean KLD | Median | p99 | Same top-1 | PPL |
 |---|--:|--:|--:|--:|--:|
-| **UD-Q6_K_XL** (the default) | **0.02690** | 0.00907 | 0.2899 | **93.33%** | 7.5236 |
+| **UD-Q8_K_XL** (the default) | **0.02164** | 0.00698 | 0.2400 | **93.98%** | 7.5387 |
+| UD-Q6_K_XL | 0.02690 | 0.00907 | 0.2899 | 93.33% | 7.5236 |
 | UD-IQ4_XS | 0.06587 | 0.02309 | 0.7574 | 89.72% | 7.6005 |
 
-Source: [`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/). The comparison against llama.cpp on the
-same GGUF (KLD and greedy identity) has not run.
+Sources: [`a3b-q8kxl-kld`](../../evals/2026-12-06/a3b-q8kxl-kld/) for UD-Q8_K_XL and
+[`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/) for UD-Q6_K_XL and UD-IQ4_XS. The comparison
+against llama.cpp on the same GGUF has run for UD-Q6_K_XL: 0.02690 with int8 KV against llama.cpp's 0.03053 with f16
+KV ([`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)). UD-Q8_K_XL has not run it.
 
 ## Speed
 
-Both quants on the same build (`0fc23975`), ABBA, `--spec 8 --kv int8 --max-context 262144 --ple-io ram`, decode in
-tok/s on the bench's three fixtures and prefill in t/s
+UD-Q6_K_XL and UD-IQ4_XS on the same build (`0fc23975`), ABBA, `--spec 8 --kv int8 --max-context 262144 --ple-io ram`,
+decode in tok/s on the bench's three fixtures and prefill in t/s
 ([`a3b-q6kxl-tail`](../../evals/2026-12-04/a3b-q6kxl-tail/)):
 
 | Weights | Conversation | Structured | Prose | Prefill 16K | Prefill 64K | On the card |
 |---|--:|--:|--:|--:|--:|--:|
 | UD-Q6_K_XL (runs 2, 3) | 177.2, 177.2 | 206.3, 207.6 | 161.7, 161.4 | 10,647, 10,669 | 11,388, 11,392 | 21.8 GiB |
 | UD-IQ4_XS (run 5) | 208.6 | 246.5 | 198.1 | 11,532 | 12,151 | 18.5 GiB |
+
+UD-Q8_K_XL, the default, decodes 171 conversation, 217 structured and 162 prose on `a3b-integ` (`3b6f8c0b`), with 56%
+of the expert slots on the card at 262,144 tokens ([`a3b-q8kxl`](../../evals/2026-12-05/a3b-q8kxl/)). It decodes about a
+fifth slower than UD-Q6_K_XL; the extra time is the BF16 projections read once per pass. Its prefill at 16K and 64K is
+not measured.
 
 UD-Q6_K_XL decodes 15 to 18% slower than UD-IQ4_XS at the same draft acceptance; the cost is the larger experts. The
 sm_89 mid chain at the A3B width (build `5ac1e003`) then measured UD-Q6_K_XL at 178.0 and 178.1 conversation, 209.0
@@ -49,25 +57,28 @@ and 210.1 structured, 164.2 and 165.0 prose, with prefill at 10,722 and 10,714 (
 
 ## Pack
 
-The Unsloth GGUF comes in two files: the model with its embedded MTP head in the first, and the engram table
-(`per_layer_token_embd.weight`, IQ4_NL) in the second. The vision projector is a third file, `mmproj-BF16.gguf`. The
-quant's own MTP head is stored at the quant's precision ([Unsloth's guide](https://unsloth.ai/docs/models/qwen4)). The
-pack uses the base checkpoint's BF16 `mtp.*` tensors instead, so the drafter is more precise than the quant's. The MTP
-head is layer 40 (`blk.40.*`); the converter splits the release's three fused tensors (`attn_qkv_gate`,
-`hc_*_down_inject`, `ssm_beta_alpha`) by byte range, drops that layer, and takes the drafter from the BF16 tensors.
+The Unsloth GGUF comes in two files for every tier: the model with its embedded MTP head in the first, and the
+engram table (`per_layer_token_embd.weight`, IQ4_NL) in the second. The vision projector is a third file,
+`mmproj-BF16.gguf`. The packs are 31.5 GiB (UD-IQ4_XS), 50.0 GiB (UD-Q6_K_XL) and 61.3 GiB (UD-Q8_K_XL)
+([`a3b-q8kxl`](../../evals/2026-12-05/a3b-q8kxl/)). The quant's own MTP head is stored at the quant's precision
+([Unsloth's guide](https://unsloth.ai/docs/models/qwen4)). The pack uses the base checkpoint's BF16 `mtp.*` tensors
+instead, so the drafter is more precise than the quant's. The MTP head is layer 40 (`blk.40.*`); the converter splits
+the release's three fused tensors (`attn_qkv_gate`, `hc_*_down_inject`, `ssm_beta_alpha`) by byte range, drops that
+layer, and takes the drafter from the BF16 tensors.
 
-The converter is not installed with the program; run it from a source checkout with its `.venv`. For UD-IQ4_XS:
+The converter is not installed with the program; run it from a source checkout with its `.venv`. For UD-Q8_K_XL, the
+default:
 
 ```sh
 .venv/bin/python tools/convert/mtp_fetch.py fetch --local-dir Qwen4-35B-A3B --out qwen4-mtp-bf16
 .venv/bin/python tools/convert/convert.py \
-    --gguf Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    --gguf Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf \
     --mmproj mmproj-BF16.gguf --compat-bf16 --mtp-source qwen4-mtp-bf16 \
-    --name Qwen4-35B-A3B --out Qwen4-35B-A3B-UD-IQ4_XS-vision.halo
+    --name Qwen4-35B-A3B --out Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo
 ```
 
-For UD-Q6_K_XL, pass the first file of that download to `--gguf` and name the output
-`Qwen4-35B-A3B-UD-Q6_K_XL-vision.halo`; the other arguments are the same.
+For UD-Q6_K_XL or UD-IQ4_XS, pass that tier's first file to `--gguf` and name the output
+`Qwen4-35B-A3B-UD-Q6_K_XL-vision.halo` or `Qwen4-35B-A3B-UD-IQ4_XS-vision.halo`; the other arguments are the same.
 
 `--mtp-source` is the BF16 head from the base checkpoint. Without a drafter, `--drop-nextn` builds the same pack with no
 `mtp/*` sections; the engine then runs one-token windows. The `hc_*` matrices are widened from Q8_0 to BF16
@@ -76,7 +87,7 @@ For UD-Q6_K_XL, pass the first file of that download to `--gguf` and name the ou
 ## Run
 
 ```sh
-halocline serve Qwen4-35B-A3B-UD-Q6_K_XL-vision.halo --host 127.0.0.1 --port 8099 \
+halocline serve Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo --host 127.0.0.1 --port 8099 \
     --spec 8 --prefill auto --max-context 262144 --kv int8 --vision dynamic \
     --expert-profile-save a3b-learned.prof
 ```
@@ -86,7 +97,8 @@ The start places experts from `data/profiles/qwen4exp-40x256.prof`, which it fin
 KV cache is elastic: it grows as the conversation does, so the expert cache keeps the VRAM a short conversation does
 not need. Attention keeps 1,056 bytes per cell in each of the ten QSA layers at int8, plus the pooled indexer keys.
 
-On UD-IQ4_XS every expert fits on the card at 262,144 tokens. The first-light server held 18.1 GiB of weights and state
+UD-Q8_K_XL, the default, keeps 56% of the expert slots on the card at 262,144 tokens. UD-IQ4_XS is the smaller tier:
+every expert fits on the card at 262,144 tokens. The first-light server held 18.1 GiB of weights and state
 in VRAM with all 10,000 profile slots in the cache, and its KV used 0.5 of 3.3 GiB after the first request. A CLI run
 that allocates the whole 262,144-token KV up front (5.45 GiB) gives 1.7 GiB of the expert cache back to RAM
 ([`qwen4-a3b-first-light`](../../evals/2026-12-03/qwen4-a3b-first-light/)).
@@ -135,7 +147,9 @@ run without the drafter.
 
 ## Not measured yet
 
-- KLD and greedy identity against llama.cpp on the same GGUF.
+- KLD and greedy identity against llama.cpp on UD-Q8_K_XL. UD-Q6_K_XL has run (0.02690 with int8 KV against
+  llama.cpp's 0.03053 with f16 KV, [`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/)).
+- Prefill at 16K and 64K on UD-Q8_K_XL.
 - Generation at 1,048,576 tokens. 500,000 is measured (above); 1M is a memory question.
 - Vision quality beyond smoke images. The ChartQA, DocVQA and TextVQA gates have not run.
 - MTP depth tuning (`--spec 1` to `6`).

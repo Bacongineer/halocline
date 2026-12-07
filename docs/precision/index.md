@@ -5,8 +5,8 @@ Each model has one page for what it computes in and what each rounding costs. Th
 - [Qwen3.8-Flash-Next](qwen38-flash-next.md): the sparse path, its KLD against BF16, the KV choice and the speed numbers.
 - [Qwen3.8-27B](qwen38-27b.md): the dense path's reference, gate and KV formats, measured against BF16 at 36,864
   tokens and at depth.
-- [Qwen4-35B-A3B](../models/qwen4-a3b.md#quality-against-bf16): KLD against its own BF16 base for UD-Q6_K_XL and
-  UD-IQ4_XS, on the model guide until it has its own page.
+- [Qwen4-35B-A3B](../models/qwen4-a3b.md#quality-against-bf16): KLD against its own BF16 base for UD-Q8_K_XL,
+  UD-Q6_K_XL and UD-IQ4_XS, on the model guide until it has its own page.
 - [How quality is measured](quality.md): the gate, the BF16 references, greedy identity and reproduction commands.
 
 History: DeepSeek-V4.1-Flash was removed with the sm_89 scope. The [changelog](../changelog/index.md) records it.

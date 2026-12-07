@@ -12,7 +12,7 @@ Halocline runs the Qwen4 family only. Three models on two paths:
 | Architecture id | `qwen4exp` | `qwen4exp` | `qwen35` |
 | Shape | 48 layers (36 Gated DeltaNet, 12 Qwen Sparse Attention); 512 experts, 10 routed plus 1 shared | 40 layers (30 Gated DeltaNet, 10 Qwen Sparse Attention); 256 experts, 8 routed plus 1 shared | 64 layers (48 Gated DeltaNet, 16 gated attention); dense FFN |
 | Context | 262,144 | 1,048,576 native; served at 262,144 | 262,144 |
-| Weights | Unsloth UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q6_K_XL v3.1 (the default) or UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, converted losslessly |
+| Weights | Unsloth UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q8_K_XL v3.1 (the default), UD-Q6_K_XL or UD-IQ4_XS v3.1, converted to a pack | Unsloth UD-Q4_K_XL or UD-IQ4_XS v3.1, converted losslessly |
 | Drafting | MTP drafter, `--spec 8` | MTP drafter from the base checkpoint, `--spec 8` | the GGUF's MTP layer, `--spec 8` |
 | `--kv` | int8 (measured best), fp16, k8v4, q4_0 | int8 at 262,144; k8v4 or q4_0 past it | q4_0 (served, `--long-context`), fp16, int8, k8v4 |
 | Status | runs, gated | runs; KLD against its BF16 base measured | runs, gated, served at 262,144 tokens |
