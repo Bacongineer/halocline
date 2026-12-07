@@ -18,7 +18,7 @@ GPU_KEYS = {"name", "vram_gib", "power_w", "cuda_cores", "compute_cap", "pcie", 
 PCIE = re.compile(r"[1-9](\.0)? x(1|2|4|8|16|32)")
 PLACEHOLDER = "YOUR_NAME"
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-SYSTEMS = ("Linux",)   # Halocline builds for Linux and sm_89 only; the Windows and WSL2 paths were removed
+SYSTEMS = ("Linux", "WSL2")   # a WSL2 bench row is its own machine row; there is no native Windows build
 MODELS = ("Qwen3.8-Flash-Next", "Qwen3.8-27B")   # the engine's model names (model_name of each adapter)
 KV_FORMATS = ("fp16", "int8", "q4_0", "k8v4", "fp8+fp4")  # the cache formats the engine reports (DeepSeek --kv fp8 is fp8+fp4)
 

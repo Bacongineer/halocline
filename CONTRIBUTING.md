@@ -20,7 +20,7 @@ rules for a change.
 |---|---|
 | Speed and quality on sm_89 for the Qwen4 family, dense and sparse | Another GPU architecture (Ampere, Hopper, Blackwell), another vendor or backend (ROCm, Metal, SYCL, CPU-only), or `#if` branches for one. Fork it as `halocline-<arch>` |
 | Bugs with a reproduction on an Ada card: the command, the full output, `nvidia-smi`, the commit | Another model family. Fork it as `halocline-<family>` |
-| The missing gates in [`docs/testing.md`](docs/testing.md) | Windows or macOS support |
+| The missing gates in [`docs/testing.md`](docs/testing.md) | Native Windows or macOS support |
 | Community bench rows from any Ada card ([`docs/community.md`](docs/community.md)) | Per-user tuning flags, environment-variable knobs, kernels picked at run time |
 | Docs fixes, the carried-over Basalt pages first | A lossy change as a default without the maintainer's decision, however small its cost |
 | | A chat UI |
@@ -32,7 +32,7 @@ this table, not a review.
 ## The reference configuration is protected
 
 The reference configuration is the machine in [`SPECS.md`](docs/internal/SPECS.md) and the profiles it serves: the dense
-UD-Q4_K_XL pack and the sparse UD-IQ4_XS pack, with the flags in [the README](README.md#build-and-run) and
+UD-Q4_K_XL pack and the sparse UD-IQ4_XS pack, with the flags in [the README quick start](README.md#quick-start) and
 [`docs/models/`](docs/models/). A change merges only when, on that machine:
 
 - decode and prefill at those profiles stay within run-to-run range, measured ABBA against the previous build;
@@ -54,7 +54,8 @@ on the reference machine before the merge.
 - **The Qwen4 family only.** Another model family belongs in `halocline-<family>`, with its adapter under
   `src/models/<family>/`.
 - **Linux x64.** Windows users run the Linux build under WSL2, which keeps every gate (the same binary and kernels); a
-  WSL2 bench is its own machine row. There is no native Windows build. Platform differences go in the platform layer.
+  WSL2 bench is its own machine row. There is no native Windows build. The setup is in [docs/windows.md](docs/windows.md).
+  Platform differences go in the platform layer.
 - **One fast path.** No per-user tuning flags and no alternative kernels picked at run time. A change that wins
   replaces the old path; a change that does not win does not merge. Diagnostic flags stay off by default and are not
   documented as settings.

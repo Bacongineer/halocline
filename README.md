@@ -54,6 +54,8 @@ and its output from compressed weights.
 Other Ada cards build, but the split of experts between the card and RAM, the cache size and every speed number change
 from card to card. Nobody has measured a smaller Ada card. The reference machine is in [docs/internal/SPECS.md](docs/internal/SPECS.md).
 
+Windows users run the same Linux build under WSL2. The setup is experimental; see [docs/windows.md](docs/windows.md).
+
 ## Quick start
 
 These steps take a clean checkout to a served dense model. For a sparse model, use the pack commands in the model
@@ -191,6 +193,7 @@ Each branch builds from its own clone and serves on its own port. `main` uses 80
 | [docs/models](docs/models/index.md) | The three model guides: shapes, packs, flags and numbers. |
 | [docs/precision](docs/precision/index.md) | What each compression step costs and how the quality check works. |
 | [docs/building.md](docs/building.md) | Build, install, tests, pack checks and benchmarks. |
+| [docs/windows.md](docs/windows.md) | Windows via WSL2: setup, differences and the experimental status. |
 | [docs/running.md](docs/running.md) | Server start-up, parallel requests, the log, the stats page, sleep and memory limits. |
 | [docs/configuration](docs/configuration/index.md) | Every setting, security, GPU choice, documents and sampling. |
 | [docs/console.md](docs/console.md) | The console: one page and one port for every model on the machine. |

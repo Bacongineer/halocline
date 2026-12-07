@@ -30,7 +30,8 @@ Windows users run the Linux build inside WSL2 (Ubuntu 24.04 or newer, the NVIDIA
 WSL). It is the same binary with the same kernels, so the quality gates hold unchanged. Two things differ: the driver
 pages GPU memory under WSL2, so a few floors are higher (`--vram-reserve-mib` is at least 256 MiB, and the pinned host
 budget is smaller), and a pack read from `/mnt/c` crosses the 9P bridge, so keep packs on the WSL2 filesystem. A WSL2
-bench row is its own machine row. There is no native Windows build.
+bench row is its own machine row. There is no native Windows build. The setup steps and the current status are in
+[windows.md](windows.md).
 
 ## Platform code
 
