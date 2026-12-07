@@ -84,13 +84,15 @@ title, description and table fallback.
 
 ## Visual and motion rules
 
-The palette, type and motion are the plan's: teal water above the boundary, near-black below, one accent
-(`#57ecdc`), one failure colour (`#ff8a5c`). Headings use the system sans stack; every number uses the system
-monospace. No fonts are self-hosted and no font licence needs checking.
+The palette and motion follow the plan: teal water above the boundary, near-black below, one accent (`#5eead9`), one
+failure colour (`#ff9a70`). Headings use the system serif stack; body text uses the system sans; every number uses the
+system monospace. No fonts are self-hosted and no font licence needs checking.
 
-All motion is CSS and is off under `prefers-reduced-motion`: the hero particles, the caustic bands, the boundary
-shimmer, the chart line draw, smooth scrolling and the gauge transition. The page reads fully without JavaScript. The
-script only moves the gauge and fills the chart tooltip, and it writes with `textContent`, never `innerHTML`.
+All motion is CSS and is off under `prefers-reduced-motion` and under the reading settings' Reduce motion: the hero
+particles, the caustic bands, the boundary shimmer, the chart line draw, smooth scrolling and the gauge transition. The
+content reads fully without JavaScript. The script adds the grouped navigation, the mobile menu, the page rail, the
+reading settings, the copy buttons, the heading links, the header progress and the chart tooltip; it writes with
+`textContent`, never `innerHTML`.
 
 ## Deploy
 
