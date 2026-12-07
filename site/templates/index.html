@@ -6,7 +6,7 @@
   <section class="layer layer-surface" id="surface" data-depth="{{ v('layers.surface.depth').raw }}" data-label="{{ v('layers.surface.label') }}">
     <div class="hero-water-wrap" aria-hidden="true">{{ hero_svg | safe }}</div>
     <div class="hero-inner">
-      <p class="eyebrow">One engine · two paths · one Ada card</p>
+      <p class="eyebrow">One engine, two paths, one Ada card</p>
       <h1>halocline</h1>
       <p class="tagline">The engine that hides nothing.</p>
       <p class="lede">A research record of one inference engine on one card: the numbers it measured, the runs behind them, and the questions still open. Scroll to descend. The gauge reads context depth.</p>
@@ -17,19 +17,19 @@
           <span class="fact-sub">{{ m.num('machine.gpu.vram_mib') }} · {{ m.num('machine.gpu.power_w', 'W') }} · compute capability {{ m.num('machine.gpu.compute_cap') }}</span>
         </li>
         <li>
-          <span class="fact-label">Two models</span>
-          <span class="fact-value">{{ v('machine.models.sparse.name') }}<br>{{ v('machine.models.dense.name') }}</span>
-          <span class="fact-sub"><a href="models/sparse.html">the sparse page</a> · <a href="models/dense.html">the dense page</a></span>
+          <span class="fact-label">Three models</span>
+          <span class="fact-value">{{ v('machine.models.sparse.name') }}<br>{{ v('qwen4.facts.name') }}<br>{{ v('machine.models.dense.name') }}</span>
+          <span class="fact-sub"><a href="models/sparse.html">sparse</a>, <a href="models/qwen4.html">{{ v('qwen4.word.family') }}</a>, <a href="models/dense.html">dense</a> pages</span>
         </li>
         <li>
           <span class="fact-label">Distance to the {{ v('machine.formats.bf16') }} base</span>
-          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense</span>
+          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} {{ v('qwen4.word.family') }}<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense</span>
           <span class="fact-sub">mean KLD, lower is closer</span>
         </li>
       </ul>
     </div>
     <div class="boundary-chip">
-      <span class="chip-kicker">the halocline</span>
+      <span class="chip-kicker">The halocline</span>
       <span class="chip-main">mean KLD {{ m.num('sparse.quality.mean_kld') }} to the {{ v('machine.formats.bf16') }} base</span>
       <span class="chip-sub">{{ v('sparse.kv.arms.int8.label') }} cache · {{ m.num('sparse.quality.chunks') }} chunks · <a href="{{ v('sparse.quality.mean_kld').href }}">the run</a></span>
     </div>
@@ -83,6 +83,17 @@
             <li>{{ m.num('machine.models.sparse.weights_bytes') }} bytes of weights, copied as stored</li>
           </ul>
           <a class="card-link" href="models/sparse.html">The sparse path</a>
+        </article>
+        <article class="model-card">
+          <span class="kicker">Sparse</span>
+          <h3>{{ v('qwen4.facts.name') }}</h3>
+          <p>The first {{ v('qwen4.word.family') }} model. The default tier keeps {{ m.num('qwen4.tiers.q8kxl.on_card') }} of the experts on the card.</p>
+          <ul class="mini-list">
+            <li>{{ m.num('qwen4.facts.experts') }} experts, {{ m.num('qwen4.facts.active') }} active</li>
+            <li>{{ m.num('qwen4.tiers.q8kxl.gib') }} pack</li>
+            <li>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} mean KLD to {{ v('machine.formats.bf16') }}</li>
+          </ul>
+          <a class="card-link" href="models/qwen4.html">The {{ v('qwen4.word.family') }} path</a>
         </article>
         <article class="model-card">
           <span class="kicker">Dense</span>

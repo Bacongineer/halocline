@@ -1218,6 +1218,7 @@ def base_context(v, charts, tables, findings, roundings, open_items):
         "hero_svg": hero_svg(v),
         "layers": [
             {
+                "slug": slug,
                 "depth": v(f"layers.{slug}.depth"),
                 "label": v(f"layers.{slug}.label"),
                 "name": v(f"layers.{slug}.name"),
