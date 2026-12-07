@@ -82,6 +82,13 @@ std::string meminfo_path() { return "/proc/meminfo"; }
 std::string self_cgroup_path() { return "/proc/self/cgroup"; }
 std::string cgroup_root() { return "/sys/fs/cgroup"; }
 
+std::string pci_device_dir(const std::string& bus_id) {
+    if (bus_id.empty()) return {};
+    std::string id = bus_id;
+    for (char& c : id) c = (char) std::tolower((unsigned char) c);   // the kernel lists the device by its lower-case id
+    return "/sys/bus/pci/devices/" + id;
+}
+
 ProcessMemory process_memory() {
     ProcessMemory m;
     if (std::FILE* f = std::fopen("/proc/self/stat", "r")) {

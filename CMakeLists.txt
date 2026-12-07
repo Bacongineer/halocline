@@ -1225,6 +1225,12 @@ target_include_directories(placement_rank_test PRIVATE src/models/qwen4exp/serve
 target_link_libraries(placement_rank_test PRIVATE warnings)
 halo_cpu_test(NAME placement_rank_test COMMAND placement_rank_test)
 set_tests_properties(placement_rank_test PROPERTIES TIMEOUT 60)
+# The startup PCIe probe must set its share from a link it has driven, not from one that has been parked.
+add_executable(pcie_probe_test tests/models/qwen4exp/load/pcie_probe_test.cpp)
+target_include_directories(pcie_probe_test PRIVATE include)
+target_link_libraries(pcie_probe_test PRIVATE warnings)
+halo_cpu_test(NAME pcie_probe_test COMMAND pcie_probe_test)
+set_tests_properties(pcie_probe_test PROPERTIES TIMEOUT 60)
 endif()
 # the rows a verify window keeps when it ends the reply or not (CPU only)
 add_executable(reply_rows_test tests/program/reply_rows_test.cpp)
