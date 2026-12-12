@@ -2,7 +2,7 @@
 
 Base: `4de8705fd41afe78f46cfb2faa240445eb1656ea`. Candidate: the FP16 batch KV patch alone.
 Linux x64, Ryzen 9 7950X3D, GCC 16.2.1, CUDA 13.5.79, Ninja Release, sm_89.
-No GPU execution, model or power setting involved. These are compile times, not a speed comparison.
+No GPU execution, model or power setting involved. The numbers are compile times.
 
 Run this Python block from the candidate's Ninja build directory after the Release build. It uses each
 object's compile command in isolation, with separate output and dependency files. Times are wall seconds.
@@ -33,4 +33,8 @@ qsa_dec_fused 1.675
 
 `gates/fp16-batch/sass-{old,new}.funcs.txt` records the functions in these three objects, with paths
 relative to the source root. The changes are `copy_seg_kernel`, `kv_append_kernel` and both table
-specializations of `kv_post_seg_kernel`. This does not check output parity or model quality.
+specializations of `kv_post_seg_kernel`.
+
+Output parity and model quality were still open after this build check. The [checks on PR #98](https://github.com/T-Crypt/halocline/pull/98)
+report the later `kv_stream_parity` and `qsa_seg_parity` runs, pinned greedy comparison and solo FP16 KLD gate.
+The KLD gate covers the shared writer. It does not score concurrent batches or long contexts.
