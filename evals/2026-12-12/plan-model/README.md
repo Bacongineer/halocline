@@ -3,7 +3,7 @@
 Build `halocline` in Release mode for sm_89 at `4de8705fd41afe78f46cfb2faa240445eb1656ea`, then with the
 `startup.cpp` change alone. Run the command below from the repository root after each build. Set `pack` to
 `Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo` on disk. Both runs exit 2 at device selection. The plan must still
-name the model from the pack. This checks metadata, not inference or GPU allocation.
+name the model from the pack. The check covers metadata. It runs no inference and allocates no GPU memory.
 
 ```sh
 CUDA_VISIBLE_DEVICES=-1 build/bin/halocline --serve --model "$pack" --gpu-plan
