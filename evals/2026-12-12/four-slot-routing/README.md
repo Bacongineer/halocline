@@ -46,7 +46,32 @@ zero control unbound 24 bound 96 out of 96
 replay unbound 96 bound 96 out of 96
 ```
 
-Each row represents a 250276-token prompt with a changed tail. Each pair is matched:held. `ProcessEngine.pick_slot` sees all 24 arrival orders, with each chosen slot busy for the rest of the order. The count measures selection of the original slot, not reused tokens. Restore can also copy another slot's checkpoint. Session ownership still takes priority. The replay exercises a turn and a periodic save at the same position. This tests `touch_check`, not the frequency of collisions in traffic.
+Each row represents a 250276-token prompt with a changed tail. Each pair is matched:held. `ProcessEngine.pick_slot` sees all 24 arrival orders, with each chosen slot busy for the rest of the order. The count measures selection of the original slot, not reused tokens. Restore can also copy another slot's checkpoint. Session ownership still takes priority. The replay exercises a turn and a periodic save at the same position. The replay tests `touch_check`. It does not measure how often collisions happen in traffic.
+
+## Isolated routing check
+
+Runs 422 and 423 used `4de8705` and `e8d9796f` respectively. Only the routing patch differed between engines.
+Both used the A3B pack and profile below on an RTX 4090 at 450 W. The worker called `screen.exercise` against
+each server with the same four unbound retries in reverse order. The following settings were common to both:
+
+```text
+--parallel 4 --slot-full-context --vision off --kv int8 --max-context 262144 --kv-resident 20480
+--prompt-cache 2 --prompt-cache-every 8192 --prefill auto:32768 --prefill-cpu-share 0.6 --spec 8
+--resident-experts --expert-profile data/profiles/qwen4exp-40x256.prof --expert-cache 4096
+--adapt-swaps 0 --resident-budget-gib 25
+```
+
+Selected `report` fields in prompt order. Unique retained depths identify slots. Fresh input is the sum of
+`prompt_tokens - reused` for prompts of 24462, 24497, 24532 and 24567 tokens.
+
+```text
+run  slots    reuse                    fresh  engine SHA-256
+422  3,2,1,0  0,0,24527,24562          48969  7f757afadeafeabedc38953622b5568e36df29724cbf2efb6236a65894e0320a
+423  0,1,2,3  24457,24492,24527,24562     20  0568d17321e2cd66838d1948b830c21eef2add38154d0095f2d1810a01653642
+```
+
+All four replies matched the output hashes below and stopped naturally in both runs. This checks routing only.
+The timings below belong to the combined build comparison.
 
 ## Four-client GPU screen, run 260
 
@@ -86,7 +111,7 @@ halo batch: 201 windows, avg 7.96 rows, 55.12 ms/window = run 50.40 (CUDA0 GPU-r
 halo batch spec: 2.03 tokens/window/slot (3.91 slots/window, 7.96 rows/window), drafts 805 accepted of 814, draft 4.70 ms/window (1.20 ms/slot-window), 140.1 tokens/s
 ```
 
-A recovered two checkpoints across slots but reread two prompts. B kept all four local. Fresh input (`prompt_tokens - reused`, excluding internal readmissions) fell from 48969 to 20. Group wall fell 4.843 s (29.7%). The 1600 outputs divided by client wall give 98.1 and 139.5 tokens/s, including admission. Only B showed simultaneous four-slot progress: 1496 tokens over 10.276 s, or 145.6 tokens/s.
+Arm A recovered two checkpoints across slots but reread two prompts. Arm B kept all four local. Fresh input (`prompt_tokens - reused`, excluding internal readmissions) fell from 48969 to 20. Group wall fell 4.843 s (29.7%). The 1600 outputs divided by client wall give 98.1 and 139.5 tokens/s, including admission. Only arm B showed simultaneous four-slot progress: 1496 tokens over 10.276 s, or 145.6 tokens/s.
 
 Host VM deltas cover replay to settle. `read_bytes` is for the native process. RAM minima are sampled MemAvailable in MiB.
 
@@ -99,4 +124,4 @@ GPU C before/after   one-minute load before/after
 51.50/55.73          4.55/7.16
 ```
 
-Unequal reclaim, fixed placement and one launch order limit attribution. This is a synthetic retry screen at about 24.5K input tokens per slot. It is not an ABBA result, a near-capacity GPU test, a quality gate or a deployment recommendation.
+The screen is one synthetic run at about 24.5K tokens per slot, with one launch order.
