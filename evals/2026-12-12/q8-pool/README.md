@@ -1,8 +1,8 @@
 # Q8_0 CPU expert rows with fewer cores
 
-This is a pool microbenchmark, not a serving result. On a Ryzen 9 7950X3D the largest relative gains on the three
-main workloads came with four physical cores. Four cores still took longer than sixteen. Nothing here measures
-decode, prefill, KV depth or end-to-end quality.
+The microbenchmark measures the CPU pool. Serving numbers are untested. On a Ryzen 9 7950X3D the largest relative
+gains on the three main workloads came with four physical cores. Four cores still took longer than sixteen.
+The pool timer excludes decode, prefill, KV depth and end-to-end quality.
 
 ## Layer time
 
@@ -19,7 +19,7 @@ each distinct expert per call (14 × 3,342,336 bytes), not measured DRAM traffic
 | 4 | 3 | 1127.30 / 880.15 | 41.51 / 53.16 | -21.92% | -22.60% | -26.06% |
 
 Each main workload assigns 38 token-expert pairs to 14 jobs. Skew starts with eight tokens on one expert,
-reverse flips the order, and even has ten triples and four pairs. These are constructed inputs, not a routing trace.
+reverse flips the order, and even has ten triples and four pairs. The inputs are constructed. No routing trace went in.
 The controls cover sparse, single-token, mixed, paired, eight-token and single-expert work. The single-token
 control stayed within 0.65% at p50. Tails did not always improve: on 16 cores, even rose 2.17% at p95 and 7.53%
 at p99. Two samples per build cannot establish tail stability.
@@ -44,7 +44,7 @@ widths 1–8, 9 and 16, including partial and empty row ranges. Max absolute and
 ggml were zero. The reported nonzero errors compare those same outputs with dequantized double accumulation.
 The hash covers the last full output per projection and geometry. An extra block must fail before any output write.
 
-Start at `4de8705fd41afe78f46cfb2faa240445eb1656ea` with just this eval directory added. Run from the repository
+Start at `4de8705fd41afe78f46cfb2faa240445eb1656ea` with this eval directory added. Run from the repository
 root. Set `pack` to the pack above and `python` to an interpreter with `requirements-test.txt` installed.
 Check `lscpu -e=CPU,CORE,CACHE` before using these masks. The screen requires both CPU feature probes to pass.
 
@@ -73,4 +73,31 @@ ctest --test-dir build -R '^pool_' -L cpu -V --no-tests=error
 python3 -Bu "$evaldir/compare.py" build/screen-A build/screen-B "$pack"
 cmake --build build --parallel 4
 PYTHON="$python" tools/verify.sh build
+```
+
+## Solo decode profile
+
+Separate run on `3548c2f3bab490ab4ec254e1844245591fa6e1d8`, Release sm_89, RTX 4090 at 450 W.
+One engine ran all three fixtures with the pack above, FP16 KV, 15 pool workers and 4096 fixed expert slots.
+The engine reported zero spill bytes. The one-minute load was 3.93 before launch and 13.86 after exit.
+This single run has no control arm. It does not measure a speed change or concurrent serving.
+
+```sh
+build/bin/halocline-bench --engine build/bin/halocline --model "$pack" --fixtures data/bench \
+    -t conv,struct,prose -r 1 --seed 7 --logs logs -o json -- --kv fp16 --max-context 16384 --spec 7 \
+    --resident-experts --expert-profile data/profiles/qwen4exp-40x256.prof --expert-cache 4096 \
+    --adapt-swaps 0 --resident-budget-gib 25
+```
+
+Selected fields from `results` in fixture order, followed by the executable hashes:
+
+```text
+test       tokens  finish  decode_ms  windows  ms_per_window  passes_per_s
+tg conv      1128  stop      13461.6      459        29.3281       34.097
+tg struct    7230  stop      59282.3     1060        55.9267       17.8805
+tg prose     1176  stop      14769.3      554        26.6594       37.5102
+
+SHA-256                                                           executable
+8ba5f54ace946f67a68da91fc1497655ee2871540df1a8f2962188d449521be5  halocline
+1aff7a0906401fb04c197dcae1526663c60c27810f202ab059593e37347b9351  halocline-bench
 ```
