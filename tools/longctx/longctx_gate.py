@@ -56,6 +56,15 @@ def load_profile(name):
     return {"name": name, **profiles[name]}
 
 
+def gate_limits(doc: dict, profile: str | None) -> dict:
+    """The limits for one profile: the shared `gates` block, with the profile's calibrated entries from `profiles`
+    laid over it gate by gate. A profile with no entry, or no --profile, gets the shared (provisional) limits."""
+    th = {g: dict(v) for g, v in doc["gates"].items()}
+    for g, v in doc.get("profiles", {}).get(profile or "", {}).get("gates", {}).items():
+        th.setdefault(g, {}).update(v)
+    return th
+
+
 def kv_of(extra: list[str]) -> str | None:
     return extra[extra.index("--kv") + 1] if "--kv" in extra and extra.index("--kv") + 1 < len(extra) else None
 
@@ -196,7 +205,30 @@ def cmd_resident(a, extra) -> int:
     return 0
 
 
+def pinned_experts(prof: dict, extra: list[str]) -> list[str]:
+    """The engine flags for a generation run (`loops`, `ruler`) with the expert tiers pinned.
+
+    On a sparse model the served engine moves experts between VRAM and the CPU as it decodes (`--adapt-swaps`), and
+    under `--expert-cache auto` it lends the cache's last slots to KV when a deep prompt needs them. CPU and GPU experts
+    round differently, so the placement a request meets depends on every request before it, and a greedy generation
+    changes between two runs of one build (#104). Measured on the A3B at 32,768 (evals/2026-12-13/a3b-loops-pinning): unpinned, 2
+    of 4 generations of 512 tokens diverged between runs, and seeds 0 and 1 of one greedy prompt disagreed in the same
+    run; with `--adapt-swaps 0 --expert-cache 3900`, all 4 matched and the seeds agreed. A fixed cache below what the
+    arm's whole KV leaves keeps the lending off, so the run takes one fixed `--expert-cache N`; the adaptive swaps are
+    turned off here. The dense 27B has no experts to place."""
+    if not prof.get("moe_layers", 0):
+        return list(extra)
+    at = extra.index("--expert-cache") if "--expert-cache" in extra[:-1] else -1
+    if at < 0 or not extra[at + 1].isdigit():
+        raise SystemExit("loops and ruler on a sparse model need one fixed --expert-cache N, below the slots the arm's "
+                         "whole KV leaves (auto lends slots to KV and moves experts between requests, #104)")
+    if "--adapt-swaps" in extra[:-1] and extra[extra.index("--adapt-swaps") + 1] != "0":
+        raise SystemExit("loops and ruler pin the expert tiers: --adapt-swaps must be 0 (#104)")
+    return list(extra) if "--adapt-swaps" in extra else list(extra) + ["--adapt-swaps", "0"]
+
+
 def cmd_loops(a, extra) -> int:
+    extra = pinned_experts(a.prof, extra)
     from engine import Engine
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -243,6 +275,7 @@ def loops_summary(rows) -> dict:
 
 
 def cmd_ruler(a, extra) -> int:
+    extra = pinned_experts(a.prof, extra)
     from engine import Engine
     from ruler import NOISE, TASKS, Builder
     from tokenizer import Tokenizer
@@ -451,7 +484,7 @@ GATE_OF_KIND = {"kld_pair": "depth_kld", "loops_pair": "loops", "ruler_pair": "r
 
 
 def cmd_gate(a, _extra) -> int:
-    th = json.loads(Path(a.thresholds).read_text())["gates"]
+    th = gate_limits(json.loads(Path(a.thresholds).read_text()), a.prof["name"])
     applies = a.prof.get("gates")
     fails = 0
     print(f"{'gate':22} {'bucket':26} {'value':>12} {'limit':>12}  verdict")
