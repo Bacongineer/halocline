@@ -7,6 +7,10 @@ namespace halo::models::mistral5::kernels {
 
 // A row of the BF16 token embedding table as float32 values.
 void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, void* stream);
+// Same, with the token id read from device memory (a draft chain's previous pick).
+void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, float* out, void* stream);
+// out[i] = a[i] + b[i].
+void residual_add(const float* a, const float* b, int n, float* out, void* stream);
 
 // Initial wide residual streams: all three streams copy the embedding row as BF16.
 void wide_init(const float* embed, int H, uint16_t* streams, void* stream);
@@ -47,6 +51,10 @@ void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream);
+// Top-k positions per row, descending score then ascending index, into out_idx[row][k].  Row r scores
+// scores + r * row_stride, first n_base + r * n_inc (>= 1) positions; k must be a power of two <= 2048.
+void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,
+                  void* stream);
 
 // Store one sparse layer's KV row and one indexer K row.
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream);
@@ -56,6 +64,12 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 // idx: [k] selected positions, out: [heads][head_dim].
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
+
+// Mistral MoE router: scores = sigmoid(logits), keys = scores + bias, top-k by key descending then index
+// ascending, weights = selected scores renormalised and multiplied by 3.16.  ids: [n_rows][k] int32,
+// weights: [n_rows][k] float (device).
+void router_topk(const float* logits, const float* bias, int n_rows, int n_expert, int k, int32_t* ids, float* weights,
+                 void* stream);
 
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
