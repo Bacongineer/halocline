@@ -934,6 +934,7 @@ public:
         grid = {nx, ny};
         return {};
     }
+    bool images_spread() const override { return true; }
     Result encode_patches(const std::vector<float>& patches, int w, int h, std::vector<float>& rows) override {
         (void) patches; (void) w; (void) h; (void) rows;
         return {model::Status::NotImplemented, "mistral5: reads no video"};

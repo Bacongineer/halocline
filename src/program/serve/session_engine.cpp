@@ -900,10 +900,10 @@ Flow SessionRequest::prepare_image() {
         b.at = i;
         b.n_rows = hdr[1];
         int64_t next_at = i + run;
-        if (run == want && !(i + run < n && ids[(size_t) (i + run)] == ids[(size_t) i])) {
-            // contiguous run: the original path
-        } else {
-            if (want <= 0) { bad = "the prompt and its images do not match"; break; }
+        const bool contiguous = run == want && !(i + run < n && ids[(size_t) (i + run)] == ids[(size_t) i]);
+        if (!contiguous) {
+            const bool spread = rt_.session().images_spread() && want > 0 && run < want;
+            if (!spread) { bad = "the prompt and its images do not match"; break; }
             b.positions.clear();
             for (int64_t j = i; j < n && (int64_t) b.positions.size() < want; ++j)
                 if (ids[(size_t) j] == ids[(size_t) i]) b.positions.push_back(j);

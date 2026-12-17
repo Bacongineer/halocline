@@ -230,3 +230,42 @@ Added on `halo-mistral-vision` (build `/var/tmp/halo-mistral-vision-build`, no G
   `halocline-bench`, `halocline-probe`, `halocline-vision` build on omarchy with `HALO_MODELS=mistral5` (Release,
   sm_89, CUDA 13.5); `tools/check_model_layering.py` and `tools/check_cu_includes.sh` pass. GPU validation (encoder
   parity, vision answers, MXFP8 logits/KLD, VRAM peak, text speed) is still required on aphotic.
+
+## Research follow-up (2026-12-17, after RESEARCH-speed-quality-attention-vision.md)
+
+- **Vision preprocessing parity:** the Pixtral preprocessor now composites RGBA on white and resamples the float32
+  RGB image with a separable area (box) filter before CLIP normalization, matching mistral-common's
+  `transform_image` data path (`cv2.resize(..., INTER_AREA)` on float32). OpenCV is not installed in
+  `/home/tcrypt/.venvs/mistral5` (no `cv2`; Pillow 13.0.0 is present), so a parity run needs a separate reference venv
+  with opencv; `cv2.INTER_AREA`'s upscale branch is the main remaining difference to check. The `fit_size` grid was
+  checked against mistral-common `_image_to_num_tokens` on 1x1, 14x14, 28x28, 1540x1540, 1540x28, 28x1540, 333x777,
+  168x168, 336x168 and 500x3000 (all match: e.g. 333x777 -> 12x28 canvas 336x784; 1540x1540 -> 55x55).
+- **Pack projector string:** the section is `vision/mmproj` GGUF v3 `clip` with `clip.projector_type="pixtral"`
+  (the research note proposed `pixtral_patch_merge`; the in-engine Pixtral encoder matches `"pixtral"`).
+- **Isolation from mainline:** the shared Pixtral layout path is gated by `ModelSession::images_spread()` (default
+  false; true only for Mistral5), so Qwen3-VL/Qwen35 keep the contiguous pad-run `prepare_image` error and expansion.
+  The shared `encode_detailed`/`_expand_images` grid path only runs when a dialect defines `image_break` and
+  `image_end` (Mistral5 only). `--vision dynamic` is selected by `Mistral5.in_engine_vision = True`.
+- **KLD gate against the frozen 46cb91a self-reference base:** the main agent freezes the base at
+  `/mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld` (section 3.2 of the research note).
+  Score the control BF16 pack and the MXFP8 pack with the same base, T=1, flags `--spec 0 --kv bf16`, pinning the
+  power limit and expert placement, and keep every row/log/report:
+  ```sh
+  python3 tools/ppl_gate.py --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo \
+      --base /mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld \
+      --out branches/halo-mistral/evals/2026-12-17/quality-mxfp8-control \
+      --chunks 100 --t 1 --engine-bin build/bin/halocline -- --spec 0 --kv bf16
+  python3 tools/ppl_gate.py --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp-mxfp8.halo \
+      --base /mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld \
+      --out branches/halo-mistral/evals/2026-12-17/quality-mxfp8-weight-only \
+      --chunks 100 --t 1 --engine-bin build/bin/halocline -- --spec 0 --kv bf16
+  python3 tools/ppl_gate.py --diff \
+      branches/halo-mistral/evals/2026-12-17/quality-mxfp8-control/rows.tsv \
+      branches/halo-mistral/evals/2026-12-17/quality-mxfp8-weight-only/rows.tsv
+  ```
+  or the same runs through `build/bin/halocline-bench --quality 100 --kld-base BASE --quality-t 1 -- --spec 0 --kv bf16`.
+  Notes: `tools/ppl_gate.py`/`greedy_identity.pinned_flags` must stop adding `--adapt-swaps 0` for `mistral5`
+  (research section 7.1), and a Mistral5 KLD base exists only as the frozen BF16-trunk + MXFP4-expert self-reference,
+  not a true BF16 model. The current MXFP8 engine path is arm W (weight-only: E4M3 codes dequantized with per-32
+  E8M0 scales against fp32 activations); arm WA (dynamic block-32 E4M3 activation quantization) is not implemented.
+  Do not delete bases, rows.tsv, logs, or eval artifacts.

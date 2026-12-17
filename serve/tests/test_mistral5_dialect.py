@@ -255,5 +255,20 @@ class Mistral5ImageExpansion(unittest.TestCase):
         with self.assertRaises(ValueError):
             Service._expand_images(svc, [5, 10, 6], [ImageTokens(6, 3, 2), ImageTokens(6, 3, 2)])
 
+    def test_shared_expansion_keeps_qwen_contiguous(self):
+        from serve.service import Service
+        q = Qwen()
+
+        class Tok:
+            def encode(self, text, parse_special=True):
+                return [{"<|vision_start|>": 151652, "<|image_pad|>": 151655}.get(text, 99)]
+
+        svc = Service.__new__(Service)
+        svc.tok, svc.dialect = Tok(), q
+        # Qwen uses <|vision_start|> before the pad and only a total count: one contiguous pad run
+        out = Service._expand_images(svc, [7, 151652, 151655, 8], [3])
+        self.assertEqual(out, [7, 151652, 151655, 151655, 151655, 8])
+        self.assertFalse(getattr(q, "in_engine_vision", False))
+
 if __name__ == "__main__":
     unittest.main()
