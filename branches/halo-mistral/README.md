@@ -88,12 +88,12 @@ build-89/bin/halocline serve Mistral-5-Nano-MXFP4-mtp.halo --python .venv/bin/py
 
 Example server config: `examples/mistral5-text.json`.
 
-Live service on the reference machine (2026-12-17): `https://aphotic.tail2a8bb.ts.net:8100/v1` (proxy to
-`127.0.0.1:8100` on aphotic, `tailscale serve --https=8100`), model id `Mistral-5-Nano-95B-A7B-Preview`, API key off,
-grammar off, context 8,192, text only. The server and engine run as detached `setsid -f` processes from
-`/home/tcrypt/halo-mistral` on aphotic. To stop them, run `tailscale serve --https=8100 off` and kill the
-`serve.server` and `bin/halocline --serve` processes. The engine holds 23.4 GiB of VRAM, so stop it before another GPU
-job.
+Live service on the reference machine (2026-12-17): the Halocline console fleet entry `Halocline-Mistral-5-Nano`
+(aliases `mistral5`, `mistral-5-nano`, `Mistral-5-Nano-95B-A7B-Preview`) in homelab
+`reference/halocline/console-fleet.toml`. It runs on loopback port 8106 through Berth, behind the console at
+`https://aphotic.tail2a8bb.ts.net:9785/v1`. Release copy: `/home/tcrypt/halocline/releases/halo-mistral-538cc49`.
+Context 8,192, grammar off, text only. The earlier standalone test server on port 8100 and its tailnet proxy are
+stopped. The engine holds 23.4 GiB of VRAM, so stop or switch it from the console before another GPU job.
 
 ## Short tests (RTX 4090, 2026-12-17)
 
