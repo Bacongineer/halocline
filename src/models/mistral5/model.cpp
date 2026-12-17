@@ -17,6 +17,7 @@
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
+#include "state_slots.hpp"
 
 #include <cuda_runtime.h>
 #include <fcntl.h>
@@ -640,6 +641,10 @@ public:
         ok = ok && A(1, 4, pick_zero_);
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
         ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_state_);
+        if (draft_ && spec_ >= 2) {
+            ok = ok && A((size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
+            ok = ok && A((size_t) kMaxWindow * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
+        }
         ok = ok && A((size_t) kSparseLayers * kv_per_layer, 2, kv_cache_);
         ok = ok && A((size_t) kSparseLayers * max_ctx_ * kIdxDim, 2, ik_cache_);
         ok = ok && A((size_t) kTopK * kBlobBytes, 1, expert_blobs_);
@@ -716,7 +721,13 @@ public:
         if (r.pos < 0 || r.pos + T > max_ctx_) return fail("mistral5: the window passes the context");
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (Result s = settle(r.pos); !s.ok()) return s;
-        if (!forward_rows(r.tokens, r.pos, T, true, draft_)) return fail("mistral5: forward failed");
+        const bool capture = T > 1;
+        if (capture) {
+            if (gdp_slots_ == nullptr || conv_slots_ == nullptr) return fail("mistral5: no state slots for a verify window");
+            if (!state_to_slot(0)) return fail("mistral5: saving the state before the verify window failed");
+            state_capture_T_ = T;
+        }
+        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture)) return fail("mistral5: forward failed");
         hk::SamplerParams sp{};
         sp.greedy = true;
         if (r.sampling != nullptr) sp = *r.sampling;
@@ -762,7 +773,7 @@ public:
         for (int at = 0; at < r.n_tokens;) {
             const int n = std::min(8, r.n_tokens - at);
             const int64_t p = r.pos + at;
-            if (!forward_rows(r.tokens + at, p, n, false, draft_)) return fail("mistral5: forward failed");
+            if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
             if (draft_ && !update_mtp_history(r.tokens + at, p, n)) return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
             at += n;
@@ -877,6 +888,7 @@ public:
     }
     Result running_state(int64_t pos, bool save, core::RunningState& s) override {
         if (save) {
+            if (Result r = settle(pos); !r.ok()) return r;
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: state sync failed");
             const int64_t head[2] = {pos, tail_cell_};
             s.head.assign((const uint8_t*) head, (const uint8_t*) head + sizeof head);
@@ -896,6 +908,7 @@ public:
         if (h[0] != pos) return fail("mistral5: restoring the state failed: its head does not match the position");
         tail_cell_ = h[1];
         pend_T_ = 0;
+        state_capture_T_ = 0;
         return {};
     }
     Result set_low_memory(bool low, int64_t& expert_slots) override {
@@ -941,7 +954,23 @@ private:
         pend_pos_ = -1;
         tail_cell_ = -1;
         n_draft_ = 0;
+        state_capture_T_ = 0;
         return clear_state_gpu();
+    }
+
+    size_t gdp_total_floats() const { return (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK; }
+    size_t conv_total_floats() const { return (size_t) kGdpLayers * 3 * kConvCh; }
+    bool state_to_slot(int slot) {
+        return cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats(), gdp_state_, gdp_total_floats() * sizeof(float),
+                               cudaMemcpyDeviceToDevice, stream_) == cudaSuccess &&
+               cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats(), conv_state_,
+                               conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) == cudaSuccess;
+    }
+    bool slot_to_state(int slot) {
+        return cudaMemcpyAsync(gdp_state_, gdp_slots_ + (size_t) slot * gdp_total_floats(), gdp_total_floats() * sizeof(float),
+                               cudaMemcpyDeviceToDevice, stream_) == cudaSuccess &&
+               cudaMemcpyAsync(conv_state_, conv_slots_ + (size_t) slot * conv_total_floats(),
+                               conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) == cudaSuccess;
     }
 
     Result settle(int64_t pos) {
@@ -949,6 +978,11 @@ private:
         if (pos < pend_pos_ || pos - pend_pos_ > pend_T_)
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
         const int n = (int) (pos - pend_pos_);
+        if (state_capture_T_ > 0) {
+            const int slot = state_restore_slot(n, state_capture_T_);
+            if (slot >= 0 && !slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
+            state_capture_T_ = 0;
+        }
         if (draft_ && n > 0) {
             if (tail_cell_ == pend_pos_ - 1 && pend_pos_ > 0) {
                 if (!mtp_history_row(pend_tokens_[0], tail_, pend_pos_ - 1)) return fail("mistral5: the drafter history failed");
@@ -1137,7 +1171,7 @@ private:
         return true;
     }
 
-    bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden) {
+    bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows) {
         const Model& m = *m_;
         using namespace kernels;
         for (int t = 0; t < T; ++t) {
@@ -1175,6 +1209,19 @@ private:
                                    kGdpK, kGdpV, kHouse, state, gdp_raw_ + (size_t) t * 1536, stream_);
                     rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
                                          kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
+                    if (save_state_rows && t < T - 1) {
+                        const int slot = state_slot_after_row(t);
+                        const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
+                        const size_t conv_layer = (size_t) 3 * kConvCh;
+                        const size_t gi = (size_t) b.gdp_index;
+                        if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
+                                            gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                            cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
+                                            conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                            return false;
+                    }
                 }
                 hk::bf16_proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T, stream_);
             } else {
@@ -1309,6 +1356,9 @@ private:
     int32_t* pick_zero_ = nullptr;
     float* gdp_state_ = nullptr;
     float* conv_state_ = nullptr;
+    float* gdp_slots_ = nullptr;
+    float* conv_slots_ = nullptr;
+    int state_capture_T_ = 0;
     uint16_t* kv_cache_ = nullptr;
     uint16_t* ik_cache_ = nullptr;
     uint8_t* expert_blobs_ = nullptr;

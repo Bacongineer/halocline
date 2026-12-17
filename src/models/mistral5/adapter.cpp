@@ -58,6 +58,9 @@ public:
         return has_drafter(o.model) ? kDefaultSpec : 0;
     }
 
+    const char* quality_flags() const override { return "--spec 0"; }
+    int quality_window() const override { return 1; }
+
     std::optional<int> finish_flags(program::CommonOptions& o) const override {
         if (o.spec_given && (o.spec < 0 || o.spec > 4)) {
             halo::log::error("halo mistral5", "--spec %d: 0 (off) to 4 (the MTP window)", o.spec);
