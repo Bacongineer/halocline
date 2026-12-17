@@ -3,12 +3,14 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8100,
-    "allowed-host": ["aphotic.tail2a8bb.ts.net"],
-    "no-api-key": true
+    "allowed-host": [
+      "aphotic.tail2a8bb.ts.net"
+    ],
+    "no-api-key": true,
+    "no-grammar": true
   },
   "engine": {
-    "max-context": 8192,
-    "no-grammar": true
+    "max-context": 8192
   },
   "models": [
     {
