@@ -430,3 +430,26 @@ teacher-forced logit diff, not an external BF16 base.
    opt-in lever.
 4. Keep the raw 59 GiB checkpoint on `/mnt/models` after pack verification: yes, space allows and it is
    re-downloadable.
+
+## 10. Implementation notes (2026-12-17)
+
+Corrections to the research above, measured from the checkpoint headers and the Mistral reference code:
+
+- The indexer `weights_scale` is `128^-0.5 * 4^-0.5 = 0.04419417` (1/sqrt(512)); the 1/32 value in section 2 is wrong.
+- The 72-character pattern is 40 blocks: 32 GDP mixers and 8 sparse MQA mixers, 32 of them with an FFN (4 dense, 28 MoE)
+  and 8 mixer-only blocks. Checkpoint `layers.N` uses the sublayer index. A MoE block stores its MoE weights under its
+  mixer's layer index (28 MoE weight layers: 5,7,9,12,...,66). A dense FFN stores its weights in its own layer index
+  (1, 3, 69, 71). There are 44 checkpoint weight-layer groups, not 72.
+- The MTP layer uses `mtp_layers.0.*` plus `mtp_linear.weight`, `mtp_norm.weight`, `mtp_norm_e.weight`,
+  `mtp_norm_h.weight`; its experts live under `mtp_layers.0.experts.*`.
+- Text-only pack built by `tools/convert/mistral5.py`: 55.879 GiB at
+  `/mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo` on aphotic. Non-expert tensors 1193, vision tensors
+  skipped (276), experts blob 3,342,336 bytes each, 29 x 512 blobs. First and sample tensor bytes match the source.
+
+First-light build state:
+
+- `model_mistral5` loads the BF16 trunk and MXFP4 experts, runs the 40 blocks with BF16 K/V and BF16 indexer K cache,
+  one row per window, and processes prompt tokens through the same single-row path.
+- Tekken v15 tokenizer merged on the branch, wired into `protocol.cpp`; the adapter reports the Mistral pre-tokenizer.
+- Not yet in this build: MTP drafting, batched prompt kernels, FP8 K/V and FP8 indexer cache, vision, conversation
+  checkpoints. These are the speed and long-context levers from section 5.
