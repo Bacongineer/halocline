@@ -430,3 +430,23 @@ teacher-forced logit diff, not an external BF16 base.
    opt-in lever.
 4. Keep the raw 59 GiB checkpoint on `/mnt/models` after pack verification: yes, space allows and it is
    re-downloadable.
+
+## 10. Checkpoint layout corrections (2026-12-17)
+
+Recorded while writing `tools/convert/mistral5.py`, from the actual shard headers and index:
+
+- Weight layer numbers are not the flat sublayer index for MoE FFN. Attention sublayers `M`/`*` at pattern position
+  p use `layers.p.attention.*`. A MoE sublayer `E` at position q stores its FFN, router and experts under
+  `layers.(q-1).*` (the preceding attention layer), so the 28 target MoE weight layers are
+  5,7,9,12,14,16,18,21,23,25,27,30,32,34,36,39,41,43,45,48,50,52,54,57,59,61,64,66 (E sublayers are
+  6,8,10,13,15,17,19,22,24,26,28,31,33,35,37,40,42,44,46,49,51,53,55,58,60,62,65,67). Dense FFN `-` sublayers
+  stay at `layers.q.ffn.ffn.*` (q = 1,3,69,71). MTP layer 0 uses `mtp_layers.0.*`; MTP input norm and projection are
+  `mtp_norm_e.weight`, `mtp_norm_h.weight`, `mtp_linear.weight`, `mtp_linear.qscale_weight`, `mtp_norm.weight`.
+- Expert `weight_scale` tensors are U8 (UE8M0 bytes), not F32. Each expert's four source tensors are contiguous in
+  the shard in blob order (w1.weight, w1.weight_scale, w2.weight, w2.weight_scale). `qscale_weight` (112 tensors) is
+  F32 `[out, in/32]`; `router_biases` is F32 `[512]`. Payload bytes: trunk 10,317,615,550; experts 49,627,004,928
+  (29 x 512 x 3,342,336); vision 3,339,231,232 (276 tensors); total 63,283,851,710 (matches the index total_size).
+- `tekken.json`: `config.num_vocab_tokens` and `config.default_vocab_size` are the total 262,144 (1,000 special
+  tokens + 261,144 BPE entries with ranks 0..261143; ids are 1000 + rank). Special tokens 34 `[THINK]` and 35
+  `[/THINK]` have `is_control: false`; the other 998 have `is_control: true`. GPT-2 byte-level keys for all 262,144
+  tokens have no collisions with the special token strings. There is no merge list in `tekken.json`.
