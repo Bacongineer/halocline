@@ -1,0 +1,68 @@
+// include/halo/models/mistral5/kernels.hpp - device kernels of the Mistral 5 Nano (mistral5) model.
+#pragma once
+
+#include <cstdint>
+
+namespace halo::models::mistral5::kernels {
+
+// A row of the BF16 token embedding table as float32 values.
+void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, void* stream);
+
+// Initial wide residual streams: all three streams copy the embedding row as BF16.
+void wide_init(const float* embed, int H, uint16_t* streams, void* stream);
+
+// RMSNorm over one vector with a BF16 weight.
+void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream);
+
+// Wide residual: read one or more streams, mix with sigmoid(read_logit), RMSNorm with norm_w.
+// streams: [3][H] BF16; read_logit: [3] BF16; norm_w: [H] BF16.
+void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, float eps, float* out,
+                   void* stream);
+
+// Wide residual write: stream[s] = BF16(update * write[s] + stream[s] * retention[s]).
+void wide_write(uint16_t* streams, const float* update, const uint16_t* write_logit, const uint16_t* retention_logit, int H,
+                float max_forget, void* stream);
+
+// Final readout: mix the streams with read_logit, RMSNorm with norm_w.
+void wide_readout_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, float eps, float* out,
+                      void* stream);
+
+// Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
+void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
+
+// GDP recurrence for one token: 24 heads, kdim 128, vdim 64, 3 householder updates.
+// q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
+// beta_logits: [heads][house], a_log/dt_bias: [heads] BF16, state: [heads][vdim][kdim] float.
+void gdp_recurrence(const float* q, const float* k, const float* v, const float* decay_logits, const float* beta_logits,
+                    const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
+                    float* out, void* stream);
+
+// RMSNormGated over groups of group_size (x * silu(gate), RMS norm per group, multiply weight). weight: BF16.
+void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
+                          float* out, void* stream);
+
+// LayerNorm over one vector of n values with BF16 weight and bias.
+void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream);
+
+// Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
+void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
+                    int head_dim, float* scores, void* stream);
+
+// Store one sparse layer's KV row and one indexer K row.
+void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream);
+void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
+
+// Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
+// idx: [k] selected positions, out: [heads][head_dim].
+void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
+                 int head_dim, float scale, float* out, void* stream);
+
+// Clamped squared ReLU with the reference BF16 rounding point.
+void clamped_relu2(const float* in, int n, float* out, void* stream);
+
+// One MoE layer's selected experts. blobs: [n_exp][blob_bytes] on the device; x: [latent];
+// weights: [n_exp] routing weights; scratch_h: [n_exp][hidden] float; out: [latent].
+void mxfp4_expert_ffn(const uint8_t* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden, float* scratch_h,
+                      float* out, void* stream);
+
+}  // namespace halo::models::mistral5::kernels

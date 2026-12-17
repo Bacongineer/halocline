@@ -147,6 +147,13 @@ target_link_libraries(model_qwen4exp PUBLIC model tokenizer serve_shared model_q
 endif()
 
 
+if(HALO_MODEL_MISTRAL5)
+add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mistral5/model.cpp
+  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu)
+target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels ${_gpu_runtime_target})
+endif()
+
 if(HALO_MODEL_QWEN35)
 # The shared dense stack (hybrid GDN / gated attention layers, dense FFN) and the model built on it; qwen35 is its
 # only model, so the stack is built with it
