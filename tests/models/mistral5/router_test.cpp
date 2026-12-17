@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <numeric>
 #include <random>
@@ -62,7 +63,13 @@ int main() {
         cudaMemcpy(ids.data(), di, ids.size() * 4, cudaMemcpyDeviceToHost);
         cudaMemcpy(w.data(), dw, w.size() * 4, cudaMemcpyDeviceToHost);
         bool ok = ids == ref_ids;
-        for (size_t i = 0; i < w.size(); ++i) ok = ok && std::fabs(w[i] - ref_w[i]) < 1e-4f;
+        // Router weights must be bit-identical to the old host glibc expf + float add/div formula.
+        for (size_t i = 0; i < w.size(); ++i) {
+            uint32_t a = 0, b = 0;
+            std::memcpy(&a, &w[i], 4);
+            std::memcpy(&b, &ref_w[i], 4);
+            ok = ok && a == b;
+        }
         if (!ok) {
             std::printf("FAIL router round %d\n", round);
             ++failures;
