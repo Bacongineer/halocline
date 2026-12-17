@@ -128,8 +128,7 @@ class Vision:
         self.cache: dict[str, tuple[Path, int, int]] = {}  # LRU cache: file, image tokens, bytes
         self.cache_bytes = 0
         self.pinned: dict[str, int] = {}                # image -> requests using it
-        self.videos: dict[str, VideoRows] = {}
-        self.grids: dict[str, tuple[int, int]] = {}          # a cached video's groups, beside its cache entry
+        self.videos: dict[str, VideoRows] = {}          # a cached video's groups, beside its cache entry
         self.grids: dict[str, tuple[int, int]] = {}     # a cached image's (nx, ny) grid
 
     def _start(self):
@@ -518,6 +517,7 @@ class EngineVision(Vision):
         self.cache_bytes = 0
         self.pinned: dict[str, int] = {}
         self.videos: dict[str, VideoRows] = {}
+        self.grids: dict[str, tuple[int, int]] = {}
 
     def attach(self, engine) -> None:
         self.engine = engine

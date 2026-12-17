@@ -34,7 +34,7 @@ class RecordingEng(Eng):
 def sidecar():
     v = Vision.__new__(Vision)
     v.dir = EngineVision({}).dir
-    v.lock, v.cache, v.cache_bytes, v.pinned, v.videos = threading.Lock(), {}, 0, {}, {}
+    v.lock, v.cache, v.cache_bytes, v.pinned, v.videos, v.grids = threading.Lock(), {}, 0, {}, {}, {}
 
     def enc(img, out):
         out.write_bytes(SVE)
@@ -240,6 +240,55 @@ class VisionCache(unittest.TestCase):
             self.assertEqual(list(v.dir.glob("req-*.sve")), [])
             self.assertEqual(v.pinned, {})
 
+
+
+class EncodeDetailed(unittest.TestCase):
+    """encode_detailed returns each image's grid, for fresh and already-cached images, and writes their rows in order."""
+
+    def setUp(self):
+        p = mock.patch.object(vision, "VISION_CACHE_BYTES", BUDGET)
+        p.start()
+        self.addCleanup(p.stop)
+        self.grids = {b"a": "OK 4 2 2 5", b"b": "OK 6 3 2 5", b"c": "OK 8 4 2 5"}
+
+    def make(self, name):
+        v = PATHS[name]()
+        if isinstance(v, EngineVision):
+            grids = self.grids
+
+            class Eng:
+                def encode_images(self, jobs):
+                    for img, out in jobs:
+                        out.write_bytes(SVE)
+                    return [grids[img.read_bytes()] for img, _ in jobs]
+            v.engine = Eng()
+        else:
+            grids = self.grids
+
+            def enc(img, out):
+                out.write_bytes(SVE)
+                return grids[img.read_bytes()]
+            v._enc = enc
+        return v
+
+    def test_fresh_cached_and_mixed_order(self):
+        for name in PATHS:
+            with self.subTest(path=name):
+                v = self.make(name)
+                try:
+                    path, got = v.encode_detailed([b"a", b"b"])
+                    self.assertEqual(got, [vision.ImageTokens(4, 2, 2), vision.ImageTokens(6, 3, 2)])
+                    self.assertEqual(path.read_bytes(), SVE * 2)
+                    # both cached, reversed: grids and row bytes follow the request order
+                    path2, got2 = v.encode_detailed([b"b", b"a"])
+                    self.assertEqual(got2, [vision.ImageTokens(6, 3, 2), vision.ImageTokens(4, 2, 2)])
+                    self.assertEqual(path2.read_bytes(), SVE * 2)
+                    # one cached, one fresh
+                    path3, got3 = v.encode_detailed([b"a", b"c"])
+                    self.assertEqual(got3, [vision.ImageTokens(4, 2, 2), vision.ImageTokens(8, 4, 2)])
+                    self.assertEqual(path3.read_bytes(), SVE * 2)
+                finally:
+                    shutil.rmtree(v.dir, ignore_errors=True)
 
 if __name__ == "__main__":
     unittest.main()
