@@ -8,6 +8,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "bytes_hash.hpp"
 #include "halo/program/json_scan.hpp"
 #include "unicode_flags.hpp"
 
@@ -46,37 +47,31 @@ bool unspell(std::string_view key, std::string& out) {
     return pure;
 }
 
-inline uint64_t hash_bytes(const char* p, size_t n) {
-    uint64_t h = 0x9E3779B97F4A7C15ull ^ (n * 0xFF51AFD7ED558CCDull);
-    while (n >= 8) {
-        uint64_t w;
-        std::memcpy(&w, p, 8);
-        h = (h ^ w) * 0xFF51AFD7ED558CCDull;
-        h ^= h >> 32;
-        p += 8;
-        n -= 8;
-    }
-    uint64_t w = 0;
-    std::memcpy(&w, p, n);
-    h = (h ^ w) * 0xC4CEB9FE1A85EC53ull;
-    return h ^ (h >> 29);
-}
-
 inline uint64_t pair_key(int32_t left, int32_t right) { return ((uint64_t) (uint32_t) left << 32) | (uint32_t) right; }
 
 inline size_t pair_slot(uint64_t key, uint64_t mask) { return (size_t) (((key * 0x9E3779B97F4A7C15ull) >> 24) & mask); }
 
 }  // namespace
 
-bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json,
-                     std::string& err) {
+void Tokenizer::reset_tables() {
     raw_.clear();
     merges_.clear();
+    merge_mask_ = 0;
+    direct_.clear();
+    direct_mask_ = 0;
+    n_special_ = 0;
     memo_.clear();
     memo_used_ = 0;
     memo_keys_.clear();
     memo_ids_.clear();
+    always_ = LiteralSet();
+    all_ = LiteralSet();
     std::fill(byte_id_, byte_id_ + 256, -1);
+}
+
+bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json,
+                     std::string& err) {
+    reset_tables();
     (void) tokenizer::cpt_flag_table();   // built here, not on the first request
 
     std::vector<int8_t> types;
@@ -202,6 +197,18 @@ void Tokenizer::build_literals(LiteralSet& set, const std::vector<Literal>& all)
     if (set.distinct_first != 1) set.single_first = -1;
 }
 
+int32_t Tokenizer::find_direct(const char* p, size_t n) const {
+    if (direct_.empty()) return -1;
+    const uint64_t h = tokenizer::hash_bytes(p, n);
+    size_t s = (size_t) ((h ^ (h >> 32)) & direct_mask_);
+    for (;;) {
+        const DirectEntry& e = direct_[s];
+        if (e.id == ~0u) return -1;
+        if (e.hash == h && raw_[e.id].size() == n && std::memcmp(raw_[e.id].data(), p, n) == 0) return (int32_t) e.id;
+        s = (s + 1) & direct_mask_;
+    }
+}
+
 int32_t Tokenizer::find_merge(int32_t left, int32_t right, uint32_t& rank) const {
     const uint64_t key = pair_key(left, right);
     size_t s = pair_slot(key, merge_mask_);
@@ -214,6 +221,10 @@ int32_t Tokenizer::find_merge(int32_t left, int32_t right, uint32_t& rank) const
 }
 
 bool Tokenizer::merge_piece(const uint8_t* p, size_t n, std::vector<int32_t>& out, std::string& err) {
+    if (!direct_.empty()) {
+        const int32_t id = find_direct((const char*) p, n);
+        if (id >= 0) { out.push_back(id); return true; }
+    }
     sym_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const int32_t id = byte_id_[p[i]];
@@ -310,7 +321,7 @@ bool Tokenizer::encode_plain(std::string_view text, std::vector<int32_t>& out, s
         size_t slot = 0;
         if (memoable) {
             if (memo_.empty()) memo_grow();
-            h = hash_bytes(p, n);
+            h = tokenizer::hash_bytes(p, n);
             slot = (size_t) h & (memo_.size() - 1);
             bool hit = false;
             while (memo_[slot].key_len != 0) {
