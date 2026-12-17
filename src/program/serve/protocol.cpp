@@ -107,6 +107,18 @@ int Runtime::init_protocol() {
 
     text_tokenizer_note = "this pack has no tokenizer tables this engine can read";
     {
+        std::vector<uint8_t> tj_raw;
+        std::string terr;
+        const auto trange = model_file.range("tokenizer/tekken.json");
+        if (!trange.empty() && halo::core::read_range(trange, tj_raw, terr)) {
+            text_tokenizer.set_pretokenize(pre_.split);
+            if (text_tokenizer.load_tekken(std::string_view((const char*) tj_raw.data(), tj_raw.size()), terr))
+                text_tokenizer_note.clear();
+            else
+                text_tokenizer_note = terr;
+        }
+    }
+    if (!text_tokenizer.loaded()) {
         std::vector<uint8_t> vj, mj, tj, cj;
         std::string terr;
         if (halo::core::read_range(model_file.range("tokenizer/vocab.json"), vj, terr) &&

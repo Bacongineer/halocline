@@ -2,7 +2,7 @@
 #include "halo/model/adapter.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
-#include "halo/program/qwen_forms.hpp"
+#include "halo/program/tokenizer.hpp"
 #include "model.hpp"
 
 #include <memory>
@@ -60,7 +60,7 @@ public:
 
     model::TokenizerSpec tokenizer_spec() const override { return {"tokenizer/tekken.json", "mistral5"}; }
 
-    PreTokenizer pretokenizer() const override { return {"qwen35", program::tokenizer::pretok_qwen35}; }
+    PreTokenizer pretokenizer() const override { return {"mistral", program::tokenizer::pretok_mistral}; }
 
     model::TokenNames token_names() const override {
         return {{"</s>"}, "", "[IMG]", "", ""};
