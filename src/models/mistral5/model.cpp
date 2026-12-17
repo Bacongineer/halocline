@@ -88,6 +88,7 @@ struct LayerW {
     const uint16_t *moe_shared_w1 = nullptr, *moe_shared_w2 = nullptr;
     const uint16_t *shortcut_read = nullptr, *shortcut_norm = nullptr;
     const float* router_bias = nullptr;
+    std::vector<float> router_bias_host;
 };
 
 }  // namespace
@@ -224,6 +225,7 @@ std::vector<LayerW> load_layers(const Model& m) {
                 b.shortcut_norm = m.bf16(fp + "shortcut_moe_pre_norm.weight", kH);
                 b.moe_gate = m.bf16(fp + "gate.weight", (int64_t) kExperts * kH);
                 b.router_bias = m.f32(fp + "router_biases", kExperts);
+                b.router_bias_host.resize(kExperts);
                 b.moe_down = m.bf16(fp + "routed_expert_down_proj.weight", (int64_t) kMoeLatent * kH);
                 b.moe_up = m.bf16(fp + "routed_expert_up_proj.weight", (int64_t) kH * kMoeLatent);
                 b.moe_rnorm = m.bf16(fp + "routed_expert_norm.weight", kMoeLatent);
@@ -326,6 +328,15 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         m->final_norm = m->bf16("norm.weight", kH);
         m->final_read = m->bf16("wide_residual_readout.read_logit", 3);
         m->layers = load_layers(*m);
+        for (LayerW& b : m->layers) {
+            if (b.ffn_kind == 2) {
+                if (cudaMemcpy(b.router_bias_host.data(), b.router_bias, (size_t) kExperts * sizeof(float), cudaMemcpyDeviceToHost) !=
+                    cudaSuccess) {
+                    err = std::string("mistral5: reading router biases failed: ") + cudaGetErrorString(cudaGetLastError());
+                    return nullptr;
+                }
+            }
+        }
     } catch (const std::exception& e) {
         err = e.what();
         return nullptr;
@@ -654,7 +665,7 @@ private:
                     std::iota(idx.begin(), idx.end(), 0);
                     auto key = [&](int32_t e) {
                         const float sc = 1.0f / (1.0f + std::exp(-host_router_[e]));
-                        return sc + b.router_bias[e];
+                        return sc + b.router_bias_host[(size_t) e];
                     };
                     std::partial_sort(idx.begin(), idx.begin() + kTopK, idx.end(),
                                       [&](int32_t a, int32_t c) {
