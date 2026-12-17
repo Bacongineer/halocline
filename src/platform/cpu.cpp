@@ -19,6 +19,13 @@ namespace halo::platform {
 
 // --------------------------------------------------------------------------------------------- Linux
 
+bool follow_thread_affinity(std::thread& worker) {
+    std::vector<unsigned long> mask;
+    if (detail::get_thread_affinity(worker.native_handle(), mask) != 0) return false;
+    return pthread_setaffinity_np(pthread_self(), mask.size() * sizeof(unsigned long),
+                                  reinterpret_cast<const cpu_set_t*>(mask.data())) == 0;
+}
+
 CpuTopology detect_cpu_topology(bool skip_first, CpuAffinity affinity) {
     CpuTopology topo;
     // The logical CPUs this process may run on, ONE PER PHYSICAL CORE: SMT siblings share a core's load/store
@@ -48,7 +55,7 @@ CpuTopology detect_cpu_topology(bool skip_first, CpuAffinity affinity) {
 
     std::vector<int> allowed;
     std::vector<unsigned long> allowed_mask;
-    if (detail::get_thread_affinity(allowed_mask, &allowed) != 0) {
+    if (detail::get_thread_affinity(pthread_self(), allowed_mask, &allowed) != 0) {
         for (unsigned i = 0; i < std::thread::hardware_concurrency(); ++i) allowed.push_back((int) i);
     }
 

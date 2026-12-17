@@ -27,11 +27,11 @@ public:
 
 // pthread affinity functions return an error number directly; they do not set errno.
 // A too-small query buffer returns EINVAL, even when the number of online CPUs is small.
-inline int get_thread_affinity(std::vector<unsigned long>& mask, std::vector<int>* cpus = nullptr) {
+inline int get_thread_affinity(pthread_t thread, std::vector<unsigned long>& mask, std::vector<int>* cpus = nullptr) {
     for (int count = CPU_SETSIZE;;) {
         LinuxCpuSet current(count);
         if (!current.set) return ENOMEM;
-        const int error = pthread_getaffinity_np(pthread_self(), current.bytes, current.set);
+        const int error = pthread_getaffinity_np(thread, current.bytes, current.set);
         if (error == 0) {
             mask.resize(current.bytes / sizeof(unsigned long));
             std::memcpy(mask.data(), current.set, current.bytes);

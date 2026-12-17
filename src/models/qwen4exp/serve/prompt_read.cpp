@@ -59,7 +59,12 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
         runtime_.ov_active = true;
         std::thread th([&] {
             const halo::core::OnDevice on(0);
-            ok = runtime_.sp.run(ids.data() + a0, b0 - a0, a0, terr);
+            // The decode host may run on just one CPU. Start the read and its helpers on the worker mask.
+            if (!runtime_.pool.use_worker_affinity()) {
+                terr = "prefill: cannot use the expert workers' CPU mask";
+            } else {
+                ok = runtime_.sp.run(ids.data() + a0, b0 - a0, a0, terr);
+            }
             if (ok && runtime_.ov_post) {   // (the checkpoint's copy to the host beside the windows)
                 ok = runtime_.ov_post();
                 runtime_.ov_post_done = ok;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace halo::platform {
@@ -28,6 +29,9 @@ struct CpuTopology {
 /// The processors this process may run on, one per physical core (SMT siblings share a core's load/store bandwidth),
 /// ordered for `affinity`. `skip_first` takes the first one out of `worker_cores` and names it `host_core`.
 CpuTopology detect_cpu_topology(bool skip_first, CpuAffinity affinity = CpuAffinity::All);
+
+/// Give the caller the same allowed CPUs as a live worker.
+bool follow_thread_affinity(std::thread& worker);
 
 /// What the machine's processor is called and how many physical cores it has, for a benchmark row. `name` is the
 /// vendor string as the OS gives it (empty when it gives none); `physical_cores` counts every core the OS lists,

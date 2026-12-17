@@ -188,12 +188,27 @@ static bool topology_core_classes() {
     return true;
 }
 
+static bool prompt_inherits_worker_mask(const std::vector<int>& sparse) {
+    cpu::ExpertPool pool(1);
+    const std::vector<int> host{sparse.front()};
+    if (!set_affinity(host)) return false;
+    bool ok = false;
+    std::thread prompt([&] {
+        if (!expect_affinity(host, "prompt before scheduling") || !pool.use_worker_affinity() ||
+            !expect_affinity(sparse, "prompt on worker mask")) return;
+        std::thread helper([&] { ok = expect_affinity(sparse, "prompt helper"); });
+        helper.join();
+    });
+    prompt.join();
+    return ok && expect_affinity(host, "decode host after prompt");
+}
+
 static bool topology_under_masks(const std::vector<int>& allowed, bool require_high) {
     if (!topology_respects_current_mask()) return false;
     if (allowed.size() >= 2) {
         const std::vector<int> sparse{allowed.front(), allowed.back()};
         if (!set_affinity(sparse) || !expect_affinity(sparse, "establish sparse mask") ||
-            !topology_respects_current_mask()) return false;
+            !topology_respects_current_mask() || !prompt_inherits_worker_mask(sparse)) return false;
         if (!set_affinity(allowed) || !expect_affinity(allowed, "restore full mask")) return false;
     } else {
         std::puts("SKIP sparse mask: fewer than two allowed CPUs");
