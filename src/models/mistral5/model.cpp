@@ -653,6 +653,29 @@ public:
             return fail("mistral5: logprobs kernel failed");
         return {};
     }
+    size_t running_bytes() const override {
+        return 16 + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4 + (size_t) kGdpLayers * 3 * kConvCh * 4;
+    }
+    Result running_state(int64_t pos, bool save, core::RunningState& s) override {
+        if (save) {
+            if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: state sync failed");
+            const int64_t head[2] = {pos, 0};
+            s.head.assign((const uint8_t*) head, (const uint8_t*) head + sizeof head);
+        } else {
+            s.head.assign(16, 0);
+        }
+        s.regions.clear();
+        s.regions.push_back({gdp_state_, (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4});
+        s.regions.push_back({conv_state_, (size_t) kGdpLayers * 3 * kConvCh * 4});
+        s.stream = stream_;
+        return {};
+    }
+    Result running_restored(int64_t pos, const uint8_t* head) override {
+        int64_t h[2];
+        std::memcpy(h, head, sizeof h);
+        if (h[0] != pos) return fail("mistral5: restoring the state failed: its head does not match the position");
+        return {};
+    }
     Result set_low_memory(bool low, int64_t& expert_slots) override {
         (void) low;
         expert_slots = -1;

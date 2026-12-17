@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8100,
+    "allowed-host": ["aphotic.tail2a8bb.ts.net"],
+    "no-api-key": true
+  },
+  "engine": {
+    "max-context": 8192,
+    "no-grammar": true
+  },
+  "models": [
+    {
+      "model": "/mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo",
+      "alias": "Mistral-5-Nano-95B-A7B-Preview"
+    }
+  ]
+}
