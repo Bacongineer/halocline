@@ -536,26 +536,6 @@ struct Tok {
     float p;
 };
 
-void route_top10(const float* logits, const float* bias, int32_t* ids, float* ew) {
-    std::vector<int32_t> idx((size_t) kExperts);
-    std::iota(idx.begin(), idx.end(), 0);
-    auto key = [&](int32_t e) {
-        const float sc = 1.0f / (1.0f + std::exp(-logits[e]));
-        return sc + bias[(size_t) e];
-    };
-    std::partial_sort(idx.begin(), idx.begin() + kTopK, idx.end(), [&](int32_t a, int32_t c) {
-        const float ka = key(a), kc = key(c);
-        return ka != kc ? ka > kc : a < c;
-    });
-    float wsum = 0.f;
-    for (int i = 0; i < kTopK; ++i) {
-        ids[i] = idx[(size_t) i];
-        ew[i] = 1.0f / (1.0f + std::exp(-logits[ids[i]]));
-        wsum += ew[i];
-    }
-    for (int i = 0; i < kTopK; ++i) ew[i] = ew[i] / wsum * kRoutedScale;
-}
-
 class Session final : public model::ModelSession {
 public:
     Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft)
@@ -571,6 +551,7 @@ public:
                          n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
                          (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
+        if (router_event_) cudaEventDestroy(router_event_);
         if (stream_) cudaStreamDestroy(stream_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
@@ -579,6 +560,10 @@ public:
     bool init(std::string& err) {
         if (cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking) != cudaSuccess) {
             err = "mistral5: cannot create a CUDA stream";
+            return false;
+        }
+        if (cudaEventCreateWithFlags(&router_event_, cudaEventDisableTiming) != cudaSuccess) {
+            err = "mistral5: cannot create the router event";
             return false;
         }
         cache_layers_ = draft_ ? kExpertLayers : kMoeLayers;
@@ -624,6 +609,7 @@ public:
         ok = ok && A(R * kVocab, 4, logits_);
         ok = ok && A(R * (size_t) max_ctx_, 4, scores_);
         ok = ok && A(R * kSparseTopK, 4, idx_dev_);
+        ok = ok && A(R * kTopK, 4, router_ids_dev_);
         ok = ok && A(R, 4, pick_dev_);
         ok = ok && A(1, 4, pick_zero_);
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
@@ -637,9 +623,8 @@ public:
         ok = ok && A((size_t) kTopK * kBlobBytes, 1, expert_blobs_);
         ok = ok && A(R * kTopK, 4, expert_w_dev_);
         ok = ok && A(R * kTopK, sizeof(uint64_t), expert_ptrs_dev_);
-        ok = ok && pin(kExpertLayers * R * kTopK * sizeof(float), (void**) &host_ew_) &&
-             pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
-             pin(R * kExperts * sizeof(float), (void**) &host_router_) &&
+        ok = ok && pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
+             pin(R * kTopK * sizeof(int32_t), (void**) &router_ids_host_) &&
              pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
             ok = ok && A((size_t) max_ctx_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
@@ -1056,9 +1041,7 @@ private:
     bool run_routed_ffn(int layer, int row, const float* x, float* scratch_h, float* out) {
         const size_t base_slot = ((size_t) layer * kMaxRows + row) * kTopK;
         const size_t dev_off = (size_t) row * kTopK;
-        if (cudaMemcpyAsync(expert_w_dev_ + dev_off, host_ew_ + base_slot, (size_t) kTopK * sizeof(float),
-                            cudaMemcpyHostToDevice, stream_) != cudaSuccess ||
-            cudaMemcpyAsync(expert_ptrs_dev_ + dev_off, host_ptrs_ + base_slot, (size_t) kTopK * sizeof(uint64_t),
+        if (cudaMemcpyAsync(expert_ptrs_dev_ + dev_off, host_ptrs_ + base_slot, (size_t) kTopK * sizeof(uint64_t),
                             cudaMemcpyHostToDevice, stream_) != cudaSuccess)
             return false;
         kernels::mxfp4_expert_ffn((const uint8_t* const*) (expert_ptrs_dev_ + dev_off), kTopK, x, expert_w_dev_ + dev_off,
@@ -1126,14 +1109,14 @@ private:
         hk::bf16_proj(d.shared_w2, mtp_b_, mtp_shared_, kMoeHidden, kH, 1, stream_);
         rmsnorm_vec(mtp_x_, d.shortcut_norm, kH, kEps, mtp_routed_in_, stream_);
         hk::bf16_proj(d.gate, mtp_routed_in_, mtp_router_, kH, kExperts, 1, stream_);
-        if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
-        if (cudaMemcpy(host_router_, mtp_router_, (size_t) kExperts * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess)
+        router_topk(mtp_router_, d.router_bias, 1, kExperts, kTopK, router_ids_dev_, expert_w_dev_, stream_);
+        if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) kTopK * sizeof(int32_t), cudaMemcpyDeviceToHost,
+                            stream_) != cudaSuccess ||
+            cudaEventRecord(router_event_, stream_) != cudaSuccess)
             return false;
-        const size_t base_slot = ((size_t) kMtpLayer * kMaxRows + 0) * kTopK;
-        int32_t ids[kTopK];
-        route_top10(host_router_, d.router_bias_host.data(), ids, host_ew_ + base_slot);
-        if (!prepare_experts(kMtpLayer, ids, 0)) return false;
         hk::bf16_proj(d.down, mtp_routed_in_, mtp_latent_in_, kH, kMoeLatent, 1, stream_);
+        if (cudaEventSynchronize(router_event_) != cudaSuccess) return false;
+        if (!prepare_experts(kMtpLayer, router_ids_host_, 0)) return false;
         if (!run_routed_ffn(kMtpLayer, 0, mtp_latent_in_, mtp_expert_h_, mtp_expert_out_)) return false;
         rmsnorm_vec(mtp_expert_out_, d.rnorm, kMoeLatent, kEps, mtp_latent_, stream_);
         hk::bf16_proj(d.up, mtp_latent_, mtp_routed_up_, kMoeLatent, kH, 1, stream_);
@@ -1162,10 +1145,20 @@ private:
                 wide_read_rms(streams_ + (size_t) t * 3 * kH, b.attn_read, b.attn_norm, kH, kEps, norm_ + (size_t) t * kH,
                               stream_);
             const bool moe = b.ffn_kind == 2;
-            if (moe)
+            if (moe) {
                 for (int t = 0; t < T; ++t)
                     wide_read_rms(streams_ + (size_t) t * 3 * kH, b.shortcut_read, b.shortcut_norm, kH, kEps,
                                   shortcut_ + (size_t) t * kH, stream_);
+                // The routed branch depends only on the block-input shortcut: run its projections, router top-k
+                // and ids copy before the attention kernels, so the host wait lands while the GPU is in attention.
+                hk::bf16_proj(b.moe_down, shortcut_, moe_latent_in_, kH, kMoeLatent, T, stream_);
+                hk::bf16_proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, T, stream_);
+                router_topk(router_logits_, b.router_bias, T, kExperts, kTopK, router_ids_dev_, expert_w_dev_, stream_);
+                if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) T * kTopK * sizeof(int32_t),
+                                    cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
+                    cudaEventRecord(router_event_, stream_) != cudaSuccess)
+                    return false;
+            }
             if (b.mixer_kind == 0) {
                 const size_t state_off = ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
                 float* state = gdp_state_ + state_off;
@@ -1254,22 +1247,13 @@ private:
                     hk::bf16_proj(b.moe_shared_w1, ffn_in_, a_, kH, kMoeHidden, T, stream_);
                     clamped_relu2(a_, T * kMoeHidden, b_, stream_);
                     hk::bf16_proj(b.moe_shared_w2, b_, shared_out_, kMoeHidden, kH, T, stream_);
-                    hk::bf16_proj(b.moe_down, shortcut_, moe_latent_in_, kH, kMoeLatent, T, stream_);
-                    hk::bf16_proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, T, stream_);
                     const auto tr = std::chrono::steady_clock::now();
-                    if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
+                    if (cudaEventSynchronize(router_event_) != cudaSuccess) return false;
                     timing_router_sync_ms_ +=
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
-                    if (cudaMemcpy(host_router_, router_logits_, (size_t) T * kExperts * sizeof(float),
-                                   cudaMemcpyDeviceToHost) != cudaSuccess)
-                        return false;
-                    int32_t ids_all[kMaxRows * kTopK];
                     const int layer = b.moe_index;
                     for (int t = 0; t < T; ++t) {
-                        const size_t base_slot = ((size_t) layer * kMaxRows + t) * kTopK;
-                        route_top10(host_router_ + (size_t) t * kExperts, b.router_bias_host.data(), ids_all + (size_t) t * kTopK,
-                                    host_ew_ + base_slot);
-                        if (!prepare_experts(layer, ids_all + (size_t) t * kTopK, t)) return false;
+                        if (!prepare_experts(layer, router_ids_host_ + (size_t) t * kTopK, t)) return false;
                         if (!run_routed_ffn(layer, t, moe_latent_in_ + (size_t) t * kMoeLatent,
                                             expert_h_ + (size_t) t * kTopK * kMoeHidden,
                                             moe_latent_out_ + (size_t) t * kMoeLatent))
@@ -1316,6 +1300,9 @@ private:
     float* logits_ = nullptr;
     float* scores_ = nullptr;
     int32_t* idx_dev_ = nullptr;
+    int32_t* router_ids_dev_ = nullptr;
+    int32_t* router_ids_host_ = nullptr;
+    cudaEvent_t router_event_ = nullptr;
     int32_t* pick_dev_ = nullptr;
     int32_t* pick_zero_ = nullptr;
     float* gdp_state_ = nullptr;
@@ -1327,8 +1314,6 @@ private:
     uint16_t* ik_cache_ = nullptr;
     uint8_t* expert_blobs_ = nullptr;
     float* expert_w_dev_ = nullptr;
-    float* host_ew_ = nullptr;
-    float* host_router_ = nullptr;
     float* d_bias_ = nullptr;
     float* d_mask_ = nullptr;
     float* lp_buf_ = nullptr;

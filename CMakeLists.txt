@@ -149,7 +149,8 @@ endif()
 
 if(HALO_MODEL_MISTRAL5)
 add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mistral5/model.cpp
-  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/indexer.cu)
+  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/indexer.cu
+  src/models/mistral5/kernels/router.cu)
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
 target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels ${_gpu_runtime_target})
 if(BUILD_TESTING)
@@ -177,6 +178,11 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_indexer_test PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_indexer_test COMMAND mistral5_indexer_test)
   set_tests_properties(mistral5_indexer_test PROPERTIES TIMEOUT 120)
+  add_executable(mistral5_router_test tests/models/mistral5/router_test.cpp)
+  target_include_directories(mistral5_router_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
+  target_link_libraries(mistral5_router_test PRIVATE model_mistral5 ${_gpu_runtime_target})
+  halo_gpu_test(NAME mistral5_router_test COMMAND mistral5_router_test)
+  set_tests_properties(mistral5_router_test PROPERTIES TIMEOUT 60)
 endif()
 endif()
 

@@ -65,6 +65,12 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
 
+// Mistral MoE router: scores = sigmoid(logits), keys = scores + bias, top-k by key descending then index
+// ascending, weights = selected scores renormalised and multiplied by 3.16.  ids: [n_rows][k] int32,
+// weights: [n_rows][k] float (device).
+void router_topk(const float* logits, const float* bias, int n_rows, int n_expert, int k, int32_t* ids, float* weights,
+                 void* stream);
+
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 
