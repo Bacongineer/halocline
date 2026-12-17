@@ -128,6 +128,16 @@ def f32_tensor(shape, seed=0):
     return vals.astype("<f4").tobytes(), vals
 
 
+def qscale_tensor(shape, seed=0):
+    """F32 power-of-two block scales, as the real checkpoint stores in qscale_weight."""
+    n = 1
+    for d in shape:
+        n *= d
+    base = np.array([0.25, 0.5, 1.0, 0.125, 2.0], dtype=np.float32)
+    vals = np.resize(np.roll(base, seed), n).astype("<f4")
+    return vals.tobytes(), vals
+
+
 def expert_raw(prefix, expert, field_idx, shape):
     n = shape[0] * shape[1]
     ptag = {"layers.3": 5, "layers.5": 11, "mtp_layers.0": 17}[prefix]
@@ -178,7 +188,7 @@ class Fixture:
             add(shard, name, "BF16", shape, raw)
 
         def add_f32(shard, name, shape, seed=0):
-            raw, _ = f32_tensor(shape, seed)
+            raw, _ = (qscale_tensor(shape, seed) if name.endswith(".qscale_weight") else f32_tensor(shape, seed))
             add(shard, name, "F32", shape, raw)
 
         # Global tensors (shard 2, like the real checkpoint).
@@ -569,9 +579,139 @@ class Mistral5ConvertTest(unittest.TestCase):
         with self.assertRaisesRegex(M.ConvertError, "truncated|header covers"):
             M.Checkpoint(bad_dir)
 
-    def test_vision_flag_is_clear(self):
-        with self.assertRaisesRegex(M.ConvertError, "vision.*not implemented|not implemented.*vision"):
-            M.build_pack(str(self.ck_dir), str(self.t / "vis.halo"), vision=True)
+    def test_vision_pack_section_and_verify(self):
+        out = self.t / "vis.halo"
+        M.build_pack(str(self.ck_dir), str(out), chat_template=str(self.tpl), vision=True)
+        mf = ModelFile(str(out))
+        meta = json.loads(mf.read("meta"))
+        self.assertIn("vision/mmproj", mf.names())
+        self.assertTrue(mf.verify("vision/mmproj"))
+        vis = meta["vision"]
+        self.assertTrue(vis["packed"])
+        self.assertEqual(vis["section"], "vision/mmproj")
+        self.assertEqual(vis["projector"], "pixtral")
+        self.assertEqual(vis["tensor_count"], 5)
+        self.assertEqual(meta["gguf_kv"]["mistral5.vision.packed"], True)
+        # parse the GGUF header and check the tensor directory and data
+        off, size = mf.section("vision/mmproj")
+        head = mf.read("vision/mmproj")[:4096]
+        kv, tensors, data_off = M.parse_vision_gguf_head(head)
+        self.assertEqual(kv["general.architecture"], "clip")
+        self.assertEqual(kv["clip.projector_type"], "pixtral")
+        self.assertEqual(kv["clip.vision.patch_size"], 14)
+        self.assertEqual(kv["clip.vision.spatial_merge_size"], 2)
+        self.assertEqual(kv["clip.vision.block_count"], 30)
+        self.assertEqual(len(tensors), 5)
+        names = {t["name"] for t in tensors}
+        self.assertEqual(names, {n for n in self.fx.tensors if n.startswith(M.VISION_PREFIXES)})
+        for t in tensors:
+            src = self.fx.tensors[t["name"]]
+            shard, dtype, shape, raw = src
+            self.assertEqual((dtype, t["type_id"], t["shape"]), ("BF16", 30, list(reversed(shape))))
+            # meta offset is relative to the data area; data_off is where that area begins inside the section
+            ent = vis["tensors"][t["name"]]
+            self.assertEqual(ent["offset"], t["offset"])
+            self.assertEqual(ent["source_sha256"], hashlib.sha256(raw).hexdigest())
+            data = mf.read("vision/mmproj")
+            self.assertEqual(data[data_off + t["offset"]:data_off + t["offset"] + len(raw)], raw)
+        self.assertEqual(M.verify_pack(out, self.ck_dir, chat_template=str(self.tpl), verbose=False), [])
+        # corruption in the vision section is caught
+        bad = self.t / "vis-bad.halo"
+        shutil.copyfile(out, bad)
+        data = bytearray(bad.read_bytes())
+        data[off + size - 5] ^= 0x01
+        bad.write_bytes(bytes(data))
+        self.assertNotEqual(M.verify_pack(bad, self.ck_dir, verbose=False), [])
+
+    def test_mxfp8_trunk_quantization_and_verify(self):
+        out = self.t / "mx.halo"
+        M.build_pack(str(self.ck_dir), str(out), chat_template=str(self.tpl), trunk="mxfp8")
+        mf = ModelFile(str(out))
+        meta = json.loads(mf.read("meta"))
+        tr = meta["trunk"]
+        self.assertEqual((tr["format"], tr["group_size"], tr["code_type"], tr["scale_type"]),
+                         ("mxfp8_block32", 32, "F8_E4M3", "UE8M0"))
+        pairs = M.Plan(M.Checkpoint(self.ck_dir), trunk="mxfp8").mxfp8_pairs
+        self.assertGreater(len(pairs), 0)
+        self.assertEqual(tr["matrices"], len(pairs))
+        self.assertEqual(tr["packed_bytes"], sum(self.fx.tensors[w][2][0] * self.fx.tensors[w][2][1] * 33 // 32
+                                                 for w in pairs))
+        for wname, qt in pairs.items():
+            qname = qt.name
+            w = self.fx.tensors[wname]
+            q = self.fx.tensors[qname]
+            rows, cols = w[2]
+            ec = meta["tensors"][wname]
+            es = meta["tensors"][qname]
+            self.assertEqual((ec["type"], ec["type_id"], ec["bytes"], ec["format"]),
+                             ("F8_E4M3", 44, rows * cols, "mxfp8_block32"))
+            self.assertEqual((es["type"], es["type_id"], es["bytes"], es["format"]),
+                             ("I8", 24, rows * cols // 32, "mxfp8_block32_scales"))
+            codes, scales = M.quantize_mxfp8_block32(w[3], q[3], [rows, cols])
+            self.assertEqual(len(codes), rows * cols)
+            self.assertEqual(len(scales), rows * cols // 32)
+            gguf = mf.read("gguf")
+            self.assertEqual(gguf[ec["offset"]:ec["offset"] + len(codes)], codes)
+            self.assertEqual(gguf[es["offset"]:es["offset"] + len(scales)], scales)
+            # scales are the exponent bytes of the F32 qscale tensor
+            qbits = np.frombuffer(q[3], "<u4")
+            np.testing.assert_array_equal(np.frombuffer(scales, np.uint8), ((qbits >> 23) & 0xFF).astype(np.uint8))
+            # dequantized values stay close to the BF16 source (one E4M3 rounding of scale=1 blocks)
+            deq = M.dequantize_mxfp8_block32(codes, scales, [rows, cols])
+            src = (np.frombuffer(w[3], "<u2").astype(np.uint32) << 16).view(np.float32).reshape(rows, cols)
+            rel = np.abs(deq - src) / np.maximum(np.abs(src), 1e-6)
+            self.assertLess(float(np.mean(rel)), 0.15)
+        # the BF16 pack stays selectable and unchanged
+        self.assertEqual(M.verify_pack(out, self.ck_dir, chat_template=str(self.tpl), verbose=False), [])
+        bad_trunk = M.verify_pack(out, self.ck_dir, trunk="bf16", verbose=False)
+        self.assertTrue(any("expects" in b for b in bad_trunk), bad_trunk)
+        # corruption of codes and scales is caught
+        for label, name in (("codes", next(iter(pairs))), ("scales", next(iter(pairs.values())).name)):
+            bad = self.t / f"mx-bad-{label}.halo"
+            shutil.copyfile(out, bad)
+            data = bytearray(bad.read_bytes())
+            gguf_off, _ = mf.section("gguf")
+            ent = meta["tensors"][name]
+            data[gguf_off + ent["offset"] + 1] ^= 0x01
+            bad.write_bytes(bytes(data))
+            self.assertNotEqual(M.verify_pack(bad, self.ck_dir, verbose=False), [])
+
+    def test_mxfp8_and_vision_together(self):
+        out = self.t / "mxvis.halo"
+        M.build_pack(str(self.ck_dir), str(out), chat_template=str(self.tpl), vision=True, trunk="mxfp8")
+        self.assertEqual(M.verify_pack(out, self.ck_dir, chat_template=str(self.tpl), verbose=False), [])
+        mf = ModelFile(str(out))
+        meta = json.loads(mf.read("meta"))
+        self.assertTrue(meta["vision"]["packed"])
+        self.assertEqual(meta["trunk"]["format"], "mxfp8_block32")
+        self.assertIn("vision/mmproj", mf.names())
+
+    def test_mxfp8_formula_known_bytes(self):
+        # one block of 32 values, scale 1.0: E4M3 RNE values
+        vals = np.zeros(32, dtype=np.float32)
+        known = [(1.0, 0x38), (1.0625, 0x38), (1.1875, 0x3A), (-1.0, 0xB8), (448.0, 0x7E), (512.0, 0x7E),
+                 (-512.0, 0xFE), (0.015625, 0x08), (0.017578125, 0x09), (0.0, 0x00)]
+        for i, (v, _) in enumerate(known):
+            vals[i] = v
+        raw_w = (vals.view(np.uint32) >> 16).astype("<u2").tobytes()
+        q = np.array([1.0], dtype="<f4").tobytes()
+        codes, scales = M.quantize_mxfp8_block32(raw_w, q, [1, 32])
+        self.assertEqual(scales, bytes([127]))
+        for i, (v, want) in enumerate(known):
+            self.assertEqual(codes[i], want, v)
+        # a scale of 2^-13 gives E8M0 byte 114, and dividing by it multiplies the code value by 8192
+        vals2 = np.zeros(32, dtype=np.float32); vals2[0] = 0.0001220703125
+        raw_w2 = (vals2.view(np.uint32) >> 16).astype("<u2").tobytes()
+        q2 = np.array([0.0001220703125], dtype="<f4").tobytes()
+        codes2, scales2 = M.quantize_mxfp8_block32(raw_w2, q2, [1, 32])
+        self.assertEqual(scales2, bytes([114]))
+        self.assertEqual(codes2[0], 0x38)
+        deq = M.dequantize_mxfp8_block32(codes2, scales2, [1, 32])
+        self.assertEqual(float(deq[0, 0]), 0.0001220703125)
+        # non-power-of-two scales are refused
+        bad_q = np.array([1.5], dtype="<f4").tobytes()
+        with self.assertRaisesRegex(M.ConvertError, "power of two"):
+            M.quantize_mxfp8_block32(raw_w, bad_q, [1, 32])
 
     def test_out_exists_without_force(self):
         with self.assertRaisesRegex(M.ConvertError, "exists"):
