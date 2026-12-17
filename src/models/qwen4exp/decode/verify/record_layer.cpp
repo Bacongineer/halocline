@@ -144,7 +144,6 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     }
     if (ple_side && l == 0 && !ple_fork()) return false;   // after layer 0's middle: no mid chain before layer 1's join
     stamp(l, 16);
-    bool routed = false;   // the fused read ran the router too
     const bool sh_fork = !v_.prof_on_ && v_.sh_cs_ != nullptr && v_.ev_fork_ != nullptr &&
                          v_.ev_join_ != nullptr;
     cudaStream_t sh_stream = sh_fork ? (v_.sh_hi_ != nullptr ? v_.sh_hi_ : v_.sh_cs_) : cs;
@@ -163,21 +162,16 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         cudaStreamWaitEvent(sh_stream, v_.ev_fork_, 0);
         if (sh_read) cudaStreamWaitEvent(v_.sh_hi2_, v_.ev_fork_, 0);
     }
-    // the window's rows routed in 2 launches (one router GEMV reading the weight once, one top-10) instead of 2
-    // per token; every row's arithmetic is the single-token call's
-    if (routed) {
-    } else if (router_multi) {
+    // Batch both router shapes without changing either one's softmax or tie order.
+    if (router_multi) {
         try {
             PdlScope ps(pdl);   // after the hc read's last kernel (the fork adds no node on this stream)
             bf16_gemv_fp32_mmvf_multi(v_.mixed_, N, (const uint16_t*) w_router->data, v_.logits_, NE, N,
                                       NE, n, cs);
             native_router_top10_multi(v_.logits_, v_.ids_, v_.w_, n, cs);
         } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
-    } else
-    for (int t = 0; t < T; ++t) {
-        MoEBuffers mb = ss.moe;
-        mb.logits = v_.logits_ + t * NE; mb.ids = v_.ids_ + t * K; mb.weights = v_.w_ + t * K;
-        if (!moe_route(wt, g, l, K, mb, v_.mixed_ + t * N, cs, err, nullptr)) return false;
+    } else if (!moe_route_window(wt, g, l, K, ss.moe, xm, v_.logits_, v_.ids_, v_.w_, n, cs, err)) {
+        return false;
     }
     if (dm && (v_.route_prior_ > 0.0f || v_.route_tail_skip_ > 0) && n * (int) K <= kDmCap) {   // opt-in routing changes
         ResidentTabs held;
