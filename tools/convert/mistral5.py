@@ -1,18 +1,131 @@
-#!/usr/bin/env python3
-"""Convert the Mistral 5 Nano Preview safetensors checkpoint into a text-only .halo pack.
+"""Convert a Mistral 5 Nano checkpoint (4 consolidated safetensors shards) to a text-only .halo pack.
 
-    python3 tools/convert/mistral5.py --checkpoint DIR --out PACK.halo [--name NAME] [--force]
-    python3 tools/convert/mistral5.py --verify PACK.halo
+    python3 tools/convert/mistral5.py --checkpoint DIR --out PACK.halo [--name NAME] [--chat-template FILE]
+                                      [--vision] [--force] [--verify]
+    python3 tools/convert/mistral5.py --checkpoint DIR --verify PACK.halo [--chat-template FILE]
 
-The pack keeps every non-vision, non-expert tensor as stored (BF16/F32) in the `gguf` section,
-and the 28 MoE layers' plus the MTP layer's routed experts as MXFP4 blobs in `experts` in
-block order followed by the MTP layer:
+Only the Python standard library is used, so the converter runs on a machine without numpy (aphotic).
 
-    blob (3,342,336 bytes) = w1 codes (4096x384) | w1 scales (4096x24)
-                           | w2 codes (768x2048) | w2 scales (768x128)
+Sections written
+  meta            JSON: format/version, name, arch "mistral5", sources (shard paths, sizes, SHA-256; small files),
+                  params (copy of params.json), license (name, SPDX id, text), mtp (n_layers 1, depth 3, prefixes),
+                  experts_layout_version (1), experts (counts, bytes, source manifest digest), gguf_kv, tensors
+                  (type/type_id/shape/bytes/offset plus source shard, source offset and source_sha256 per tensor),
+                  gguf (section facts), tokenizer (mode, version, file hashes), layers (actual weight-layer map),
+                  vision (packed false; skipped count and bytes)
+  tokenizer/tekken.json   the checkpoint's raw tekken.json, byte for byte (authoritative tokenizer)
+  tokenizer/vocab.json    derived from token_bytes: GPT-2 byte-level keys for regular tokens (id 1000 + rank) and
+                          literal token_str keys for the special tokens (ids 0..999); collisions are refused
+  tokenizer/token_type.json   list of 262144 ints: 1 normal, 3 control (is_control true), 4 user-defined
+                          (special with is_control false, e.g. [THINK] id 34 and [/THINK] id 35)
+  tokenizer/tokenizer.json    mode metadata: model/pre "tekken", version "v15", pre_pattern from tekken.json config,
+                          special ids, image/model-settings blocks, note that no merges.txt exists (Tekken ranks are
+                          in tekken.json; no merges were invented)
+  tokenizer/chat_template.jinja   only when --chat-template FILE is given or mistral_common can generate the v15
+                          template from the checkpoint's tekken.json (optional)
+  gguf            every non-expert, non-vision tensor in the safetensors names and shape (GGUF order: dimension 0
+                  varies fastest, i.e. reversed safetensors shape), raw BF16/F32/F16 bytes as stored, each at a
+                  4096-byte boundary; meta.gguf_kv + meta.tensors are the virtual GGUF view the engine opens
+  experts         routed-expert blobs for the 28 MoE target layers in pattern order, then the MTP layer 0:
+                  layer ordinal 0..28, expert 0..511, each blob 3,342,336 bytes
+  experts.layout  JSON (version 1): per-layer offsets, source names, and the exact blob byte order
 
-The checkpoint's per-expert tensors are streamed into those blobs; nibble order and scales stay
-unchanged.  The vision tower is skipped (text-only pack; a later converter can add it).
+Expert blob layout (experts.layout, version 1)
+  blob_bytes = 3,342,336.  Within a layer, expert e starts at layer_offset + e * blob_bytes.
+  Byte order of each blob, copied verbatim from the source safetensors tensors:
+    offset        0  w1.weight        1,572,864  U8 [4096, 384]   w1 E2M1 codes, 4096 rows x 768 inputs, 2 values per
+                                                   byte (low nibble even input value, high nibble odd)
+    offset  1572864  w1.weight_scale     98,304  U8 [4096, 24]    w1 UE8M0 scales, one byte per 32 inputs
+    offset  1671168  w2.weight        1,572,864  U8 [768, 2048]   w2 E2M1 codes, 768 rows x 4096 inputs, 2 per byte
+    offset  3244032  w2.weight_scale     98,304  U8 [768, 128]    w2 UE8M0 scales, one byte per 32 inputs
+  Source names: layers.<weight_layer>.experts.<e>.{w1.weight,w1.weight_scale,w2.weight,w2.weight_scale} for the
+  28 target MoE layers, and mtp_layers.0.experts.<e>.{...} for the MTP layer (ordinal 28).  Each blob is the
+  concatenation of the four source tensors' row-major bytes in that order; source tensors are contiguous in the
+  checkpoint per expert (the converter also handles non-contiguous layouts by reading the four ranges).
+  Weight layer numbers of target MoE layers are 5,7,9,12,14,16,18,21,23,25,27,30,32,34,36,39,41,43,45,48,50,52,
+  54,57,59,61,64,66 (the MoE FFN of sublayer q lives in layers.q-1, the same layer as the preceding attention
+  sublayer; see the factual note in branches/halo-mistral/PLAN.md).  The MTP layer uses mtp_layers.0.*.
+  experts.layout JSON records version, section, format, n_layers 29, n_expert 512, blob_bytes, total_bytes,
+  expert_order, field_order, source_name_template, target_layers, mtp_layers, byte_order (four entries with
+  offsets, bytes, dtype U8, shapes, meanings), manifest_algorithm and layers (one entry per layer with ordinal,
+  kind target|mtp, layer, sublayer, experts_prefix, experts_count, offset, bytes, expert_offset_stride,
+  source_manifest_sha256).  source_manifest_sha256 is SHA-256 of "<source_name> <tensor_sha256>\\n" lines in
+  expert order 0..511 then field order w1.weight, w1.weight_scale, w2.weight, w2.weight_scale.
+
+GGUF metadata keys (meta.gguf_kv; all values are JSON scalars/arrays, arrays at most 64 items)
+  general.architecture "mistral5"
+  general.type "model"
+  general.name "Mistral-5-Nano-95B-A7B-Preview" (or --name)
+  general.license "other" (from README.md front matter when present)
+  general.license.name "mistral-5-ecosystem-open-weight-license"
+  general.license.link "LICENSE.md"
+  general.sampling.temp 1.0, general.sampling.top_p 1.0, general.sampling.min_p 0.005 (model card defaults)
+  mistral5.params_json          exact text of params.json
+  mistral5.block_count          len(hybrid_layer_pattern), 72 sublayers (not 72 transformer blocks)
+  mistral5.embedding_length     params.dim, 3072
+  mistral5.feed_forward_length  params.hidden_dim, 12288 (dense FFN)
+  mistral5.context_length       params.max_position_embeddings, 1048576
+  mistral5.vocab_size           params.vocab_size, 262144
+  mistral5.norm_epsilon         params.norm_eps, 1e-5
+  mistral5.hybrid_layer_pattern params.hybrid_layer_pattern (M GDP, * sparse MQA, E MoE, - dense FFN)
+  mistral5.position_encoding    "none" (no RoPE in GDP, sparse MQA or MTP)
+  mistral5.activation           "clamped_relu2"
+  mistral5.activation_tanh_clamp params.squared_relu_tanh_clamp_scale, 16.0
+  mistral5.unemb_logits_in_fp32 params.unemb_logits_in_fp32, true
+  mistral5.gdp_layer_indices        sublayer indices of M (32)
+  mistral5.sparse_mqa_layer_indices sublayer indices of * (8)
+  mistral5.moe_layer_indices        sublayer indices of E (28)
+  mistral5.moe_weight_layer_indices weight layer numbers of MoE FFN/experts, q-1 for E at q (28)
+  mistral5.dense_ffn_layer_indices  sublayer/weight layer indices of - (4)
+  mistral5.qscale.tensor_suffix ".qscale_weight"
+  mistral5.qscale.dtype "F32" (the 112 qscale_weight tensors are F32 [out, in/32] in the gguf section)
+  mistral5.quantization.weight_format/act_format "fp8_e4m3", weight_scheme/act_scheme "block",
+                            block_size_in 32, block_size_out 1, dynamic_act true, ue8m0_qscales true (from
+                            params.quantization; each key present only when params has it)
+  mistral5.gdp.qk_head_count, v_head_count, qk_head_dim, v_head_dim, conv_kernel_size, num_householder,
+                            decay_activation, decay_lower_bound ("none" when null), output_gate (params.gdp)
+  mistral5.attention.head_count params.n_heads (16), head_count_kv params.n_kv_heads (1), head_dim params.head_dim
+                            (256, sparse MQA)
+  mistral5.dsa.top_k params.dsa.topk (2048), n_heads (4), head_dim (128), rope_head_dim (0), norm_epsilon (1e-6),
+                            fp8_indexer true, fp8_kv_cache true (params.dsa)
+  mistral5.moe.expert_count params.moe.num_experts (512)
+  mistral5.moe.expert_used_count params.moe.num_experts_per_tok (10)
+  mistral5.moe.shared_expert_count params.moe.num_shared_experts (1)
+  mistral5.moe.expert_feed_forward_length params.moe.expert_hidden_dim (4096)
+  mistral5.moe.expert_latent_dim params.moe.expert_latent_dim (768)
+  mistral5.moe.routed_scale params.moe.routed_scale (3.16)
+  mistral5.moe.router_score "sigmoid"
+  mistral5.moe.router_renorm params.moe.renorm_strategy lowercased ("normalized_sigmoid")
+  mistral5.moe.router_bias_space params.moe.router_bias_space ("score")
+  mistral5.moe.shortcut_pos1 params.moe.shortcut_moe_pos1 (true)
+  mistral5.moe.latent_rms_norm params.moe.expert_latent_rms_norm (true)
+  mistral5.moe.expert_format "mxfp4_e2m1_ue8m0"
+  mistral5.moe.expert_blob_bytes 3342336
+  mistral5.moe.expert_layer_count 29
+  mistral5.moe.expert_layers_section "experts.layout"
+  mistral5.moe.experts_layout_version 1
+  mistral5.mtp.n_layers params.mtp.n_layers (1), mistral5.mtp.depth params.mtp.depth (3)
+  mistral5.mtp.is_moe, shortcut_moe, norm_strategy, target_activation_layers (params.mtp)
+  mistral5.mtp.layer_prefix "mtp_layers.0", mistral5.mtp.linear_tensor "mtp_linear.weight"
+  mistral5.mtp.experts_prefix "mtp_layers.0.experts", mistral5.mtp.experts_ordinal 28
+  mistral5.mtp.dsa.* same keys as mistral5.dsa.* from params.mtp.dsa when present
+  mistral5.wide_residual.num_streams (3), wide_embedding (false), write_init_scale (0.01),
+                            retention_init (0.999), max_forget (0.1) (params.residual.wide_residual)
+  mistral5.vision.present true, mistral5.vision.packed false when params has vision_encoder
+  tokenizer.ggml.model "tekken", tokenizer.ggml.version "v15", tokenizer.ggml.vocab_size 262144,
+                            tokenizer.ggml.pretokenizer "tekken", tokenizer.ggml.n_special_tokens 1000,
+                            tokenizer.ggml.{unk,bos,eos,padding,image,image_break,image_end}_token_id when the
+                            named special token exists, tokenizer.chat_template when a template was written
+  Vision tensors (prefixes vision_encoder., patch_merger., pre_mm_projector_norm., vision_language_adapter.) are
+  skipped in this text-only pack; --vision is a placeholder flag and fails until vision packing is implemented.
+
+Shape convention: meta.tensors[name].shape is GGUF order (dimension 0 fastest, reversed from safetensors).
+Tensor names are exactly the safetensors names.  tensor[source_sha256] is the SHA-256 of the source tensor bytes.
+
+Verification: --verify PACK re-reads the checkpoint and pack and checks every tensor's bytes against its
+safetensors source, every expert blob against its four source tensors, the experts.layout JSON and manifests,
+tokenizer files, meta fields and source SHA-256 values.  Run `python3 tools/model_file.py verify PACK` for the
+section table hashes.
 """
 from __future__ import annotations
 
@@ -20,7 +133,6 @@ import argparse
 import base64
 import hashlib
 import json
-import mmap
 import os
 import re
 import struct
@@ -29,56 +141,534 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-from model_file import ModelWriter, ModelFile  # noqa: E402
+from model_file import ModelFile, ModelWriter, Stream, TENSOR_ALIGN  # noqa: E402
 
-PATTERN = "M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-"
-BLOB_BYTES = 3342336
-N_EXPERT = 512
-VISION_PREFIXES = ("vision_encoder.", "vision_language_adapter.", "patch_merger.", "pre_mm_projector_norm.",
-                   "image_tokens_fake_quantizer")
-EXPERT_RE = re.compile(r"^(layers\.(\d+)|mtp_layers\.0)\.experts\.(\d+)\.(w1\.weight|w1\.weight_scale|w2\.weight|w2\.weight_scale)$")
-GGML = {"BF16": 30, "F32": 0, "F16": 1, "U8": 24}
+ARCH = "mistral5"
+DEFAULT_NAME = "Mistral-5-Nano-95B-A7B-Preview"
+LAYOUT_VERSION = 1
+EXPERT_FIELDS = ("w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale")
+VISION_PREFIXES = ("vision_encoder.", "patch_merger.", "pre_mm_projector_norm.", "vision_language_adapter.")
+EXPERT_NAME_RE = re.compile(r"^(.+)\.experts\.(\d+)\.(w1|w2)\.(weight|weight_scale)$")
+COPY_CHUNK = 8 << 20
+SAFETENSORS_ITEMSIZE = {"BF16": 2, "F16": 2, "F32": 4, "F64": 8, "U8": 1, "I8": 1, "I16": 2, "I32": 4, "I64": 8}
+GGUF_TRUNK_TYPES = {"BF16": ("BF16", 30), "F32": ("F32", 0), "F16": ("F16", 1)}
+DEFAULT_LICENSE_NAME = "Mistral 5 Ecosystem Open-Weight License"
+DEFAULT_LICENSE_KEY = "mistral-5-ecosystem-open-weight-license"
 
 
-def die(msg: str) -> None:
+class ConvertError(Exception):
+    """An input that cannot be converted; the message says why."""
+
+
+def die(msg: str):
     raise SystemExit(f"mistral5: {msg}")
 
 
-def moe_blocks() -> list[int]:
-    """Sublayer indices of the 28 MoE blocks, in block order."""
-    out = []
-    i = 0
-    while i < len(PATTERN):
-        mix = PATTERN[i]
-        if mix not in "M*":
-            die(f"bad pattern at {i}")
-        if i + 1 < len(PATTERN) and PATTERN[i + 1] == "E":
-            out.append(i)
-        i += 2 if i + 1 < len(PATTERN) and PATTERN[i + 1] in "-E" else 1
-    if len(out) != 28:
-        die(f"pattern yields {len(out)} MoE layers, expected 28")
-    return out
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path, chunk: int = COPY_CHUNK) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(chunk)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+class FilePool:
+    """Open file descriptors kept for pread; closes them all on exit."""
+
+    def __init__(self):
+        self.fds: dict[str, int] = {}
+
+    def fd(self, path: str) -> int:
+        fd = self.fds.get(path)
+        if fd is None:
+            fd = os.open(path, os.O_RDONLY)
+            self.fds[path] = fd
+        return fd
+
+    def read(self, path: str, off: int, size: int) -> bytes:
+        fd = self.fd(str(path))
+        parts, left, pos = [], size, off
+        while left > 0:
+            b = os.pread(fd, min(COPY_CHUNK, left), pos)
+            if not b:
+                raise ConvertError(f"{path}: short read at {pos} ({left} bytes left)")
+            parts.append(b)
+            pos += len(b)
+            left -= len(b)
+        return parts[0] if len(parts) == 1 else b"".join(parts)
+
+    def chunks(self, path: str, off: int, size: int):
+        fd = self.fd(str(path))
+        left, pos = size, off
+        while left > 0:
+            b = os.pread(fd, min(COPY_CHUNK, left), pos)
+            if not b:
+                raise ConvertError(f"{path}: short read at {pos} ({left} bytes left)")
+            yield b
+            pos += len(b)
+            left -= len(b)
+
+    def close(self) -> None:
+        for fd in self.fds.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.fds.clear()
 
 
 def read_safetensors_header(path: Path):
-    with path.open("rb") as f:
-        n = struct.unpack("<Q", f.read(8))[0]
-        if n > (64 << 20):
-            die(f"{path}: implausible safetensors header size {n}")
-        hdr = json.loads(f.read(n).decode("utf-8"))
-    data_start = 8 + n
-    out = {}
-    for name, v in hdr.items():
-        if name == "__metadata__":
+    """(header dict, data start offset) with dtype/shape/offset/size checks."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        raw = f.read(8)
+        if len(raw) < 8:
+            raise ConvertError(f"{path.name}: too short for a safetensors header")
+        (n,) = struct.unpack("<Q", raw)
+        if 8 + n > size:
+            raise ConvertError(f"{path.name}: truncated, the header alone is {n} bytes")
+        try:
+            head = json.loads(f.read(n))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise ConvertError(f"{path.name}: bad safetensors header: {e}") from None
+    if not isinstance(head, dict):
+        raise ConvertError(f"{path.name}: safetensors header is not an object")
+    base, end = 8 + n, 0
+    for k, v in head.items():
+        if k == "__metadata__":
             continue
-        begin, end = v["data_offsets"]
-        out[name] = (v["dtype"], [int(x) for x in v["shape"]], data_start + begin, end - begin)
+        if not isinstance(v, dict) or "dtype" not in v or "shape" not in v or "data_offsets" not in v:
+            raise ConvertError(f"{path.name}: malformed header entry {k}")
+        dtype, shape, offs = v["dtype"], list(v["shape"]), v["data_offsets"]
+        if dtype not in SAFETENSORS_ITEMSIZE:
+            raise ConvertError(f"{path.name}: {k} has unsupported dtype {dtype!r}")
+        if len(offs) != 2 or not (0 <= offs[0] <= offs[1]) or any(not isinstance(d, int) or d < 0 for d in shape):
+            raise ConvertError(f"{path.name}: {k} has bad offsets/shape")
+        count = 1
+        for d in shape:
+            count *= d
+        if offs[1] - offs[0] != count * SAFETENSORS_ITEMSIZE[dtype]:
+            raise ConvertError(f"{path.name}: {k} is {offs[1] - offs[0]} bytes, expected "
+                               f"{count * SAFETENSORS_ITEMSIZE[dtype]} for {dtype} {shape}")
+        end = max(end, offs[1])
+    if base + end != size:
+        raise ConvertError(f"{path.name}: {size} bytes, the safetensors header covers {base + end} (truncated or "
+                           "not a complete file)")
+    return head, base
+
+
+class Tensor:
+    __slots__ = ("name", "shard", "shard_idx", "path", "offset", "size", "dtype", "shape")
+
+    def __init__(self, name, shard, shard_idx, path, offset, size, dtype, shape):
+        self.name, self.shard, self.shard_idx, self.path = name, shard, shard_idx, path
+        self.offset, self.size, self.dtype, self.shape = offset, size, dtype, list(shape)
+
+    def shape_gguf(self):
+        return list(reversed(self.shape))
+
+
+class Checkpoint:
+    """A Mistral 5 consolidated safetensors checkpoint directory: all 4 shards, index, params, tekken, license."""
+
+    def __init__(self, directory):
+        self.dir = Path(directory)
+        if not self.dir.is_dir():
+            raise ConvertError(f"{self.dir} is not a directory")
+        index_path = self.dir / "consolidated.safetensors.index.json"
+        if not index_path.is_file():
+            raise ConvertError(f"{index_path} not found")
+        self.index = json.loads(index_path.read_text(encoding="utf-8"))
+        wm = self.index.get("weight_map")
+        if not isinstance(wm, dict) or not wm:
+            raise ConvertError(f"{index_path}: no weight_map")
+        self.shard_names = sorted(set(wm.values()))
+        self.shard_idx = {s: i for i, s in enumerate(self.shard_names)}
+        self.shards: dict[str, dict] = {}
+        self.tensors: dict[str, Tensor] = {}
+        for sh in self.shard_names:
+            p = self.dir / sh
+            if not p.is_file():
+                raise ConvertError(f"missing safetensors shard: {p}")
+            head, base = read_safetensors_header(p)
+            names = [k for k in head if k != "__metadata__"]
+            indexed = {k for k, v in wm.items() if v == sh}
+            if set(names) != indexed:
+                missing = sorted(indexed - set(names))
+                extra = sorted(set(names) - indexed)
+                raise ConvertError(f"{sh}: header and index disagree ({len(missing)} indexed but absent, "
+                                   f"{len(extra)} present but not indexed)"
+                                   + (f": {missing[:3]}" if missing else "") + (f": {extra[:3]}" if extra else ""))
+            size = p.stat().st_size
+            self.shards[sh] = {"path": p, "size": size, "data_start": base,
+                               "tensor_count": len(names)}
+            for k in sorted(names, key=lambda n: head[n]["data_offsets"][0]):
+                v = head[k]
+                a, b = v["data_offsets"]
+                if k in self.tensors:
+                    raise ConvertError(f"duplicate tensor {k} in {sh} and {self.tensors[k].shard}")
+                self.tensors[k] = Tensor(k, sh, self.shard_idx[sh], p, base + a, b - a, v["dtype"], v["shape"])
+        if set(wm) != set(self.tensors):
+            missing = sorted(set(wm) - set(self.tensors))
+            raise ConvertError(f"index lists {len(missing)} tensors missing from the shards: {missing[:3]}")
+        total = sum(t.size for t in self.tensors.values())
+        declared = (self.index.get("metadata") or {}).get("total_size")
+        if declared is not None and int(declared) != total:
+            raise ConvertError(f"index metadata.total_size is {declared}, the shard headers hold {total} bytes "
+                               "(download incomplete or index mismatch)")
+        self.total_bytes = total
+        params_path = self.dir / "params.json"
+        if not params_path.is_file():
+            raise ConvertError(f"{params_path} not found")
+        self.params_text = params_path.read_text(encoding="utf-8")
+        self.params = json.loads(self.params_text)
+        self.tekken_path = self.dir / "tekken.json"
+        if not self.tekken_path.is_file():
+            raise ConvertError(f"{self.tekken_path} not found")
+        self.license_path = self.dir / "LICENSE.md"
+        self.readme_path = self.dir / "README.md"
+        self.license_name = DEFAULT_LICENSE_NAME
+        self.license_key = DEFAULT_LICENSE_KEY
+        self.license_spdx = "other"
+        if self.license_path.is_file():
+            text = self.license_path.read_text(encoding="utf-8", errors="replace")
+            for line in text.splitlines():
+                if line.startswith("# "):
+                    self.license_name = line[2:].strip()
+                    break
+        if self.readme_path.is_file():
+            card = front_matter(self.readme_path)
+            self.license_spdx = str(card.get("license") or self.license_spdx)
+            self.license_key = str(card.get("license_name") or self.license_key)
+
+    def aux_files(self) -> list[tuple[str, Path]]:
+        out = [("params", self.dir / "params.json"), ("tekken", self.tekken_path),
+               ("index", self.dir / "consolidated.safetensors.index.json")]
+        if self.license_path.is_file():
+            out.append(("license", self.license_path))
+        if self.readme_path.is_file():
+            out.append(("readme", self.readme_path))
+        return out
+
+    def shard_hashes(self, verbose=True) -> dict[str, str]:
+        out = {}
+        for sh in self.shard_names:
+            t = time.time()
+            h = sha256_file(self.shards[sh]["path"])
+            out[sh] = h
+            if verbose:
+                print(f"  {sh}: {self.shards[sh]['size']:,} bytes sha256 {h} ({time.time() - t:.1f} s)", flush=True)
+        return out
+
+
+def front_matter(readme: Path) -> dict:
+    out, key = {}, None
+    lines = readme.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return out
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith("- ") and key:
+            cur = out.get(key)
+            if not isinstance(cur, list):
+                cur = [] if cur is None else [cur]
+                out[key] = cur
+            cur.append(line[2:].strip())
+        elif ":" in line:
+            k, v = (s.strip() for s in line.split(":", 1))
+            key = k
+            if v:
+                out[k] = v
     return out
 
 
-def byte_to_unicode() -> dict[int, str]:
+def need(obj, key, where):
+    if not isinstance(obj, dict) or key not in obj or obj[key] is None:
+        raise ConvertError(f"{where} is missing {key}")
+    return obj[key]
+
+
+class Geometry:
+    """Model geometry and the actual weight-layer layout of the checkpoint."""
+
+    def __init__(self, params):
+        p = params
+        self.pattern = need(p, "hybrid_layer_pattern", "params.json")
+        if not isinstance(self.pattern, str) or not self.pattern:
+            raise ConvertError("params.json hybrid_layer_pattern is not a non-empty string")
+        bad = sorted(set(self.pattern) - set("M*E-"))
+        if bad:
+            raise ConvertError(f"params.json hybrid_layer_pattern has unknown symbols {bad}")
+        if "n_layers" in p and int(p["n_layers"]) != len(self.pattern):
+            raise ConvertError(f"params.json n_layers {p['n_layers']} != pattern length {len(self.pattern)}")
+        self.kinds = {"M": "gdp", "*": "sparse_mqa", "E": "moe", "-": "dense_ffn"}
+        self.gdp = [i for i, c in enumerate(self.pattern) if c == "M"]
+        self.sparse = [i for i, c in enumerate(self.pattern) if c == "*"]
+        self.moe_sublayers = [i for i, c in enumerate(self.pattern) if c == "E"]
+        self.dense = [i for i, c in enumerate(self.pattern) if c == "-"]
+        for q in self.moe_sublayers:
+            if q == 0 or self.pattern[q - 1] not in "M*":
+                raise ConvertError(f"pattern: E sublayer {q} is not preceded by M or *")
+        # Weight naming observed in the checkpoint: attention at sublayer p is layers.p; MoE FFN at sublayer q
+        # is stored in layers.q-1 (the same layer as the preceding attention); dense FFN at q is layers.q.
+        self.moe_weight_layers = [q - 1 for q in self.moe_sublayers]
+        self.dense_weight_layers = list(self.dense)
+        self.sublayer_weight_layer = []
+        for i, c in enumerate(self.pattern):
+            if c in "M*":
+                self.sublayer_weight_layer.append(i)
+            elif c == "E":
+                self.sublayer_weight_layer.append(i - 1)
+            else:
+                self.sublayer_weight_layer.append(i)
+        moe = need(p, "moe", "params.json")
+        self.n_expert = int(need(moe, "num_experts", "params.moe"))
+        self.hidden = int(need(moe, "expert_hidden_dim", "params.moe"))
+        self.latent = int(need(moe, "expert_latent_dim", "params.moe"))
+        if self.n_expert <= 0 or self.hidden <= 0 or self.latent <= 0:
+            raise ConvertError("params.moe expert count/dimensions must be positive")
+        if self.latent % 32 or self.hidden % 32:
+            raise ConvertError(f"params.moe latent {self.latent} and hidden {self.hidden} must be multiples of 32")
+        self.expert_shapes = {
+            "w1.weight": [self.hidden, self.latent // 2],
+            "w1.weight_scale": [self.hidden, self.latent // 32],
+            "w2.weight": [self.latent, self.hidden // 2],
+            "w2.weight_scale": [self.latent, self.hidden // 32],
+        }
+        self.field_bytes = [self.expert_shapes[f][0] * self.expert_shapes[f][1] for f in EXPERT_FIELDS]
+        self.blob_bytes = sum(self.field_bytes)
+        self.mtp = p.get("mtp") if isinstance(p.get("mtp"), dict) else {}
+        self.mtp_n_layers = int(self.mtp.get("n_layers") or 0)
+        self.mtp_is_moe = bool(self.mtp.get("is_moe"))
+        if self.mtp_n_layers < 0:
+            raise ConvertError("params.mtp.n_layers is negative")
+        self.expert_layers = []
+        for q, wl in zip(self.moe_sublayers, self.moe_weight_layers):
+            self.expert_layers.append({
+                "ordinal": len(self.expert_layers), "kind": "target", "layer": wl, "sublayer": q,
+                "prefix": f"layers.{wl}.experts", "source_name_template": "layers.{layer}.experts.{expert}.{field}",
+                "template_layer": wl,
+            })
+        if self.mtp_n_layers:
+            if self.mtp_is_moe:
+                for m in range(self.mtp_n_layers):
+                    self.expert_layers.append({
+                        "ordinal": len(self.expert_layers), "kind": "mtp", "layer": m, "sublayer": None,
+                        "prefix": f"mtp_layers.{m}.experts",
+                        "source_name_template": "mtp_layers.{layer}.experts.{expert}.{field}",
+                        "template_layer": m,
+                    })
+        self.n_expert_layers = len(self.expert_layers)
+
+    def weight_layer_map(self) -> list[dict]:
+        """One entry per non-empty weight layer N (0..len(pattern)-1) and the sublayers stored under it."""
+        out = []
+        L = len(self.pattern)
+        for n in range(L):
+            c = self.pattern[n]
+            entry = {"layer": n, "attention": None, "ffn": None}
+            if c in "M*":
+                entry["attention"] = {
+                    "sublayer": n, "kind": self.kinds[c], "prefix": f"layers.{n}.attention",
+                    "indexer": c == "*",
+                }
+            if n + 1 < L and self.pattern[n + 1] == "E":
+                entry["ffn"] = {"sublayer": n + 1, "kind": "moe", "prefix": f"layers.{n}",
+                                "experts_prefix": f"layers.{n}.experts"}
+            if c == "-":
+                entry["ffn"] = {"sublayer": n, "kind": "dense_ffn", "prefix": f"layers.{n}.ffn.ffn"}
+            if entry["attention"] or entry["ffn"]:
+                out.append(entry)
+        return out
+
+
+class Plan:
+    """Validated conversion plan: expert layer/tensor map, gguf tensors, vision tensors and layout skeleton."""
+
+    def __init__(self, ck: Checkpoint):
+        self.ck = ck
+        self.geom = Geometry(ck.params)
+        g = self.geom
+        expected = {spec["prefix"]: spec for spec in g.expert_layers}
+        seen_expert_names = set()
+        expert_tensors: dict[str, list[list[Tensor | None]]] = {
+            spec["prefix"]: [[None] * len(EXPERT_FIELDS) for _ in range(g.n_expert)]
+            for spec in g.expert_layers
+        }
+        for name, t in ck.tensors.items():
+            if ".experts." not in name:
+                continue
+            m = EXPERT_NAME_RE.fullmatch(name)
+            if not m:
+                raise ConvertError(f"unexpected expert tensor name: {name}")
+            prefix, _sep, rest = name.partition(".experts.")
+            key = prefix + ".experts"
+            e_s, _dot, field = rest.partition(".")
+            if key not in expected:
+                raise ConvertError(f"unexpected expert layer prefix {key} in {name}")
+            e = int(e_s)
+            if e < 0 or e >= g.n_expert:
+                raise ConvertError(f"{name}: expert index {e} out of range 0..{g.n_expert - 1}")
+            if field not in EXPERT_FIELDS:
+                raise ConvertError(f"{name}: unknown expert field {field!r}")
+            if t.dtype != "U8":
+                raise ConvertError(f"{name}: dtype {t.dtype}, expected U8")
+            want_shape = g.expert_shapes[field]
+            if t.shape != want_shape:
+                raise ConvertError(f"{name}: shape {t.shape}, expected {want_shape} from params.moe")
+            j = EXPERT_FIELDS.index(field)
+            if expert_tensors[key][e][j] is not None:
+                raise ConvertError(f"duplicate expert tensor {name}")
+            expert_tensors[key][e][j] = t
+            seen_expert_names.add(name)
+        for spec in g.expert_layers:
+            p = spec["prefix"]
+            spec["experts"] = []
+            for e in range(g.n_expert):
+                ts = expert_tensors[p][e]
+                missing = [f for f, t in zip(EXPERT_FIELDS, ts) if t is None]
+                if missing:
+                    raise ConvertError(f"missing {len(missing)} expert tensors for {p}.{e}: {missing[:2]}")
+                contiguous = all(ts[j].shard == ts[0].shard and
+                                 ts[j].offset == ts[0].offset + sum(ts[k].size for k in range(j))
+                                 for j in range(len(ts)))
+                spec["experts"].append(ts)
+                spec.setdefault("contiguous", []).append(contiguous)
+        self.expert_tensors = expert_tensors
+        self.expert_names = seen_expert_names
+
+        self.gguf_tensors: list[Tensor] = []
+        self.vision_tensors: list[Tensor] = []
+        for name, t in ck.tensors.items():
+            if name in seen_expert_names:
+                continue
+            if name.startswith(VISION_PREFIXES):
+                self.vision_tensors.append(t)
+            else:
+                if t.dtype not in GGUF_TRUNK_TYPES:
+                    raise ConvertError(f"{name}: dtype {t.dtype} has no plain GGUF type (BF16/F32/F16 only)")
+                if not (1 <= len(t.shape) <= 4):
+                    raise ConvertError(f"{name}: shape {t.shape} has {len(t.shape)} dimensions (GGUF allows 1..4)")
+                self.gguf_tensors.append(t)
+        self.gguf_tensors.sort(key=lambda t: (t.shard_idx, t.offset))
+        self.total_gguf_bytes = sum(t.size for t in self.gguf_tensors)
+        self.vision_bytes = sum(t.size for t in self.vision_tensors)
+
+        g = self.geom
+        total = g.n_expert_layers * g.n_expert * g.blob_bytes
+        order_meaning = {
+            "w1.weight": (f"w1 E2M1 codes: {g.hidden} output rows x {g.latent} inputs, 2 values per byte along the "
+                          f"input column (even input value in the low nibble, odd in the high nibble), row-major as "
+                          f"stored in the source safetensors tensor"),
+            "w1.weight_scale": (f"w1 UE8M0 scales: {g.hidden} rows x {g.latent // 32} blocks of 32 inputs, one byte "
+                                f"per block, row-major as stored"),
+            "w2.weight": (f"w2 E2M1 codes: {g.latent} output rows x {g.hidden} inputs, 2 values per byte along the "
+                          f"input column (low nibble even input value), row-major as stored"),
+            "w2.weight_scale": (f"w2 UE8M0 scales: {g.latent} rows x {g.hidden // 32} blocks of 32 inputs, one byte "
+                                f"per block, row-major as stored"),
+        }
+        byte_order, off = [], 0
+        for i, (field, size) in enumerate(zip(EXPERT_FIELDS, g.field_bytes)):
+            shape = g.expert_shapes[field]
+            byte_order.append({
+                "index": i, "field": field, "offset": off, "bytes": size, "dtype": "U8",
+                "shape": shape, "rows": shape[0], "row_bytes": shape[1], "meaning": order_meaning[field],
+            })
+            off += size
+        self.byte_order = byte_order
+        self.layout = {
+            "version": LAYOUT_VERSION,
+            "section": "experts",
+            "format": "mxfp4_e2m1_ue8m0_expert_blob",
+            "n_layers": g.n_expert_layers,
+            "n_expert": g.n_expert,
+            "blob_bytes": g.blob_bytes,
+            "total_bytes": total,
+            "expert_order": "layer ordinal ascending (28 target MoE layers in pattern order, then MTP layers), "
+                            "expert 0..n_expert-1 within each layer",
+            "field_order": "each expert blob is the concatenation of the four source tensors' row-major bytes in "
+                           "the byte_order list",
+            "source_name_template": {
+                "target": "layers.{layer}.experts.{expert}.{field}",
+                "mtp": "mtp_layers.{layer}.experts.{expert}.{field}",
+            },
+            "target_layers": [s["layer"] for s in g.expert_layers if s["kind"] == "target"],
+            "mtp_layers": [s["layer"] for s in g.expert_layers if s["kind"] == "mtp"],
+            "byte_order": byte_order,
+            "manifest_algorithm": "sha256 over '<source_name> <tensor_sha256>\\n' lines in expert order "
+                                  "0..n_expert-1 then field order " + ", ".join(EXPERT_FIELDS),
+            "layers": [],
+        }
+        for spec in g.expert_layers:
+            layer_bytes = g.n_expert * g.blob_bytes
+            entry = {
+                "ordinal": spec["ordinal"], "kind": spec["kind"], "layer": spec["layer"],
+                "sublayer": spec["sublayer"], "experts_prefix": spec["prefix"],
+                "experts_count": g.n_expert,
+                "offset": spec["ordinal"] * layer_bytes, "bytes": layer_bytes,
+                "expert_offset_stride": g.blob_bytes,
+                "source_manifest_sha256": None,
+            }
+            spec["layout_entry"] = entry
+            self.layout["layers"].append(entry)
+        self.expert_total_bytes = total
+
+
+def parse_tekken(ck: Checkpoint) -> dict:
+    """The checkpoint's tekken.json validated; returns the small summary the metadata and tokenizer files use."""
+    try:
+        raw = json.loads(ck.tekken_path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ConvertError(f"tekken.json: {e}") from None
+    if not isinstance(raw, dict):
+        raise ConvertError("tekken.json is not a JSON object")
+    cfg = raw.get("config")
+    if not isinstance(cfg, dict):
+        raise ConvertError("tekken.json has no config object")
+    version = str(cfg.get("version") or "")
+    if version != "v15":
+        raise ConvertError(f"tekken.json version {version!r}, this converter expects v15")
+    specials = raw.get("special_tokens")
+    vocab = raw.get("vocab")
+    if not isinstance(specials, list) or not specials or not isinstance(vocab, list) or not vocab:
+        raise ConvertError("tekken.json lacks special_tokens or vocab")
+    n_special = int(cfg.get("default_num_special_tokens") or len(specials))
+    if len(specials) != n_special:
+        raise ConvertError(f"tekken.json has {len(specials)} special_tokens, config says {n_special}")
+    total = n_special + len(vocab)
+    for key in ("num_vocab_tokens", "default_vocab_size"):
+        if cfg.get(key) is not None and int(cfg[key]) != total:
+            raise ConvertError(f"tekken.json config.{key} is {cfg[key]}, but {n_special} specials + {len(vocab)} "
+                               f"vocab = {total}")
+    specials_sorted = sorted(specials, key=lambda s: int(s["rank"]))
+    if [int(s["rank"]) for s in specials_sorted] != list(range(n_special)):
+        raise ConvertError(f"tekken.json special ranks are not 0..{n_special - 1}")
+    vocab_sorted = sorted(vocab, key=lambda v: int(v["rank"]))
+    if [int(v["rank"]) for v in vocab_sorted] != list(range(len(vocab))):
+        raise ConvertError(f"tekken.json vocab ranks are not 0..{len(vocab) - 1}")
+    total = n_special + len(vocab)
+    if "vocab_size" in ck.params and int(ck.params["vocab_size"]) != total:
+        raise ConvertError(f"params.json vocab_size {ck.params['vocab_size']} != tekken.json vocabulary {total}")
+    special_ids = {s["token_str"]: int(s["rank"]) for s in specials_sorted}
+    if len(special_ids) != len(specials_sorted):
+        raise ConvertError("tekken.json has duplicate special token strings")
+    return {
+        "version": version, "config": cfg, "special_tokens": specials_sorted, "vocab": vocab_sorted,
+        "n_special": n_special, "total": total, "special_ids": special_ids, "raw": raw,
+    }
+
+
+def bytes_to_unicode() -> dict[int, str]:
+    """GPT-2 byte encoder, the same mapping as tools/tokenizer.py."""
     bs = list(range(0x21, 0x7F)) + list(range(0xA1, 0xAD)) + list(range(0xAE, 0x100))
     cs = bs[:]
     n = 0
@@ -90,272 +680,818 @@ def byte_to_unicode() -> dict[int, str]:
     return dict(zip(bs, (chr(c) for c in cs)))
 
 
-def build_tokenizer_sections(ckpt: Path, out_dir: Path) -> dict:
-    """Write tokenizer files the server and engine can discover; return summary."""
-    tekken = ckpt / "tekken.json"
-    raw = tekken.read_bytes()
-    d = json.loads(raw.decode("utf-8"))
-    vocab = d["vocab"]
-    specials = d["special_tokens"]
-    n_vocab = 1000 + len(vocab)
-    if n_vocab != 262144:
-        die(f"unexpected vocab size {n_vocab}")
-    b2u = byte_to_unicode()
-    tokens: list[str | None] = [None] * n_vocab
-    types = [1] * n_vocab
-    for s in specials:
-        rid = int(s["rank"])
-        tokens[rid] = s["token_str"]
-        types[rid] = 3
-    for v in vocab:
-        rid = int(v["rank"])
-        tid = 1000 + rid
-        tb = base64.b64decode(v["token_bytes"])
-        tokens[tid] = "".join(b2u[b] for b in tb)
-    if any(t is None for t in tokens):
-        die("tokenizer vocabulary has holes")
-    vocab_json = {t: i for i, t in enumerate(tokens)}
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "vocab.json").write_text(json.dumps(vocab_json, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "token_type.json").write_text(json.dumps(types), encoding="utf-8")
-    # merges.txt is a placeholder until the Tekken path is wired; the raw tekken.json carries the ranks
-    (out_dir / "merges.txt").write_text("", encoding="utf-8")
-    cfg = {"model": "tekken", "pre": "mistral", "vocab_size": n_vocab, "version": d.get("config", {}).get("version"),
-           "pattern": d.get("config", {}).get("pattern"), "n_special": len(specials),
-           "special_ids": {s["token_str"]: int(s["rank"]) for s in specials if len(s["token_str"]) <= 32}}
-    (out_dir / "tokenizer.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out_dir / "tekken.json").write_bytes(raw)
-    # A minimal chat template placeholder; the server's Mistral dialect renders the v15 prompt itself.
-    (out_dir / "chat_template.jinja").write_text("{% for m in messages %}{{ m.role }}: {{ m.content }}\n{% endfor %}", encoding="utf-8")
-    return {"vocab": n_vocab, "special": len(specials), "tekken_bytes": len(raw)}
+def tokenizer_assets(ck: Checkpoint, info: dict, chat_template: bytes | None = None) -> dict[str, bytes]:
+    """The derived existing-compatible tokenizer files, keyed by file name (not including tekken.json)."""
+    b2u = bytes_to_unicode()
+    total = info["total"]
+    n_special = info["n_special"]
+    tokens: dict[str, int] = {}
+    types = [1] * total
+    for s in info["special_tokens"]:
+        rank = int(s["rank"])
+        tok = s["token_str"]
+        if tok in tokens:
+            raise ConvertError(f"vocab.json: duplicate key {tok!r} for ids {tokens[tok]} and {rank}")
+        tokens[tok] = rank
+        types[rank] = 3 if bool(s.get("is_control")) else 4
+    for v in info["vocab"]:
+        rank = int(v["rank"])
+        tid = n_special + rank
+        try:
+            raw = base64.b64decode(v["token_bytes"], validate=True)
+        except Exception as e:
+            raise ConvertError(f"tekken.json vocab rank {rank}: bad token_bytes ({e})") from None
+        key = "".join(b2u[b] for b in raw)
+        if key in tokens:
+            raise ConvertError(f"vocab.json: duplicate byte-level key {key!r} for ids {tokens[key]} and {tid}; "
+                               "cannot derive vocab.json")
+        tokens[key] = tid
+    if len(tokens) != total:
+        raise ConvertError(f"vocab.json has {len(tokens)} keys, expected {total}")
+    special_ids = info["special_ids"]
+    cfg = {
+        "model": "tekken",
+        "pre": "tekken",
+        "version": info["version"],
+        "vocab_size": total,
+        "n_special_tokens": n_special,
+        "pre_pattern": info["config"].get("pattern"),
+        "pre_pattern_source": "tekken.json config.pattern (Mistral Tekken v15)",
+        "tekken": "tekken.json",
+        "note": "Tekken rank-priority BPE; token ids are 0..n_special-1 for special_tokens then "
+                "n_special + rank for vocab. No merges.txt is written: Tekken has no merge list, the ranks in "
+                "tekken.json define the merges.",
+        "image": info["raw"].get("image"),
+        "model_settings_builder": info["raw"].get("model_settings_builder"),
+    }
+    for key, name in (("unk_token_id", "<unk>"), ("bos_token_id", "<s>"), ("eos_token_id", "</s>"),
+                      ("padding_token_id", "<pad>"), ("image_token_id", "[IMG]"),
+                      ("image_break_token_id", "[IMG_BREAK]"), ("image_end_token_id", "[IMG_END]")):
+        if name in special_ids:
+            cfg[key] = special_ids[name]
+    files = {
+        "vocab.json": json.dumps(tokens, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        "token_type.json": json.dumps(types, separators=(",", ":")).encode("utf-8"),
+        "tokenizer.json": json.dumps(cfg, ensure_ascii=False, indent=1).encode("utf-8") + b"\n",
+    }
+    if chat_template is not None:
+        files["chat_template.jinja"] = chat_template
+    return files
 
 
-def convert(args) -> None:
-    ckpt = Path(args.checkpoint)
-    out = Path(args.out)
-    if not ckpt.is_dir():
-        die(f"missing checkpoint directory {ckpt}")
-    if out.exists() and not args.force:
-        die(f"{out} exists (use --force to overwrite)")
-    idx_path = ckpt / "consolidated.safetensors.index.json"
-    if not idx_path.is_file():
-        die(f"missing {idx_path}")
-    index = json.loads(idx_path.read_text(encoding="utf-8"))
-    wm = index["weight_map"]
-    shard_names = sorted(set(wm.values()))
-    shards = {}
-    headers = {}
-    for s in shard_names:
-        p = ckpt / s
-        if not p.is_file():
-            die(f"missing shard {p}")
-        h = read_safetensors_header(p)
-        headers[s] = h
-        if len(h) == 0:
-            die(f"{p}: empty header")
-        for name in h:
-            if name not in wm:
-                die(f"{s}: tensor {name} not in the index")
-    for name, s in wm.items():
-        if name not in headers[s]:
-            die(f"{s}: index tensor {name} is missing from the shard")
-    total_src = sum(v[3] for h in headers.values() for v in h.values())
-    print(f"sources: {len(shards)} shards, {len(wm)} tensors, {total_src / (1 << 30):.2f} GiB payload", flush=True)
+def generate_chat_template_from_tekken(info: dict) -> bytes | None:
+    """Mistral-common's v15 template for this tekken.json, or None when mistral_common is not installed."""
+    try:
+        from mistral_common.integrations.chat_templates.chat_templates import generate_chat_template
+        from mistral_common.tokens.tokenizers.base import TokenizerVersion
+    except ImportError:
+        return None
+    version = getattr(TokenizerVersion, info["version"])
+    builder = info["raw"].get("model_settings_builder") or {}
+    fields = frozenset(k for k, v in builder.items() if v is not None)
+    effort = builder.get("reasoning_effort") if isinstance(builder, dict) else None
+    effort_values, effort_default = None, None
+    if isinstance(effort, dict):
+        effort_values = tuple(str(v) for v in effort.get("values") or ())
+        if effort.get("default") is not None:
+            effort_default = str(effort["default"])
+    special_names = set(info["special_ids"])
+    thinking = "[THINK]" in special_names and "[/THINK]" in special_names
+    image = info["raw"].get("image") is not None
+    audio = info["raw"].get("audio") is not None
+    # convert_tokenizer_to_chat_template's heuristic for plain thinking is version == v11 and not audio
+    plain_thinking = info["version"] == "v11" and not audio
+    text = generate_chat_template(
+        spm=False, tokenizer_version=version, image_support=image, audio_support=audio,
+        thinking_support=thinking, default_system_prompt=None, plain_thinking_support=plain_thinking,
+        use_special_token_variables=True, model_settings_fields=fields or None,
+        reasoning_effort_values=effort_values, reasoning_effort_default=effort_default,
+        use_generation_blocks=True,
+    )
+    return text.encode("utf-8")
 
-    # classify tensors
-    kept = []
-    experts_by_layer: dict[int, dict[int, dict[str, tuple[str, int, int]]]] = {}
-    expert_layer_map = {sub: li for li, sub in enumerate(moe_blocks())}
-    expert_layer_map[-1] = 28  # MTP layer
-    skipped_vision = 0
-    n_qscale = 0
-    for name, shard in wm.items():
-        if name.startswith(VISION_PREFIXES):
-            skipped_vision += 1
-            continue
-        dtype, shape, off, nbytes = headers[shard][name]
-        m = EXPERT_RE.match(name)
-        if m:
-            key = int(m.group(2)) if m.group(2) is not None else -1
-            if key not in expert_layer_map:
-                die(f"unexpected expert layer in {name}")
-            li = expert_layer_map[key]
-            e = int(m.group(3))
-            sub = m.group(4)
-            experts_by_layer.setdefault(li, {}).setdefault(e, {})[sub] = (shard, off, nbytes)
-            continue
-        if dtype not in ("BF16", "F32"):
-            die(f"{name}: unsupported stored dtype {dtype}")
-        if name.endswith(".qscale_weight"):
-            n_qscale += 1
-        kept.append((name, shard, dtype, shape, off, nbytes))
-    kept.sort(key=lambda x: x[0])
-    print(f"kept {len(kept)} trunk/MTP tensors ({n_qscale} qscale), skipped {skipped_vision} vision tensors", flush=True)
-    if len(experts_by_layer) != 29:
-        die(f"found {len(experts_by_layer)} expert layers, expected 29")
-    for li in range(29):
-        if len(experts_by_layer.get(li, {})) != N_EXPERT:
-            die(f"expert layer {li}: {len(experts_by_layer.get(li, {}))} experts, expected {N_EXPERT}")
-    for li in range(29):
-        for e in range(N_EXPERT):
-            if set(experts_by_layer[li][e]) != {"w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale"}:
-                die(f"expert layer {li} expert {e}: incomplete tensors")
-    want_sizes = {"w1.weight": 4096 * 384, "w1.weight_scale": 4096 * 24, "w2.weight": 768 * 2048, "w2.weight_scale": 768 * 128}
-    for li in range(29):
-        for e in range(N_EXPERT):
-            for sub, sz in want_sizes.items():
-                if experts_by_layer[li][e][sub][2] != sz:
-                    die(f"expert layer {li} expert {e} {sub}: {experts_by_layer[li][e][sub][2]} bytes, expected {sz}")
 
+def tokenizer_kv(info: dict, template_text: str | None) -> dict:
+    kv = {
+        "tokenizer.ggml.model": "tekken",
+        "tokenizer.ggml.version": info["version"],
+        "tokenizer.ggml.vocab_size": info["total"],
+        "tokenizer.ggml.n_special_tokens": info["n_special"],
+        "tokenizer.ggml.pretokenizer": "tekken",
+    }
+    ids = info["special_ids"]
+    for key, name in (("unk_token_id", "<unk>"), ("bos_token_id", "<s>"), ("eos_token_id", "</s>"),
+                      ("padding_token_id", "<pad>"), ("image_token_id", "[IMG]"),
+                      ("image_break_token_id", "[IMG_BREAK]"), ("image_end_token_id", "[IMG_END]")):
+        if name in ids:
+            kv["tokenizer.ggml." + key] = int(ids[name])
+    if template_text:
+        kv["tokenizer.chat_template"] = template_text
+    return kv
+
+
+def build_kv(ck: Checkpoint, geom: Geometry, name: str, info: dict, template_text: str | None,
+             blob_bytes: int, n_expert_layers: int) -> dict:
+    p = ck.params
+    kv: dict = {
+        "general.architecture": ARCH,
+        "general.type": "model",
+        "general.name": name,
+        "general.license": ck.license_spdx,
+        "general.license.name": ck.license_key,
+        "general.license.link": "LICENSE.md",
+        "general.sampling.temp": 1.0,
+        "general.sampling.top_p": 1.0,
+        "general.sampling.min_p": 0.005,
+        "mistral5.params_json": ck.params_text,
+        "mistral5.block_count": len(geom.pattern),
+        "mistral5.embedding_length": int(need(p, "dim", "params.json")),
+        "mistral5.context_length": int(need(p, "max_position_embeddings", "params.json")),
+        "mistral5.vocab_size": int(need(p, "vocab_size", "params.json")),
+        "mistral5.norm_epsilon": float(need(p, "norm_eps", "params.json")),
+        "mistral5.hybrid_layer_pattern": geom.pattern,
+        "mistral5.position_encoding": "none",
+        "mistral5.activation": "clamped_relu2",
+        "mistral5.gdp_layer_indices": geom.gdp,
+        "mistral5.sparse_mqa_layer_indices": geom.sparse,
+        "mistral5.moe_layer_indices": geom.moe_sublayers,
+        "mistral5.moe_weight_layer_indices": geom.moe_weight_layers,
+        "mistral5.dense_ffn_layer_indices": geom.dense,
+        "mistral5.qscale.tensor_suffix": ".qscale_weight",
+        "mistral5.qscale.dtype": "F32",
+        "mistral5.moe.expert_count": geom.n_expert,
+        "mistral5.moe.expert_feed_forward_length": geom.hidden,
+        "mistral5.moe.expert_latent_dim": geom.latent,
+        "mistral5.moe.expert_format": "mxfp4_e2m1_ue8m0",
+        "mistral5.moe.expert_blob_bytes": blob_bytes,
+        "mistral5.moe.expert_layer_count": n_expert_layers,
+        "mistral5.moe.expert_layers_section": "experts.layout",
+        "mistral5.moe.experts_layout_version": LAYOUT_VERSION,
+    }
+    if "hidden_dim" in p:
+        kv["mistral5.feed_forward_length"] = int(p["hidden_dim"])
+    if "squared_relu_tanh_clamp_scale" in p:
+        kv["mistral5.activation_tanh_clamp"] = float(p["squared_relu_tanh_clamp_scale"])
+    if "unemb_logits_in_fp32" in p:
+        kv["mistral5.unemb_logits_in_fp32"] = bool(p["unemb_logits_in_fp32"])
+    q = p.get("quantization")
+    if isinstance(q, dict):
+        for key, src in (("weight_format", "qformat_weight"), ("weight_scheme", "qscheme_weight"),
+                         ("act_format", "qformat_act"), ("act_scheme", "qscheme_act")):
+            if src in q:
+                kv["mistral5.quantization." + key] = q[src]
+        for key, src in (("block_size_in", "block_size_in"), ("block_size_out", "block_size_out")):
+            if src in q:
+                kv["mistral5.quantization." + key] = int(q[src])
+        for key, src in (("dynamic_act", "qdynamic_act"), ("ue8m0_qscales", "use_ue8m0_for_qscales")):
+            if src in q:
+                kv["mistral5.quantization." + key] = bool(q[src])
+    gdp = p.get("gdp")
+    if isinstance(gdp, dict):
+        for key, src in (("qk_head_count", "n_qk_heads"), ("v_head_count", "n_v_heads"),
+                         ("qk_head_dim", "qk_head_dim"), ("v_head_dim", "v_head_dim"),
+                         ("conv_kernel_size", "conv_kernel_size"), ("num_householder", "num_householder")):
+            if src in gdp:
+                kv["mistral5.gdp." + key] = int(gdp[src])
+        if "output_gate" in gdp:
+            kv["mistral5.gdp.output_gate"] = gdp["output_gate"]
+        decay = gdp.get("decay") if isinstance(gdp.get("decay"), dict) else {}
+        if "activation" in decay:
+            kv["mistral5.gdp.decay_activation"] = decay["activation"]
+        if "lower_bound" in decay:
+            kv["mistral5.gdp.decay_lower_bound"] = "none" if decay["lower_bound"] is None else float(decay["lower_bound"])
+    for key, src in (("attention.head_count", "n_heads"), ("attention.head_count_kv", "n_kv_heads"),
+                     ("attention.head_dim", "head_dim")):
+        if src in p:
+            kv["mistral5." + key] = int(p[src])
+    dsa = p.get("dsa")
+    if isinstance(dsa, dict):
+        for key, src in (("top_k", "topk"), ("n_heads", "n_heads"), ("head_dim", "head_dim"),
+                         ("rope_head_dim", "rope_head_dim")):
+            if src in dsa:
+                kv["mistral5.dsa." + key] = int(dsa[src])
+        if "norm_eps" in dsa:
+            kv["mistral5.dsa.norm_epsilon"] = float(dsa["norm_eps"])
+        for key, src in (("fp8_indexer", "fp8_indexer"), ("fp8_kv_cache", "fp8_kv_cache")):
+            if src in dsa:
+                kv["mistral5.dsa." + key] = bool(dsa[src])
+    moe = p.get("moe") or {}
+    for key, src, conv in (("expert_used_count", "num_experts_per_tok", int),
+                           ("shared_expert_count", "num_shared_experts", int),
+                           ("routed_scale", "routed_scale", float),
+                           ("router_bias_space", "router_bias_space", str),
+                           ("shortcut_pos1", "shortcut_moe_pos1", bool),
+                           ("latent_rms_norm", "expert_latent_rms_norm", bool)):
+        if src in moe:
+            kv["mistral5.moe." + key] = conv(moe[src])
+    if "renorm_strategy" in moe:
+        kv["mistral5.moe.router_renorm"] = str(moe["renorm_strategy"]).lower()
+    kv["mistral5.moe.router_score"] = "sigmoid"
+    if geom.mtp_n_layers:
+        mtp = geom.mtp
+        kv["mistral5.mtp.n_layers"] = geom.mtp_n_layers
+        if "depth" in mtp:
+            kv["mistral5.mtp.depth"] = int(mtp["depth"])
+        if "is_moe" in mtp:
+            kv["mistral5.mtp.is_moe"] = bool(mtp["is_moe"])
+        if "shortcut_moe" in mtp:
+            kv["mistral5.mtp.shortcut_moe"] = bool(mtp["shortcut_moe"])
+        if "norm_strategy" in mtp:
+            kv["mistral5.mtp.norm_strategy"] = str(mtp["norm_strategy"])
+        if "target_activation_layers" in mtp:
+            kv["mistral5.mtp.target_activation_layers"] = str(mtp["target_activation_layers"])
+        kv["mistral5.mtp.layer_prefix"] = "mtp_layers.0"
+        kv["mistral5.mtp.linear_tensor"] = "mtp_linear.weight"
+        if geom.mtp_is_moe:
+            kv["mistral5.mtp.experts_prefix"] = "mtp_layers.0.experts"
+            kv["mistral5.mtp.experts_ordinal"] = len(geom.moe_weight_layers)
+        md = mtp.get("dsa")
+        if isinstance(md, dict):
+            for key, src in (("top_k", "topk"), ("n_heads", "n_heads"), ("head_dim", "head_dim"),
+                             ("rope_head_dim", "rope_head_dim")):
+                if src in md:
+                    kv["mistral5.mtp.dsa." + key] = int(md[src])
+            if "norm_eps" in md:
+                kv["mistral5.mtp.dsa.norm_epsilon"] = float(md["norm_eps"])
+            for key, src in (("fp8_indexer", "fp8_indexer"), ("fp8_kv_cache", "fp8_kv_cache")):
+                if src in md:
+                    kv["mistral5.mtp.dsa." + key] = bool(md[src])
+    residual = p.get("residual")
+    if isinstance(residual, dict) and isinstance(residual.get("wide_residual"), dict):
+        wr = residual["wide_residual"]
+        for key, src, conv in (("num_streams", "num_residuals", int), ("wide_embedding", "wide_embedding", bool),
+                               ("write_init_scale", "write_init_scale", float)):
+            if src in wr:
+                kv["mistral5.wide_residual." + key] = conv(wr[src])
+        ret = wr.get("retention") if isinstance(wr.get("retention"), dict) else {}
+        for key, src in (("retention_init", "init"), ("max_forget", "max_forget")):
+            if src in ret:
+                kv["mistral5.wide_residual." + key] = float(ret[src])
+    if isinstance(p.get("vision_encoder"), dict):
+        kv["mistral5.vision.present"] = True
+        kv["mistral5.vision.packed"] = False
+    kv.update(tokenizer_kv(info, template_text))
+    return kv
+
+
+class Job:
+    def __init__(self):
+        self.t0 = time.time()
+        self.rows = []
+
+    def report(self, name, nbytes, secs):
+        mbs = nbytes / (1 << 20) / secs if secs > 0 else float("inf")
+        print(f"  {name:<44} {nbytes / (1 << 30):9.3f} GiB {mbs:9.0f} MB/s", flush=True)
+        self.rows.append((name, nbytes))
+
+
+def expert_blobs(plan: Plan, pool: FilePool, layout: dict, report_layer=None):
+    """Yield every expert blob in layer/expert order; fills each layout entry's source_manifest_sha256."""
+    g = plan.geom
+    for spec in g.expert_layers:
+        hs = [hashlib.sha256() for _ in range(g.n_expert * len(EXPERT_FIELDS))]
+        layer_bytes = 0
+        for e in range(g.n_expert):
+            ts = spec["experts"][e]
+            if spec["contiguous"][e]:
+                first = ts[0]
+                data = pool.read(str(first.path), first.offset, g.blob_bytes)
+                if len(data) != g.blob_bytes:
+                    raise ConvertError(f"{first.name}: short read")
+                pos = 0
+                for j, ft in enumerate(ts):
+                    hs[e * 4 + j].update(memoryview(data)[pos:pos + ft.size])
+                    pos += ft.size
+            else:
+                parts = []
+                for j, ft in enumerate(ts):
+                    b = pool.read(str(ft.path), ft.offset, ft.size)
+                    hs[e * 4 + j].update(b)
+                    parts.append(b)
+                data = b"".join(parts)
+            yield data
+            layer_bytes += len(data)
+        prefix = spec["prefix"]
+        lines = []
+        for e in range(g.n_expert):
+            for j, field in enumerate(EXPERT_FIELDS):
+                lines.append(f"{prefix}.{e}.{field} {hs[e * 4 + j].hexdigest()}\n")
+        spec["layout_entry"]["source_manifest_sha256"] = sha256_bytes("".join(lines).encode("utf-8"))
+        if report_layer is not None:
+            report_layer(spec, layer_bytes)
+
+
+def meta_sources(ck: Checkpoint, shard_hashes: dict[str, str]) -> list[dict]:
+    out = []
+    for sh in ck.shard_names:
+        out.append({"path": sh, "role": "shard", "size": ck.shards[sh]["size"], "sha256": shard_hashes[sh]})
+    for role, p in ck.aux_files():
+        out.append({"path": p.name, "role": role, "size": p.stat().st_size, "sha256": sha256_file(p)})
+    return out
+
+
+def overall_manifest(plan: Plan) -> str:
+    lines = "".join(f"{spec['ordinal']} {spec['layout_entry']['source_manifest_sha256']}\n"
+                    for spec in plan.geom.expert_layers)
+    return sha256_bytes(lines.encode("utf-8"))
+
+
+def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_template: str | None = None,
+               force: bool = False, vision: bool = False, verify_after: bool = False) -> Path:
+    if vision:
+        raise ConvertError(
+            "--vision is not implemented yet: this converter writes a text-only pack and skips the Pixtral vision "
+            "tensors (vision_encoder.*, patch_merger.*, pre_mm_projector_norm.*, vision_language_adapter.*). "
+            "TODO: pack them as vision/pixtral sections later.")
+    out = Path(out_path)
+    if out.exists() and not force:
+        raise ConvertError(f"{out} exists (use --force to overwrite)")
     partial = Path(str(out) + ".partial")
-    partial.parent.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ck = Checkpoint(checkpoint)
+    plan = Plan(ck)
+    geom = plan.geom
+    info = parse_tekken(ck)
+    if chat_template is not None:
+        tpl = Path(chat_template)
+        if not tpl.is_file():
+            raise ConvertError(f"missing input: {tpl}")
+        template_bytes = tpl.read_bytes()
+        template_source = "external"
+        try:
+            template_text = template_bytes.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ConvertError(f"{tpl}: not UTF-8 ({e})") from None
+    else:
+        template_bytes = generate_chat_template_from_tekken(info)
+        template_text = template_bytes.decode("utf-8") if template_bytes is not None else None
+        template_source = "mistral_common" if template_bytes is not None else None
+        if template_bytes is None:
+            print("note: mistral_common is not installed; tokenizer/chat_template.jinja is not written "
+                  "(pass --chat-template FILE to include it)", flush=True)
+    assets = tokenizer_assets(ck, info, template_bytes)
+    print(f"{ck.dir.name}: {len(ck.shard_names)} shards, {len(ck.tensors)} tensors; "
+          f"gguf {len(plan.gguf_tensors)} tensors ({plan.total_gguf_bytes / (1 << 30):.3f} GiB), "
+          f"experts {geom.n_expert_layers} layers x {geom.n_expert} x {geom.blob_bytes} bytes "
+          f"({plan.expert_total_bytes / (1 << 30):.3f} GiB), vision skipped {len(plan.vision_tensors)} tensors "
+          f"({plan.vision_bytes / (1 << 30):.3f} GiB)", flush=True)
+    print("hashing source shards ...", flush=True)
+    shard_hashes = ck.shard_hashes(verbose=True)
     if partial.exists():
         partial.unlink()
-    t0 = time.time()
-    maps = {}
-    fds = {}
-    for s in shard_names:
-        f = (ckpt / s).open("rb")
-        fds[s] = f
-        maps[s] = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    pool = FilePool()
+    w = ModelWriter(str(partial))
+    job = Job()
+    ok = False
     try:
-        w = ModelWriter(str(partial))
-        # tokenizer
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            tdir = Path(td) / "tokenizer"
-            tok_summary = build_tokenizer_sections(ckpt, tdir)
-            for p in sorted(tdir.iterdir()):
-                w.add_file(f"tokenizer/{p.name}", str(p))
-        # experts: stream 29 x 512 blobs
-        progress = {"next": 0}
-
-        def expert_chunks():
-            for li in range(29):
-                if li in (0, 7, 14, 21, 28):
-                    print(f"  experts layer {li}/28 at {time.time() - t0:.0f}s", flush=True)
-                for e in range(N_EXPERT):
-                    for sub in ("w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale"):
-                        shard, off, n = experts_by_layer[li][e][sub]
-                        # yield in 1 MiB pieces to keep temporary copies small
-                        pos = off
-                        left = n
-                        mm = maps[shard]
-                        while left > 0:
-                            k = min(1 << 20, left)
-                            yield mm[pos:pos + k]
-                            pos += k
-                            left -= k
-
-        exp_bytes = w.add_chunks("experts", expert_chunks())
-        if exp_bytes != 29 * N_EXPERT * BLOB_BYTES:
-            die(f"experts section is {exp_bytes} bytes, expected {29 * N_EXPERT * BLOB_BYTES}")
-        layout = {
-            "version": 1,
-            "blob_bytes": BLOB_BYTES,
-            "n_layers": 29,
-            "n_expert": N_EXPERT,
-            "blob_order": ["w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale"],
-            "layers": [
-                {"index": li, "kind": "moe" if li < 28 else "mtp",
-                 "sublayer": moe_blocks()[li] if li < 28 else 0,
-                 "offset": li * N_EXPERT * BLOB_BYTES}
-                for li in range(29)
-            ],
-        }
-        w.add_bytes("experts.layout", json.dumps(layout, separators=(",", ":")).encode("utf-8"))
-        # trunk + MTP non-expert tensors in gguf
-        parts = []
-        tens = {}
-        names = [x[0] for x in kept]
-        by_name = {x[0]: x for x in kept}
-        for name in names:
-            _, shard, dtype, shape, off, nbytes = by_name[name]
-            parts.append((str(ckpt / shard), off, nbytes))
-        t1 = time.time()
-        offs = w.add_parts("gguf", parts, 4096)
-        for name, off in zip(names, offs):
-            _, shard, dtype, shape, _, nbytes = by_name[name]
-            tens[name] = {"type": dtype, "type_id": GGML[dtype], "shape": list(reversed(shape)), "bytes": nbytes,
-                          "offset": off}
-        print(f"  gguf {sum(x[5] for x in kept) / (1 << 30):.2f} GiB in {time.time() - t1:.0f}s", flush=True)
-        name = args.name or "Mistral-5-Nano-95B-A7B-Preview"
-        gguf_kv = {
-            "general.architecture": "mistral5",
-            "general.name": name,
-            "general.file_type": 0,
-            "general.sampling.temp": 1.0,
-            "general.sampling.top_p": 1.0,
-            "general.sampling.min_p": 0.005,
-            "mistral5.block_count": 40,
-            "mistral5.expert_count": 512,
-            "mistral5.context_length": 1048576,
-        }
-        sources = []
-        for s in shard_names:
-            p = ckpt / s
+        print("writing sections:", flush=True)
+        # raw tekken.json first, then the derived files
+        t0 = time.time()
+        w.add_file("tokenizer/tekken.json", str(ck.tekken_path))
+        job.report("tokenizer/tekken.json", w.entries[-1][2], time.time() - t0)
+        for fname in ("vocab.json", "token_type.json", "tokenizer.json", "chat_template.jinja"):
+            if fname in assets:
+                t0 = time.time()
+                w.add_bytes("tokenizer/" + fname, assets[fname])
+                job.report("tokenizer/" + fname, len(assets[fname]), time.time() - t0)
+        # gguf section: aligned raw tensor bytes, each streamed and hashed once
+        t0 = time.time()
+        gguf_parts = []
+        gguf_state = []
+        for tensor in plan.gguf_tensors:
             h = hashlib.sha256()
-            with p.open("rb") as f:
-                for b in iter(lambda: f.read(1 << 24), b""):
+            gguf_state.append((tensor, h))
+
+            def gen(tensor=tensor, h=h):
+                for b in pool.chunks(str(tensor.path), tensor.offset, tensor.size):
                     h.update(b)
-            sources.append({"path": s, "size": p.stat().st_size, "sha256": h.hexdigest()})
-        meta = {
-            "format": "halo",
-            "version": 2,
-            "arch": "mistral5",
-            "name": name,
-            "converter": {"tool": "tools/convert/mistral5.py"},
-            "sources": sources,
-            "gguf_kv": gguf_kv,
-            "tensors": tens,
-            "license": "Mistral 5 Ecosystem Open-Weight License",
-            "checkpoint": {"revision": "9cd610c3f4de49ebdaed5ca745acee74757713d6",
-                           "source": "mistralai/NemoChonk-Nano-95B-A7B-Preview", "vision": "skipped (text-only pack)"},
-            "tokenizer": tok_summary,
-            "experts": {"blob_bytes": BLOB_BYTES, "layers": 29, "experts": N_EXPERT,
-                        "order": "28 MoE blocks in block order, then MTP layer 0",
-                        "blob_order": layout["blob_order"]},
+                    yield b
+
+            gguf_parts.append(Stream(tensor.size, gen()))
+        offs = w.add_parts("gguf", gguf_parts, TENSOR_ALIGN)
+        job.report("gguf", w.entries[-1][2], time.time() - t0)
+        tensors_meta = {}
+        gguf_bytes = 0
+        for (tensor, h), part_off in zip(gguf_state, offs):
+            type_name, type_id = GGUF_TRUNK_TYPES[tensor.dtype]
+            tensors_meta[tensor.name] = {
+                "type": type_name, "type_id": type_id, "shape": tensor.shape_gguf(),
+                "bytes": tensor.size, "offset": part_off,
+                "source": tensor.shard, "source_offset": tensor.offset,
+                "source_sha256": h.hexdigest(),
+            }
+            gguf_bytes += tensor.size
+        # experts section: 28 target MoE layers in pattern order + MTP layers
+        t0 = time.time()
+
+        def layer_done(spec, nbytes, t_start=t0):
+            done = spec["ordinal"] + 1
+            n = geom.n_expert_layers
+            elapsed = time.time() - t_start
+            print(f"  experts layer {done:2d}/{n} ordinal {spec['ordinal']:2d} kind {spec['kind']:<6} "
+                  f"layer {spec['layer']:2d} {nbytes / (1 << 30):.3f} GiB ({elapsed:.1f} s elapsed)", flush=True)
+
+        n_bytes = w.add_chunks("experts", expert_blobs(plan, pool, plan.layout, layer_done))
+        if n_bytes != plan.expert_total_bytes:
+            raise ConvertError(f"experts section is {n_bytes} bytes, expected {plan.expert_total_bytes}")
+        job.report("experts", n_bytes, time.time() - t0)
+        layout_bytes = (json.dumps(plan.layout, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+        w.add_bytes("experts.layout", layout_bytes)
+        job.report("experts.layout", len(layout_bytes), 0.0)
+        manifest = overall_manifest(plan)
+        kv = build_kv(ck, geom, name, info, template_text, geom.blob_bytes, geom.n_expert_layers)
+        sources = meta_sources(ck, shard_hashes)
+        license_text = ck.license_path.read_text(encoding="utf-8", errors="replace") if ck.license_path.is_file() else None
+        tok_sections = {
+            "tokenizer/tekken.json": {"bytes": ck.tekken_path.stat().st_size, "sha256": sha256_file(ck.tekken_path)},
         }
-        w.add_bytes("meta", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        for fname in ("vocab.json", "token_type.json", "tokenizer.json", "chat_template.jinja"):
+            if fname in assets:
+                tok_sections["tokenizer/" + fname] = {"bytes": len(assets[fname]),
+                                                      "sha256": sha256_bytes(assets[fname])}
+        meta = {
+            "format": "halo", "version": 2, "name": name, "arch": ARCH,
+            "converter": {"tool": "tools/convert/mistral5.py", "layout_version": LAYOUT_VERSION},
+            "sources": sources,
+            "params": ck.params,
+            "params_sha256": sha256_file(ck.dir / "params.json"),
+            "license": {
+                "name": ck.license_name, "spdx": ck.license_spdx, "license_name": ck.license_key,
+                "source": "LICENSE.md" if ck.license_path.is_file() else None,
+                "sha256": sha256_file(ck.license_path) if ck.license_path.is_file() else None,
+                "text": license_text,
+            },
+            "mtp": {
+                "n_layers": geom.mtp_n_layers, "depth": int(geom.mtp.get("depth", 0)) if geom.mtp else 0,
+                "is_moe": geom.mtp_is_moe, "shortcut_moe": geom.mtp.get("shortcut_moe"),
+                "norm_strategy": geom.mtp.get("norm_strategy"), "layer_prefix": "mtp_layers.0",
+                "linear_tensor": "mtp_linear.weight",
+                "experts_prefix": "mtp_layers.0.experts" if geom.mtp_is_moe and geom.mtp_n_layers else None,
+                "experts_layout_ordinal": len(geom.moe_weight_layers) if geom.mtp_is_moe and geom.mtp_n_layers else None,
+                "params": geom.mtp,
+            },
+            "experts_layout_version": LAYOUT_VERSION,
+            "experts": {
+                "section": "experts", "layout_section": "experts.layout", "layout_version": LAYOUT_VERSION,
+                "n_layers": geom.n_expert_layers, "target_layers": geom.moe_weight_layers,
+                "mtp_layers": [s["layer"] for s in geom.expert_layers if s["kind"] == "mtp"],
+                "n_expert": geom.n_expert, "blob_bytes": geom.blob_bytes, "bytes": plan.expert_total_bytes,
+                "source_manifest_sha256": manifest,
+                "source_name_template": {
+                    "target": "layers.{layer}.experts.{expert}.{field}",
+                    "mtp": "mtp_layers.{layer}.experts.{expert}.{field}",
+                },
+            },
+            "gguf": {
+                "section": "gguf", "tensor_count": len(plan.gguf_tensors), "bytes": gguf_bytes,
+                "shape_order": "GGUF order: dimension 0 varies fastest (reversed from safetensors shape)",
+                "bytes_as_stored": True, "metadata": "meta.gguf_kv",
+            },
+            "gguf_kv": kv,
+            "tensors": tensors_meta,
+            "layers": geom.weight_layer_map(),
+            "vision": {
+                "packed": False,
+                "reason": "text-only pack; Pixtral ViT and projector tensors are skipped (TODO: --vision)",
+                "prefixes": list(VISION_PREFIXES),
+                "skipped_tensors": len(plan.vision_tensors), "skipped_bytes": plan.vision_bytes,
+            },
+            "tokenizer": {
+                "mode": "tekken", "version": info["version"], "vocab_size": info["total"],
+                "n_special_tokens": info["n_special"],
+                "sections": tok_sections,
+                "chat_template_source": template_source,
+                "note": "tokenizer/tekken.json is the authoritative raw Tekken v15 file; vocab.json and "
+                        "token_type.json are derived byte-level compatibility files; no merges.txt is written "
+                        "(Tekken ranks define merges); the engine tokenizer reads tokenizer/tekken.json and "
+                        "tokenizer/tokenizer.json (model/pre 'tekken', pre_pattern), and chat_template.jinja when "
+                        "present",
+            },
+        }
+        meta_bytes = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        w.add_bytes("meta", meta_bytes)
+        job.report("meta", len(meta_bytes), 0.0)
         w.close()
-        os.replace(partial, out)
-        print(f"done: {out.stat().st_size / (1 << 30):.3f} GiB in {time.time() - t0:.1f}s", flush=True)
+        ok = True
     finally:
-        for mm in maps.values():
-            mm.close()
-        for f in fds.values():
-            f.close()
+        pool.close()
+        if not ok:
+            try:
+                w.f.close()
+            except OSError:
+                pass
+            partial.unlink(missing_ok=True)
+    os.replace(partial, out)
+    print(f"done: {len(job.rows)} sections, {out.stat().st_size / (1 << 30):.3f} GiB, "
+          f"{time.time() - job.t0:.1f} s -> {out}", flush=True)
+    if verify_after:
+        bad = verify_pack(out, checkpoint, chat_template=chat_template)
+        if bad:
+            for b in bad[:20]:
+                print("MISMATCH", b)
+            raise ConvertError(f"verify failed with {len(bad)} mismatches")
+        print("verify: OK", flush=True)
+    return out
 
 
-def verify(path: Path) -> None:
-    mf = ModelFile(str(path))
-    ok = True
-    for name in mf.names():
-        good = mf.verify(name)
-        print(f"{'OK ' if good else 'BAD'} {name} {mf.sections[name][2]} bytes")
-        ok = ok and good
-    meta = json.loads(mf.read("meta"))
-    print("arch:", meta.get("arch"), "name:", meta.get("name"))
-    print("tensors:", len(meta.get("tensors", {})), "sections:", len(mf.names()))
-    if not ok:
-        die("section verification failed")
+def _compare_ranges(pool: FilePool, path_a: str, off_a: int, path_b: str, off_b: int, size: int):
+    """Compare and hash two ranges chunkwise; returns (equal, sha_a, sha_b)."""
+    ha, hb = hashlib.sha256(), hashlib.sha256()
+    left, pa, pb, equal = size, off_a, off_b, True
+    while left > 0:
+        n = min(COPY_CHUNK, left)
+        a = pool.read(path_a, pa, n)
+        b = pool.read(path_b, pb, n)
+        ha.update(a)
+        hb.update(b)
+        if equal and a != b:
+            equal = False
+        pa += n
+        pb += n
+        left -= n
+    return equal, ha.hexdigest(), hb.hexdigest()
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--checkpoint")
-    ap.add_argument("--out")
-    ap.add_argument("--name")
-    ap.add_argument("--force", action="store_true")
-    ap.add_argument("--verify")
-    a = ap.parse_args()
-    if a.verify:
-        verify(Path(a.verify))
-        return
-    if not a.checkpoint or not a.out:
-        ap.error("--checkpoint and --out are required unless --verify is used")
-    convert(a)
+def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, verbose: bool = True) -> list[str]:
+    """Re-read a pack and its checkpoint; returns the list of mismatches (empty when the pack is good)."""
+    pack = Path(pack_path)
+    bad: list[str] = []
+    try:
+        ck = Checkpoint(checkpoint)
+        plan = Plan(ck)
+        info = parse_tekken(ck)
+    except ConvertError as e:
+        return [str(e)]
+    if not pack.is_file():
+        return [f"missing pack: {pack}"]
+    mf = ModelFile(str(pack))
+    try:
+        meta = json.loads(mf.read("meta"))
+    except Exception as e:
+        return [f"{pack}: bad meta: {e}"]
+    # section hashes for the small sections
+    for sec in ("meta", "experts.layout", "tokenizer/tekken.json", "tokenizer/vocab.json",
+                "tokenizer/token_type.json", "tokenizer/tokenizer.json", "tokenizer/chat_template.jinja"):
+        if sec in mf.sections and not mf.verify(sec):
+            bad.append(f"section {sec}: its bytes do not match the SHA-256 in the pack header")
+    if meta.get("arch") != ARCH:
+        bad.append(f"meta.arch is {meta.get('arch')!r}, expected {ARCH!r}")
+    if meta.get("format") != "halo" or meta.get("version") != 2:
+        bad.append(f"meta format/version is {meta.get('format')}/{meta.get('version')}")
+    name = meta.get("name") or ""
+    if not name:
+        bad.append("meta.name is empty")
+    if meta.get("params") != ck.params:
+        bad.append("meta.params differs from params.json")
+    if meta.get("params_sha256") != sha256_file(ck.dir / "params.json"):
+        bad.append("meta.params_sha256 differs from params.json")
+    if meta.get("experts_layout_version") != LAYOUT_VERSION:
+        bad.append(f"meta.experts_layout_version is {meta.get('experts_layout_version')}, expected {LAYOUT_VERSION}")
+    # sources: shard paths, sizes, sha256 (re-hash) and aux files
+    want_sources = meta_sources(ck, ck.shard_hashes(verbose=False))
+    got_sources = meta.get("sources") or []
+    gmap = {s.get("path"): s for s in got_sources if isinstance(s, dict)}
+    for wsrc in want_sources:
+        g = gmap.get(wsrc["path"])
+        if g is None:
+            bad.append(f"meta.sources missing {wsrc['path']}")
+        elif (g.get("size"), g.get("sha256"), g.get("role")) != (wsrc["size"], wsrc["sha256"], wsrc["role"]):
+            bad.append(f"meta.sources[{wsrc['path']}]: size/sha256/role mismatch")
+    extra_src = set(gmap) - {s["path"] for s in want_sources}
+    if extra_src:
+        bad.append(f"meta.sources has unexpected files: {sorted(extra_src)}")
+    # license / mtp / vision / layers metadata
+    lic = meta.get("license") or {}
+    if lic.get("name") != ck.license_name:
+        bad.append(f"meta.license.name {lic.get('name')!r} != {ck.license_name!r}")
+    if ck.license_path.is_file():
+        if lic.get("text") != ck.license_path.read_text(encoding="utf-8", errors="replace"):
+            bad.append("meta.license.text differs from LICENSE.md")
+        if lic.get("sha256") != sha256_file(ck.license_path):
+            bad.append("meta.license.sha256 differs from LICENSE.md")
+    mtp = meta.get("mtp") or {}
+    geom = plan.geom
+    if (mtp.get("n_layers"), mtp.get("depth"), mtp.get("is_moe"), mtp.get("shortcut_moe")) != \
+            (geom.mtp_n_layers, int(geom.mtp.get("depth", 0)) if geom.mtp else 0, geom.mtp_is_moe,
+             geom.mtp.get("shortcut_moe")):
+        bad.append("meta.mtp disagrees with params.mtp")
+    if meta.get("layers") != geom.weight_layer_map():
+        bad.append("meta.layers differs from the computed weight-layer map")
+    vis = meta.get("vision") or {}
+    if (vis.get("packed"), vis.get("skipped_tensors"), vis.get("skipped_bytes")) != \
+            (False, len(plan.vision_tensors), plan.vision_bytes):
+        bad.append("meta.vision skipped count/bytes differ from the checkpoint")
+    # gguf_kv, using the template bytes the pack carries so verify works without mistral_common
+    pack_tpl = mf.read("tokenizer/chat_template.jinja") if "tokenizer/chat_template.jinja" in mf.sections else None
+    tpl_text = pack_tpl.decode("utf-8") if pack_tpl is not None else None
+    want_kv = build_kv(ck, geom, name, info, tpl_text, geom.blob_bytes, geom.n_expert_layers)
+    got_kv = meta.get("gguf_kv") or {}
+    for k in sorted(set(want_kv) | set(got_kv)):
+        if want_kv.get(k) != got_kv.get(k):
+            bad.append(f"meta.gguf_kv[{k}] differs from the expected value")
+    # tokenizer files
+    if "tokenizer/tekken.json" not in mf.sections:
+        bad.append("missing tokenizer/tekken.json")
+    else:
+        if mf.read("tokenizer/tekken.json") != ck.tekken_path.read_bytes():
+            bad.append("tokenizer/tekken.json differs from the source tekken.json")
+    want_assets = tokenizer_assets(ck, info, pack_tpl)
+    for fname in ("vocab.json", "token_type.json", "tokenizer.json"):
+        sec = "tokenizer/" + fname
+        if sec not in mf.sections:
+            bad.append(f"missing {sec}")
+        elif mf.read(sec) != want_assets[fname]:
+            bad.append(f"{sec} differs from the file derived from tekken.json")
+    if pack_tpl is not None:
+        tok_meta = meta.get("tokenizer") or {}
+        if chat_template is not None:
+            tp = Path(chat_template)
+            if not tp.is_file():
+                bad.append(f"missing --chat-template {tp}")
+            elif mf.read("tokenizer/chat_template.jinja") != tp.read_bytes():
+                bad.append("tokenizer/chat_template.jinja differs from --chat-template")
+        elif tok_meta.get("chat_template_source") == "mistral_common":
+            auto = generate_chat_template_from_tekken(info)
+            if auto is not None and auto != pack_tpl:
+                bad.append("tokenizer/chat_template.jinja differs from mistral_common's generated template")
+    tok_meta = meta.get("tokenizer") or {}
+    secs_meta = tok_meta.get("sections") or {}
+    for sec, desc in secs_meta.items():
+        if sec not in mf.sections:
+            bad.append(f"meta.tokenizer.sections names missing section {sec}")
+        else:
+            data = mf.read(sec)
+            if desc.get("bytes") != len(data) or desc.get("sha256") != sha256_bytes(data):
+                bad.append(f"meta.tokenizer.sections[{sec}] size/sha256 mismatch")
+    for sec in mf.names():
+        if sec.startswith("tokenizer/") and sec not in secs_meta:
+            bad.append(f"unexpected tokenizer section {sec}")
+    # gguf tensors against source
+    base_off, gguf_size = mf.section("gguf")
+    gmeta = meta.get("gguf") or {}
+    if (gmeta.get("section"), gmeta.get("tensor_count")) != ("gguf", len(plan.gguf_tensors)):
+        bad.append("meta.gguf section/tensor_count differs")
+    if gmeta.get("bytes") != plan.total_gguf_bytes:
+        bad.append(f"meta.gguf.bytes {gmeta.get('bytes')} != {plan.total_gguf_bytes}")
+    tm = meta.get("tensors") or {}
+    want_names = {t.name for t in plan.gguf_tensors}
+    if set(tm) != want_names:
+        miss = sorted(want_names - set(tm))
+        extra = sorted(set(tm) - want_names)
+        if miss:
+            bad.append(f"meta.tensors misses {len(miss)} tensors: {miss[:3]}")
+        if extra:
+            bad.append(f"meta.tensors has {len(extra)} unexpected tensors: {extra[:3]}")
+    pool = FilePool()
+    try:
+        if verbose:
+            print(f"verify: {len(plan.gguf_tensors)} gguf tensors ...", flush=True)
+        for t in plan.gguf_tensors:
+            e = tm.get(t.name)
+            if e is None:
+                continue
+            type_name, type_id = GGUF_TRUNK_TYPES[t.dtype]
+            want_const = (type_name, type_id, t.shape_gguf(), t.size, t.shard, t.offset)
+            got_const = (e.get("type"), e.get("type_id"), e.get("shape"), e.get("bytes"),
+                         e.get("source"), e.get("source_offset"))
+            if want_const != got_const:
+                bad.append(f"{t.name}: meta record {got_const} != expected {want_const}")
+                continue
+            off = int(e["offset"])
+            if off % TENSOR_ALIGN or off + t.size > gguf_size:
+                bad.append(f"{t.name}: offset {off} misaligned or past the gguf section")
+                continue
+            equal, src_h, pack_h = _compare_ranges(pool, str(t.path), t.offset, str(pack), base_off + off, t.size)
+            if not equal:
+                bad.append(f"{t.name}: pack bytes differ from the source safetensors tensor")
+            elif src_h != e.get("source_sha256"):
+                bad.append(f"{t.name}: source_sha256 {e.get('source_sha256')} != {src_h}")
+            elif pack_h != src_h:
+                bad.append(f"{t.name}: pack SHA-256 differs from the source")
+        # experts layout and blobs
+        if "experts.layout" not in mf.sections or "experts" not in mf.sections:
+            bad.append("missing experts or experts.layout section")
+        else:
+            try:
+                layout = json.loads(mf.read("experts.layout"))
+            except Exception as e:
+                bad.append(f"experts.layout is not JSON: {e}")
+                layout = None
+            if layout is not None:
+                exp_layout = plan.layout
+                for key in ("version", "section", "format", "n_layers", "n_expert", "blob_bytes", "total_bytes",
+                            "expert_order", "field_order", "source_name_template", "target_layers", "mtp_layers",
+                            "byte_order", "manifest_algorithm"):
+                    if layout.get(key) != exp_layout.get(key):
+                        bad.append(f"experts.layout[{key}] differs from the expected layout")
+                got_layers = layout.get("layers") or []
+                if len(got_layers) != len(exp_layout["layers"]):
+                    bad.append(f"experts.layout has {len(got_layers)} layers, expected {len(exp_layout['layers'])}")
+                exp_off, exp_size = mf.section("experts")
+                if exp_size != plan.expert_total_bytes:
+                    bad.append(f"experts section is {exp_size} bytes, expected {plan.expert_total_bytes}")
+                if verbose:
+                    print(f"verify: experts {geom.n_expert_layers} layers x {geom.n_expert} ...", flush=True)
+                for spec in geom.expert_layers:
+                    le = spec["layout_entry"]
+                    gl = got_layers[spec["ordinal"]] if spec["ordinal"] < len(got_layers) else None
+                    if gl is None:
+                        continue
+                    for key in ("ordinal", "kind", "layer", "sublayer", "experts_prefix", "experts_count",
+                                "offset", "bytes", "expert_offset_stride"):
+                        if gl.get(key) != le.get(key):
+                            bad.append(f"experts.layout layer {spec['ordinal']} [{key}] differs")
+                    hs = [hashlib.sha256() for _ in range(geom.n_expert * 4)]
+                    layer_base = exp_off + le["offset"]
+                    for e in range(geom.n_expert):
+                        ts = spec["experts"][e]
+                        pack_blob = pool.read(str(pack), layer_base + e * geom.blob_bytes, geom.blob_bytes)
+                        if spec["contiguous"][e]:
+                            src_blob = pool.read(str(ts[0].path), ts[0].offset, geom.blob_bytes)
+                            pos = 0
+                            for j, ft in enumerate(ts):
+                                hs[e * 4 + j].update(memoryview(src_blob)[pos:pos + ft.size])
+                                pos += ft.size
+                        else:
+                            parts = []
+                            for j, ft in enumerate(ts):
+                                b = pool.read(str(ft.path), ft.offset, ft.size)
+                                hs[e * 4 + j].update(b)
+                                parts.append(b)
+                            src_blob = b"".join(parts)
+                        if pack_blob != src_blob:
+                            bad.append(f"experts layer {spec['ordinal']} expert {e}: blob bytes differ from the "
+                                       "source tensors")
+                        if len(bad) > 200:
+                            break
+                    lines = []
+                    for e in range(geom.n_expert):
+                        for j, field in enumerate(EXPERT_FIELDS):
+                            lines.append(f"{spec['prefix']}.{e}.{field} {hs[e * 4 + j].hexdigest()}\n")
+                    got_manifest = gl.get("source_manifest_sha256")
+                    want_manifest = sha256_bytes("".join(lines).encode("utf-8"))
+                    le["source_manifest_sha256"] = want_manifest
+                    if got_manifest != want_manifest:
+                        bad.append(f"experts.layout layer {spec['ordinal']} source_manifest_sha256 mismatch")
+                em = meta.get("experts") or {}
+                want_manifest = overall_manifest(plan)
+                if em.get("source_manifest_sha256") != want_manifest:
+                    bad.append("meta.experts.source_manifest_sha256 mismatch")
+                for key in ("n_layers", "n_expert", "blob_bytes", "bytes", "target_layers", "mtp_layers"):
+                    want_v = {"n_layers": geom.n_expert_layers, "n_expert": geom.n_expert,
+                              "blob_bytes": geom.blob_bytes, "bytes": plan.expert_total_bytes,
+                              "target_layers": geom.moe_weight_layers,
+                              "mtp_layers": [s["layer"] for s in geom.expert_layers if s["kind"] == "mtp"]}[key]
+                    if em.get(key) != want_v:
+                        bad.append(f"meta.experts[{key}] differs")
+                # update expected layout manifests so the full JSON comparison is meaningful
+                for spec in geom.expert_layers:
+                    exp_layout["layers"][spec["ordinal"]]["source_manifest_sha256"] = \
+                        spec["layout_entry"]["source_manifest_sha256"]
+                if not bad and layout != exp_layout:
+                    # per-layer manifests were filled above, compare again in full
+                    for i, (gl, el) in enumerate(zip(got_layers, exp_layout["layers"])):
+                        if gl != el:
+                            bad.append(f"experts.layout layer {i} differs from the expected entry")
+                            break
+    finally:
+        pool.close()
+    if verbose:
+        print(f"verify: {len(bad)} mismatches", flush=True)
+    return bad
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--checkpoint", required=True, metavar="DIR", help="directory of the consolidated safetensors "
+                    "shards, index, params.json and tekken.json")
+    ap.add_argument("--out", metavar="PACK.halo", help="write the .halo pack here")
+    ap.add_argument("--verify", nargs="?", const="", metavar="PACK", help="verify PACK against the checkpoint and "
+                    "exit; with --out and no value, verify the pack just written")
+    ap.add_argument("--name", default=DEFAULT_NAME, help=f"model name (default: {DEFAULT_NAME})")
+    ap.add_argument("--chat-template", metavar="FILE", help="write this chat template as tokenizer/chat_template.jinja")
+    ap.add_argument("--vision", action="store_true", help="TODO placeholder: pack vision (not implemented; fails)")
+    ap.add_argument("--force", action="store_true", help="overwrite --out")
+    a = ap.parse_args(argv)
+    if a.verify and a.out:
+        die("--verify PACK and --out PACK together are ambiguous; run convert and verify separately")
+    try:
+        if a.verify:
+            bad = verify_pack(a.verify, a.checkpoint, chat_template=a.chat_template)
+            for b in bad[:30]:
+                print("MISMATCH", b)
+            if len(bad) > 30:
+                print(f"... and {len(bad) - 30} more mismatches")
+            print(f"verify: {'OK' if not bad else 'FAIL'} ({len(bad)} mismatches)")
+            return 0 if not bad else 1
+        if not a.out:
+            die("--out is required (or use --verify PACK)")
+        build_pack(a.checkpoint, a.out, name=a.name, chat_template=a.chat_template, force=a.force,
+                   vision=a.vision, verify_after=(a.verify == ""))
+        return 0
+    except ConvertError as e:
+        die(str(e))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
