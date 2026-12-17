@@ -17,10 +17,15 @@
 #include "halo/platform/mapped_file.hpp"
 
 #include <cuda_runtime.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -107,9 +112,18 @@ struct Model {
     const uint16_t* final_norm = nullptr;
     const uint16_t* final_read = nullptr;
     uint64_t experts_bytes = 0;
+    uint64_t experts_file_offset = 0;
     int expert_layers = kMoeLayers;
+    uint8_t* expert_host = nullptr;
+    uint64_t expert_host_bytes = 0;
+    bool expert_host_pinned = false;
 
     ~Model() {
+        if (expert_host != nullptr) {
+            if (expert_host_pinned) cudaHostUnregister(expert_host);
+            munmap(expert_host, (size_t) expert_host_bytes);
+            expert_host = nullptr;
+        }
         if (weights_base != nullptr) {
             cudaFree(weights_base);
             weights_base = nullptr;
@@ -149,7 +163,7 @@ struct Model {
             throw std::runtime_error("mistral5: expert index out of range");
         const uint64_t off = ((uint64_t) moe_index * kExperts + (uint64_t) expert) * kBlobBytes;
         if (off + kBlobBytes > experts_bytes) throw std::runtime_error("mistral5: experts section is too short");
-        return expert_map->data() + off;
+        return (expert_host ? expert_host : expert_map->data()) + off;
     }
 };
 
@@ -265,18 +279,19 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
     platform::MapOptions mo;
     mo.offset = es->offset;
     mo.bytes = es->bytes;
+    mo.shared = true;
     auto em = platform::MappedFile::open_ro(path, &why, mo);
     if (!em) {
         err = "mistral5: cannot map experts: " + why;
         return nullptr;
     }
     m->experts_bytes = es->bytes;
+    m->experts_file_offset = es->offset;
     m->expert_map = std::make_unique<platform::MappedFile>(std::move(*em));
     if (m->experts_bytes < (uint64_t) kMoeLayers * kExperts * kBlobBytes) {
         err = "mistral5: the experts section is too short";
         return nullptr;
     }
-
     GgufFile gg(path);
     for (const TensorInfo& t : gg.tensors()) {
         if (skipped_weight(t.name)) continue;
@@ -341,8 +356,83 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         err = e.what();
         return nullptr;
     }
-    halo::log::info("halo mistral5", "%zu tensors, %.2f GiB on the GPU; experts mapped %.2f GiB", m->infos.size(),
-                    (double) m->weights_bytes / 1073741824.0, (double) m->experts_bytes / 1073741824.0);
+    const char* host_env = std::getenv("HALO_MISTRAL_HOST_EXPERTS");
+    const bool want_host = host_env != nullptr && std::strcmp(host_env, "1") == 0;
+    if (want_host) {
+        const auto t0 = std::chrono::steady_clock::now();
+        void* h = mmap(nullptr, (size_t) m->experts_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (h != MAP_FAILED) {
+            // Fault and fill the anonymous region first: registering untouched pages is slow, touched pages take milliseconds.
+            halo::log::info("halo mistral5", "copying %.2f GiB of experts to host RAM", (double) m->experts_bytes / 1073741824.0);
+            const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECT);
+            const int rfd = fd >= 0 ? fd : ::open(path.c_str(), O_RDONLY);
+            if (rfd < 0) {
+                munmap(h, (size_t) m->experts_bytes);
+                halo::log::warn("halo mistral5", "cannot open %s to copy experts to host RAM", path.c_str());
+                h = MAP_FAILED;
+            } else {
+                const uint64_t copy_chunk = 1ull << 30;
+                uint64_t done = 0;
+                bool read_ok = true;
+                while (done < m->experts_bytes) {
+                    const uint64_t n = std::min(copy_chunk, m->experts_bytes - done);
+                    ssize_t r = ::pread(rfd, (uint8_t*) h + done, (size_t) n, (off_t) (m->experts_file_offset + done));
+                    if (r <= 0) { read_ok = false; break; }
+                    done += (uint64_t) r;
+                    if ((done >> 30) % 8 == 0)
+                        halo::log::info("halo mistral5", "  host experts copied %llu GiB in %.1f s",
+                                        (unsigned long long) (done >> 30),
+                                        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+                }
+                ::close(rfd);
+                if (!read_ok || done != m->experts_bytes) {
+                    munmap(h, (size_t) m->experts_bytes);
+                    h = MAP_FAILED;
+                }
+            }
+            if (h == MAP_FAILED) {
+                halo::log::warn("halo mistral5", "host expert copy failed; experts stay mapped from the pack");
+            } else {
+            const auto t_copy = std::chrono::steady_clock::now();
+            halo::log::info("halo mistral5", "pinning host experts");
+            const uint64_t chunk = 2ull << 30;
+            bool pinned_all = true;
+            uint64_t off = 0;
+            while (off < m->experts_bytes) {
+                const uint64_t n = std::min(chunk, m->experts_bytes - off);
+                const cudaError_t e = cudaHostRegister((uint8_t*) h + off, (size_t) n, cudaHostRegisterPortable);
+                if (e != cudaSuccess) {
+                    (void) cudaGetLastError();
+                    halo::log::warn("halo mistral5", "cudaHostRegister of host experts failed at %llu MiB: %s",
+                                    (unsigned long long) (off >> 20), cudaGetErrorString(e));
+                    pinned_all = false;
+                    break;
+                }
+                off += n;
+            }
+            if (pinned_all) {
+                m->expert_host = (uint8_t*) h;
+                m->expert_host_bytes = m->experts_bytes;
+                m->expert_host_pinned = true;
+                halo::log::info("halo mistral5", "experts copied to host RAM in %.1f s and pinned in %.1f s (%.2f GiB)",
+                                std::chrono::duration<double>(t_copy - t0).count(),
+                                std::chrono::duration<double>(std::chrono::steady_clock::now() - t_copy).count(),
+                                (double) m->experts_bytes / 1073741824.0);
+            } else {
+                while (off > 0) {
+                    off = off >= chunk ? off - chunk : 0;
+                    cudaHostUnregister((uint8_t*) h + off);
+                }
+                munmap(h, (size_t) m->experts_bytes);
+            }
+            }
+        } else {
+            halo::log::warn("halo mistral5", "cannot map host expert arena; experts stay mapped from the pack");
+        }
+    }
+    halo::log::info("halo mistral5", "%zu tensors, %.2f GiB on the GPU; experts %.2f GiB (%s)", m->infos.size(),
+                    (double) m->weights_bytes / 1073741824.0, (double) m->experts_bytes / 1073741824.0,
+                    m->expert_host ? "host RAM" : "mapped file");
     return m;
 }
 
@@ -370,6 +460,12 @@ class Session final : public model::ModelSession {
 public:
     Session(std::shared_ptr<Model> m, int64_t max_context) : m_(std::move(m)), max_ctx_(max_context) {}
     ~Session() override {
+        if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && timing_tokens_ > 0) {
+            const double n = (double) timing_tokens_;
+            std::fprintf(stderr, "mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f host_copy=%.1f launch/other=%.1f\n",
+                         n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n, timing_host_copy_ms_ / n,
+                         (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_ - timing_host_copy_ms_) / n);
+        }
         if (stream_) cudaStreamDestroy(stream_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
@@ -589,6 +685,7 @@ private:
     }
 
     bool forward_one(int32_t token, int64_t pos, bool need_logits) {
+        const auto t_token = std::chrono::steady_clock::now();
         const Model& m = *m_;
         using namespace kernels;
         embed_row(m.tok_emb, token, kH, emb_, stream_);
@@ -633,7 +730,9 @@ private:
                 layernorm_vec(idx_kraw_, b.idx_kn_w, b.idx_kn_b, kIdxDim, kIdxEps, idx_k_, stream_);
                 store_indexer_k(ikc, (int) pos, idx_k_, kIdxDim, stream_);
                 indexer_scores(idx_q_, idx_w_, kIdxScale, ikc, (int) pos + 1, kIdxHeads, kIdxDim, scores_, stream_);
+                const auto ts = std::chrono::steady_clock::now();
                 if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
+                timing_sparse_sync_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts).count();
                 if (cudaMemcpy(host_scores_.data(), scores_, (size_t) (pos + 1) * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess)
                     return false;
                 top_k_scores(host_scores_.data(), (int) pos + 1, kSparseTopK, host_idx_);
@@ -658,7 +757,9 @@ private:
                     // routed latent input and router logits from the normed shortcut read before attention
                     hk::bf16_proj(b.moe_down, shortcut_, latent_, kH, kMoeLatent, 1, stream_);
                     hk::bf16_proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, 1, stream_);
+                    const auto tr = std::chrono::steady_clock::now();
                     if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
+                    timing_router_sync_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
                     if (cudaMemcpy(host_router_, router_logits_, (size_t) kExperts * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess)
                         return false;
                     std::vector<int32_t> idx((size_t) kExperts);
@@ -680,12 +781,23 @@ private:
                     for (int i = 0; i < kTopK; ++i) host_ew_[i] = host_ew_[i] / wsum * kRoutedScale;
                     if (cudaMemcpyAsync(expert_w_dev_, host_ew_, (size_t) kTopK * sizeof(float), cudaMemcpyHostToDevice, stream_) != cudaSuccess)
                         return false;
-                    for (int i = 0; i < kTopK; ++i) {
-                        const uint8_t* src = m.expert_blob(b.moe_index, idx[(size_t) i]);
-                        std::memcpy(host_stage_ + (size_t) i * kBlobBytes, src, kBlobBytes);
+                    const auto tc = std::chrono::steady_clock::now();
+                    if (m.expert_host_pinned) {
+                        for (int i = 0; i < kTopK; ++i) {
+                            const uint8_t* src = m.expert_blob(b.moe_index, idx[(size_t) i]);
+                            if (cudaMemcpyAsync(expert_blobs_ + (size_t) i * kBlobBytes, src, kBlobBytes, cudaMemcpyHostToDevice, stream_) !=
+                                cudaSuccess)
+                                return false;
+                        }
+                    } else {
+                        for (int i = 0; i < kTopK; ++i) {
+                            const uint8_t* src = m.expert_blob(b.moe_index, idx[(size_t) i]);
+                            std::memcpy(host_stage_ + (size_t) i * kBlobBytes, src, kBlobBytes);
+                        }
+                        if (cudaMemcpyAsync(expert_blobs_, host_stage_, (size_t) kTopK * kBlobBytes, cudaMemcpyHostToDevice, stream_) != cudaSuccess)
+                            return false;
                     }
-                    if (cudaMemcpyAsync(expert_blobs_, host_stage_, (size_t) kTopK * kBlobBytes, cudaMemcpyHostToDevice, stream_) != cudaSuccess)
-                        return false;
+                    timing_host_copy_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc).count();
                     mxfp4_expert_ffn(expert_blobs_, kTopK, latent_, expert_w_dev_, kMoeLatent, kMoeHidden, expert_h_, expert_out_,
                                      stream_);
                     rmsnorm_vec(expert_out_, b.moe_rnorm, kMoeLatent, kEps, latent_, stream_);
@@ -696,9 +808,15 @@ private:
                 kernels::wide_write(streams_, ffn_update, b.ffn_write, b.ffn_ret, kH, kMaxForget, stream_);
             }
         }
-        if (!need_logits) return true;
+        if (!need_logits) {
+            timing_total_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_token).count();
+            ++timing_tokens_;
+            return true;
+        }
         kernels::wide_readout_rms(streams_, m.final_read, m.final_norm, kH, kEps, norm_, stream_);
         hk::bf16_proj(m.out_head, norm_, logits_, kH, kVocab, 1, stream_);
+        timing_total_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_token).count();
+        ++timing_tokens_;
         return true;
     }
 
@@ -740,6 +858,8 @@ private:
     bool bias_on_ = false;
     hk::SamplerParams last_sampling_{};
     int64_t lookups_ = 0;
+    double timing_total_ms_ = 0, timing_sparse_sync_ms_ = 0, timing_router_sync_ms_ = 0, timing_host_copy_ms_ = 0;
+    int64_t timing_tokens_ = 0;
 };
 
 }  // namespace
