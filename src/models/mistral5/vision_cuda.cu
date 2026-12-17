@@ -41,6 +41,11 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
+__device__ __forceinline__ float warp_max(float v) {
+    for (int off = 16; off > 0; off >>= 1) v = fmaxf(v, __shfl_down_sync(0xFFFFFFFFu, v, off));
+    return v;
+}
+
 __device__ __forceinline__ uint16_t f2bf(float f) { return ::halo::kernels::bf16_from_f32(f); }
 
 __global__ void rmsnorm_bf16_kernel(const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, int D, float eps,
@@ -126,7 +131,7 @@ __global__ void softmax_rows_kernel(const float* __restrict__ scores, uint16_t* 
     const float* s = scores + (size_t) row * ld;
     float mx = -INFINITY;
     for (int j = tid; j < N; j += nt) mx = fmaxf(mx, s[j]);
-    mx = warp_sum(mx);
+    mx = warp_max(mx);
     if ((tid & 31) == 0) red[tid >> 5] = mx;
     __syncthreads();
     if (tid == 0) {
