@@ -28,6 +28,7 @@ PROMPTS = ("conv", "struct", "prose")
 BASE = ["--spec", "7", "--max-context", "8192"]
 SPARSE_PINNED = ["--adapt-swaps", "0"]   # the sparse path's adaptive expert swaps move experts between builds
 DENSE_ARCH = "qwen35"
+NO_SWAP_ARCHS = {DENSE_ARCH, "mistral5"}  # no --adapt-swaps flag in these adapters
 
 
 def arch_of(model: str) -> str:
@@ -36,8 +37,8 @@ def arch_of(model: str) -> str:
 
 
 def pinned_flags(model: str) -> list[str]:
-    """The placement flags for this pack. A dense pack has no experts, and --adapt-swaps is an unknown flag to it."""
-    return [] if arch_of(model) == DENSE_ARCH else SPARSE_PINNED
+    """The placement flags for this pack. Dense packs and mistral5 have no --adapt-swaps flag."""
+    return [] if arch_of(model) in NO_SWAP_ARCHS else SPARSE_PINNED
 
 
 def engine_args(model: str, extra: list[str]) -> list[str]:
