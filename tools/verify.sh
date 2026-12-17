@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The checks that need no GPU, in one command: what a reviewer can run on a clean checkout to verify a change before
-# the GPU gates (docs/testing.md). Halocline has no hosted CI; this is the same list of checks, run locally.
+# the GPU gates (docs/testing.md). Hosted CI runs the server suite and the sm_89 CPU suite; this is the fuller local list.
 #
 #   tools/verify.sh [BUILD_DIR]
 #

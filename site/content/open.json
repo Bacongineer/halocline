@@ -19,10 +19,11 @@
     },
     {
       "title": "KLD at long context",
-      "status": "dense measured, sparse open",
-      "accept": "Scored windows placed at the deep contexts, per cache format, against the same frozen base. The dense path has its table (the depth finding); the sparse path's has not run.",
+      "status": "served KV measured, per-format open",
+      "accept": "Scored windows placed at the deep contexts, per cache format, against the same frozen base. Depth KLD is measured on the served KV for the sparse and dense profiles; the per-format tables are still open.",
       "docs": [
         "docs/testing.md",
+        "docs/longctx-gates.md",
         "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build",
         "evals/2026-11-17/halocline-d8-depth/"
       ]
@@ -93,30 +94,6 @@
       "accept": "Two same-weights runs that differ in one arithmetic choice, with each token's expert choices counted. If the tokens that change expert explain the KLD spread, the router is the cause; if not, attention and the shared path are next.",
       "docs": [
         "docs/models/qwen4-a3b.md"
-      ]
-    },
-    {
-      "title": "Kernel speed work, paused until the floor is written up",
-      "status": "open",
-      "accept": "The write-up of the kernel-pause issue: how much of the floor is the reference's arithmetic, how much the quantized weights, and the GPU expert precision arm. Kernels resume after it.",
-      "docs": [
-        "docs/roadmap.md"
-      ]
-    },
-    {
-      "title": "Loops verdicts need more prompts per bucket",
-      "status": "open",
-      "accept": "A loops verdict of FAIL means not resolved until a bucket holds enough prompts or more, with the bar read from the interval then. The gate prints inconclusive below that.",
-      "docs": [
-        "docs/longctx-gates.md"
-      ]
-    },
-    {
-      "title": "Thresholds calibrated from main against main",
-      "status": "open",
-      "accept": "The long-context limits leave provisional status from main's own spread: the depth KLD at two verify widths, and the reference arm on new seeds. The eval directory that produced each limit is named beside it.",
-      "docs": [
-        "docs/longctx-gates.md"
       ]
     },
     {
