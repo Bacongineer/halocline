@@ -762,7 +762,7 @@ class Mistral5(Dialect):
     image_end = "[IMG_END]"
     video_pad = ""
     video_marker = ""
-    in_engine_vision = False
+    in_engine_vision = True
     effort_turn = ""
     nothink_lead = ""
     forced_call_ends_reply = False
