@@ -57,6 +57,10 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
 
+// MXFP8 block-32 projection: y[n_out] = sum_k x[k] * e4m3(code[n_out,k]) * 2^(scale[n_out,k/32]-127).
+// codes: [n_out][n_in] E4M3 bytes; scales: [n_out][n_in/32] UE8M0 bytes; x: fp32 inputs; y: fp32 outputs.
+void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, void* stream);
+
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 

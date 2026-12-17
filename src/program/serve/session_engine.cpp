@@ -36,6 +36,9 @@ struct Block {
     std::vector<float> rows;
     int n_rows = 0;
     halo::model::ImageGrid grid;
+    /// Pad positions of a picture whose pad tokens are separated by break/end tokens (Pixtral); empty: contiguous.
+    std::vector<int64_t> positions;
+    int64_t end() const { return positions.empty() ? at + n_rows : positions.back() + 1; }
 };
 
 class SessionRuntime final : public Runtime {
@@ -122,8 +125,12 @@ public:
         // facts from. A counted prompt needs the room before anything is encoded, and these are the options the encode
         // sites build, so they hold whether or not the weights are in memory yet.
         std::string start_words = identity_words() + sessions_[0]->info_words();
-        if (o.vision_in_engine)
-            start_words += " " + halo::vision::media_words(halo::vision::Geometry{}, halo::vision::VideoOptions{});
+        if (o.vision_in_engine) {
+            const std::string vw = sessions_[0]->vision_media_words();
+            start_words += " " + (vw.empty() ? halo::vision::media_words(halo::vision::Geometry{},
+                                                                         halo::vision::VideoOptions{})
+                                              : vw);
+        }
         std::printf("INFO %s\n", start_words.c_str());
         std::printf("READY %lld stop\n", (long long) o.max_context);
         std::fflush(stdout);
@@ -885,13 +892,24 @@ Flow SessionRequest::prepare_image() {
         if (!is_pad(ids[(size_t) i])) { ++i; continue; }
         int32_t hdr[5];
         if (!ef.read((char*) hdr, sizeof hdr) || hdr[0] != kEmbeddingsMagic) { bad = "bad embeddings file"; break; }
-        // a run is one record's rows: a picture, or one two-frame group of a video (groups sit between their times)
+        // a picture's rows sit on its image_pad tokens; a run may be split by break/end tokens (Pixtral)
+        const int64_t want = hdr[1];
         int64_t run = 0;
-        while (i + run < n && run < hdr[1] && ids[(size_t) (i + run)] == ids[(size_t) i]) ++run;
-        if (hdr[1] != run || (i + run < n && ids[(size_t) (i + run)] == ids[(size_t) i])) { bad = "the prompt and its images do not match"; break; }
+        while (i + run < n && run < want && ids[(size_t) (i + run)] == ids[(size_t) i]) ++run;
         Block b;
         b.at = i;
         b.n_rows = hdr[1];
+        int64_t next_at = i + run;
+        if (run == want && !(i + run < n && ids[(size_t) (i + run)] == ids[(size_t) i])) {
+            // contiguous run: the original path
+        } else {
+            if (want <= 0) { bad = "the prompt and its images do not match"; break; }
+            b.positions.clear();
+            for (int64_t j = i; j < n && (int64_t) b.positions.size() < want; ++j)
+                if (ids[(size_t) j] == ids[(size_t) i]) b.positions.push_back(j);
+            if ((int64_t) b.positions.size() != want) { bad = "the prompt and its images do not match"; break; }
+            next_at = b.positions.back() + 1;
+        }
         if (hdr[2] > 0 && hdr[3] > 0 && (int64_t) hdr[2] * hdr[3] == hdr[1]) b.grid = {hdr[2], hdr[3]};
         b.rows.resize((size_t) hdr[1] * (size_t) hdr[4]);
         if (!ef.read((char*) b.rows.data(), (std::streamsize) (b.rows.size() * sizeof(float)))) { bad = "short embeddings file"; break; }
@@ -900,7 +918,7 @@ Flow SessionRequest::prepare_image() {
         h = fnv1a(b.rows.data(), b.rows.size() * sizeof(float), h);
         runtime_.req_imgs.push_back({i, h});
         blocks_.push_back(std::move(b));
-        i += run;
+        i = next_at;
     }
     if (bad.empty() && is_pad(ids[(size_t) (n - 1)])) bad = "the prompt must end with text";
     if (!bad.empty()) {
@@ -914,35 +932,66 @@ Flow SessionRequest::prepare_image() {
 // Positions at..to: text through the model's prompt path, pictures as rows, then the checkpoint of a turn or root part.
 Flow SessionRequest::read_to(int64_t to) {
     if (at == read_from)
-        for (next_block_ = 0; next_block_ < blocks_.size() && blocks_[next_block_].at < at;) ++next_block_;
+        for (next_block_ = 0; next_block_ < blocks_.size() && blocks_[next_block_].end() <= at;) ++next_block_;
+    auto text_span = [&](int64_t end) -> halo::model::Result {
+        halo::model::PrefillRequest pr;
+        pr.tokens = ids32.data() + at;
+        pr.n_tokens = (int) (end - at);
+        pr.pos = at;
+        pr.total_tokens = (int) (n - 1 - at);
+        pr.rows_after = to - end;
+        pr.more = end < n - 1;
+        const int64_t base = at;
+        pr.progress = [this, base](int k) { progress_line("PP", base + k); halo::core::progress_beat(); };
+        pr.live = [this, base](int k) {
+            halo::core::progress_beat();
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
+            if (ms - live_ms_ < 500.0 && ms >= live_ms_) return;
+            live_ms_ = ms;
+            progress_line("PL", base + k);
+        };
+        pr.stop = [this] { return runtime_.halted(); };
+        const halo::model::Result r = rt_.session().prefill_chunk(pr);
+        at = end;
+        return r;
+    };
     while (at < to) {
-        const bool image = next_block_ < blocks_.size() && blocks_[next_block_].at == at;
+        while (next_block_ < blocks_.size() && blocks_[next_block_].end() <= at) ++next_block_;
+        const bool in_image = next_block_ < blocks_.size() && blocks_[next_block_].at <= at &&
+                              at < blocks_[next_block_].end();
         halo::model::Result r;
-        if (image) {
-            const Block& b = blocks_[next_block_++];
-            r = rt_.session().prefill_embeddings(b.rows.data(), b.n_rows, at, b.grid);
-            at += b.n_rows;
+        if (in_image) {
+            Block& b = blocks_[next_block_];
+            if (b.positions.empty()) {
+                r = rt_.session().prefill_embeddings(b.rows.data(), b.n_rows, at, b.grid);
+                at += b.n_rows;
+                ++next_block_;
+            } else {
+                // Pixtral rows are separated by break/end tokens: feed each pad row and the text tokens between
+                auto it = std::lower_bound(b.positions.begin(), b.positions.end(), at);
+                const int width = b.n_rows > 0 ? (int) (b.rows.size() / (size_t) b.n_rows) : 0;
+                while (at < to && at < b.end()) {
+                    while (it != b.positions.end() && *it < at) ++it;
+                    if (it != b.positions.end() && *it == at) {
+                        const size_t k = (size_t) (it - b.positions.begin());
+                        r = rt_.session().prefill_embeddings(b.rows.data() + k * (size_t) width, 1, at,
+                                                             halo::model::ImageGrid{});
+                        if (r.ok()) { ++it; ++at; }
+                    } else {
+                        int64_t end = std::min(to, b.end());
+                        if (it != b.positions.end()) end = std::min(end, *it);
+                        if (end <= at) end = at + 1;
+                        r = text_span(end);
+                    }
+                    if (!r.ok() || runtime_.halted()) break;
+                    progress_line("PP", at);
+                }
+            }
         } else {
-            const int64_t end = next_block_ < blocks_.size() ? std::min(to, blocks_[next_block_].at) : to;
-            halo::model::PrefillRequest pr;
-            pr.tokens = ids32.data() + at;
-            pr.n_tokens = (int) (end - at);
-            pr.pos = at;
-            pr.total_tokens = (int) (n - 1 - at);
-            pr.rows_after = to - end;
-            pr.more = end < n - 1;
-            const int64_t base = at;
-            pr.progress = [this, base](int k) { progress_line("PP", base + k); halo::core::progress_beat(); };
-            pr.live = [this, base](int k) {
-                halo::core::progress_beat();
-                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
-                if (ms - live_ms_ < 500.0 && ms >= live_ms_) return;
-                live_ms_ = ms;
-                progress_line("PL", base + k);
-            };
-            pr.stop = [this] { return runtime_.halted(); };
-            r = rt_.session().prefill_chunk(pr);
-            at = end;
+            int64_t end = to;
+            if (next_block_ < blocks_.size()) end = std::min(end, blocks_[next_block_].at);
+            if (end <= at) end = at + 1;
+            r = text_span(end);
         }
         if (!r.ok()) {
             halo::log::error("halo serve", "%s", r.message.c_str());

@@ -4,6 +4,7 @@
 // token per window, processes prompts one token at a time, and reads the selected expert blobs from
 // the mapped experts section.  The math follows the Mistral vLLM reference layer by layer.
 #include "model.hpp"
+#include "vision.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
@@ -36,6 +37,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace halo::models::mistral5 {
@@ -118,6 +120,9 @@ struct Model {
     uint64_t experts_file_offset = 0;
     int expert_layers = kMoeLayers;
     bool experts_pinned = false;
+    std::unique_ptr<vision::Encoder> vision;
+    // MXFP8 trunk matrices: the handle returned by mat() is the E4M3 code pointer, mapped to its UE8M0 scales.
+    mutable std::unordered_map<const uint16_t*, const uint8_t*> mx_scales;
 
     ~Model() {
         if (expert_map_raw != nullptr) {
@@ -146,6 +151,30 @@ struct Model {
             throw std::runtime_error("mistral5: " + name + " has " + std::to_string(t.elements()) + " values, expected " +
                                      std::to_string(elements));
         return (const uint16_t*) ptrs.at(name);
+    }
+
+    // A projection weight: BF16 (as stored) or MXFP8 block-32 (type 44 codes + type 24 UE8M0 scale tensor).
+    // For MXFP8 the returned pointer is an opaque handle (the code pointer) that proj() recognises.
+    const uint16_t* mat(const std::string& name, int64_t elements = 0) const {
+        auto it = infos.find(name);
+        if (it == infos.end()) throw std::runtime_error("mistral5: the pack has no " + name);
+        const TensorInfo& t = it->second;
+        if (t.type != 44) return bf16(name, elements);
+        if (elements > 0 && (int64_t) t.elements() != elements)
+            throw std::runtime_error("mistral5: " + name + " has " + std::to_string(t.elements()) + " values, expected " +
+                                     std::to_string(elements));
+        if (t.shape.size() != 2 || t.elements() % 32 != 0)
+            throw std::runtime_error("mistral5: " + name + " is not an MXFP8 block-32 matrix");
+        if (name.size() < 8 || name.compare(name.size() - 7, 7, ".weight") != 0)
+            throw std::runtime_error("mistral5: MXFP8 tensor " + name + " is not a .weight");
+        const std::string qn = name.substr(0, name.size() - 7) + ".qscale_weight";
+        auto qi = infos.find(qn);
+        if (qi == infos.end() || qi->second.type != 24 ||
+            (int64_t) qi->second.elements() != (int64_t) t.elements() / 32)
+            throw std::runtime_error("mistral5: " + name + " has no matching UE8M0 scale tensor " + qn);
+        const uint8_t* codes = (const uint8_t*) ptrs.at(name);
+        mx_scales[reinterpret_cast<const uint16_t*>(codes)] = (const uint8_t*) ptrs.at(qn);
+        return reinterpret_cast<const uint16_t*>(codes);
     }
 
     const float* f32(const std::string& name, int64_t elements = 0) const {
@@ -212,13 +241,13 @@ std::vector<LayerW> load_layers(const Model& m) {
         } else if (mixer == '*') {
             b.mixer_kind = 1;
             b.sparse_index = sparse++;
-            b.sa_wq = m.bf16(p + "attention.wq.weight", (int64_t) 4096 * kH);
-            b.sa_wk = m.bf16(p + "attention.wk.weight", (int64_t) 256 * kH);
-            b.sa_wv = m.bf16(p + "attention.wv.weight", (int64_t) 256 * kH);
-            b.sa_wo = m.bf16(p + "attention.wo.weight", (int64_t) kH * 4096);
+            b.sa_wq = m.mat(p + "attention.wq.weight", (int64_t) 4096 * kH);
+            b.sa_wk = m.mat(p + "attention.wk.weight", (int64_t) 256 * kH);
+            b.sa_wv = m.mat(p + "attention.wv.weight", (int64_t) 256 * kH);
+            b.sa_wo = m.mat(p + "attention.wo.weight", (int64_t) kH * 4096);
             b.idx_qin_w = m.bf16(p + "attention.indexer.q_input_norm.weight", kH);
             b.idx_qin_b = m.bf16(p + "attention.indexer.q_input_norm.bias", kH);
-            b.idx_wqb = m.bf16(p + "attention.indexer.wq_b.weight", (int64_t) 512 * kH);
+            b.idx_wqb = m.mat(p + "attention.indexer.wq_b.weight", (int64_t) 512 * kH);
             b.idx_wk = m.bf16(p + "attention.indexer.wk.weight", (int64_t) 128 * kH);
             b.idx_wproj = m.bf16(p + "attention.indexer.weights_proj.weight", 4LL * kH);
             b.idx_kn_w = m.bf16(p + "attention.indexer.k_norm.weight", 128);
@@ -244,12 +273,12 @@ std::vector<LayerW> load_layers(const Model& m) {
                 b.moe_down = m.bf16(fp + "routed_expert_down_proj.weight", (int64_t) kMoeLatent * kH);
                 b.moe_up = m.bf16(fp + "routed_expert_up_proj.weight", (int64_t) kH * kMoeLatent);
                 b.moe_rnorm = m.bf16(fp + "routed_expert_norm.weight", kMoeLatent);
-                b.moe_shared_w1 = m.bf16(fp + "shared_experts.w1.weight", (int64_t) kMoeHidden * kH);
-                b.moe_shared_w2 = m.bf16(fp + "shared_experts.w2.weight", (int64_t) kH * kMoeHidden);
+                b.moe_shared_w1 = m.mat(fp + "shared_experts.w1.weight", (int64_t) kMoeHidden * kH);
+                b.moe_shared_w2 = m.mat(fp + "shared_experts.w2.weight", (int64_t) kH * kMoeHidden);
             } else {
                 b.ffn_kind = 1;
-                b.dense_w1 = m.bf16(fp + "ffn.ffn.w1.weight", (int64_t) kDenseHidden * kH);
-                b.dense_w2 = m.bf16(fp + "ffn.ffn.w2.weight", (int64_t) kH * kDenseHidden);
+                b.dense_w1 = m.mat(fp + "ffn.ffn.w1.weight", (int64_t) kDenseHidden * kH);
+                b.dense_w2 = m.mat(fp + "ffn.ffn.w2.weight", (int64_t) kH * kDenseHidden);
             }
             sub += 2;
         } else {
@@ -297,13 +326,42 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         return nullptr;
     }
     GgufFile gg(path);
+    // MXFP8 trunk: type 44 .weight tensors carry a companion type 24 .qscale_weight UE8M0 tensor.
+    std::map<std::string, uint32_t> gtypes;
+    for (const TensorInfo& t : gg.tensors()) gtypes[t.name] = t.type;
+    auto mx_scale_name = [](const std::string& weight_name, std::string& out) -> bool {
+        if (weight_name.size() < 8 || weight_name.compare(weight_name.size() - 7, 7, ".weight") != 0) return false;
+        out = weight_name.substr(0, weight_name.size() - 7) + ".qscale_weight";
+        return true;
+    };
     for (const TensorInfo& t : gg.tensors()) {
-        if (skipped_weight(t.name)) continue;
+        if (t.type == 44) {
+            std::string qn;
+            if (!mx_scale_name(t.name, qn) || t.shape.size() != 2 || t.elements() % 32 != 0 ||
+                gtypes.count(qn) == 0 || gtypes[qn] != 24) {
+                err = "mistral5: MXFP8 tensor " + t.name + " has no valid block-32 scale tensor";
+                return nullptr;
+            }
+        }
+    }
+    for (const TensorInfo& t : gg.tensors()) {
+        if (t.type == 44) {
+            // kept with its scales below
+        } else if (t.type == 24) {
+            std::string wn;
+            if (t.name.size() < 15 || t.name.compare(t.name.size() - 14, 14, ".qscale_weight") != 0) continue;
+            wn = t.name.substr(0, t.name.size() - 14) + ".weight";
+            if (gtypes.count(wn) == 0 || gtypes[wn] != 44) continue;   // a plain BF16/F32 pack: skip
+        } else if (skipped_weight(t.name)) {
+            continue;
+        }
         m->infos[t.name] = t;
     }
     uint64_t total = 0;
     for (const auto& [name, t] : m->infos) {
-        if (t.type != 30 && t.type != 0) {
+        const bool mx_pair = t.type == 44 || (t.type == 24 && name.size() >= 14 &&
+                                              name.compare(name.size() - 14, 14, ".qscale_weight") == 0);
+        if (t.type != 30 && t.type != 0 && !mx_pair) {
             err = "mistral5: unsupported kept tensor type for " + name;
             return nullptr;
         }
@@ -653,6 +711,34 @@ public:
             return fail("mistral5: logprobs kernel failed");
         return {};
     }
+    Result encode_image(const uint8_t* data, size_t bytes, std::vector<float>& rows, int& n_rows,
+                        model::ImageGrid& grid) override {
+        if (!m_->vision) return fail("mistral5: started without --vision");
+        int nx = 0, ny = 0;
+        std::string e;
+        if (!m_->vision->encode_image(data, bytes, rows, n_rows, nx, ny, e)) return fail("mistral5: " + e);
+        grid = {nx, ny};
+        return {};
+    }
+    Result encode_patches(const std::vector<float>& patches, int w, int h, std::vector<float>& rows) override {
+        (void) patches; (void) w; (void) h; (void) rows;
+        return {model::Status::NotImplemented, "mistral5: reads no video"};
+    }
+    void images_done() override {
+        if (m_->vision) m_->vision->release_workspace();
+    }
+    Result prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid grid) override {
+        (void) grid;
+        if (n_rows < 0 || pos < 0 || pos + n_rows > max_ctx_) return fail("mistral5: the image passes the context");
+        if (pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
+        for (int i = 0; i < n_rows; ++i)
+            if (!forward_one(0, pos + i, false, rows + (size_t) i * kH)) return fail("mistral5: forward failed");
+        return {};
+    }
+    std::string vision_media_words() const override {
+        // 55x55 merged tokens plus 55 row breaks for the largest 1540x1540 picture; no video
+        return "media_max_tokens=3080 media_max_frames=0";
+    }
     size_t running_bytes() const override {
         return 16 + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4 + (size_t) kGdpLayers * 3 * kConvCh * 4;
     }
@@ -711,11 +797,26 @@ private:
         return true;
     }
 
-    bool forward_one(int32_t token, int64_t pos, bool need_logits) {
+    // One trunk projection: BF16 as stored, or MXFP8 block-32 dequantized in the matvec kernel.
+    void proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out) {
+        const auto it = m_->mx_scales.find(w);
+        if (it != m_->mx_scales.end())
+            kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), it->second, x, y, n_in, n_out, stream_);
+        else
+            hk::bf16_proj(w, x, y, n_in, n_out, 1, stream_);
+    }
+
+    bool forward_one(int32_t token, int64_t pos, bool need_logits, const float* embed_override = nullptr) {
         const auto t_token = std::chrono::steady_clock::now();
         const Model& m = *m_;
         using namespace kernels;
-        embed_row(m.tok_emb, token, kH, emb_, stream_);
+        if (embed_override != nullptr) {
+            if (cudaMemcpyAsync(emb_, embed_override, (size_t) kH * sizeof(float), cudaMemcpyHostToDevice, stream_) !=
+                cudaSuccess)
+                return false;
+        } else {
+            embed_row(m.tok_emb, token, kH, emb_, stream_);
+        }
         kernels::wide_init(emb_, kH, streams_, stream_);
         for (const LayerW& b : m.layers) {
             kernels::wide_read_rms(streams_, b.attn_read, b.attn_norm, kH, kEps, norm_, stream_);
@@ -746,12 +847,12 @@ private:
                 uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
                 uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
                 uint16_t* ikc = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
-                hk::bf16_proj(b.sa_wq, norm_, sa_q_, kH, 4096, 1, stream_);
-                hk::bf16_proj(b.sa_wk, norm_, sa_k_, kH, 256, 1, stream_);
-                hk::bf16_proj(b.sa_wv, norm_, sa_v_, kH, 256, 1, stream_);
+                proj(b.sa_wq, norm_, sa_q_, kH, 4096);
+                proj(b.sa_wk, norm_, sa_k_, kH, 256);
+                proj(b.sa_wv, norm_, sa_v_, kH, 256);
                 store_sparse_kv(kc, vc, (int) pos, sa_k_, sa_v_, kSparseHeadDim, stream_);
                 layernorm_vec(norm_, b.idx_qin_w, b.idx_qin_b, kH, kIdxEps, idx_qin_, stream_);
-                hk::bf16_proj(b.idx_wqb, idx_qin_, idx_q_, kH, 512, 1, stream_);
+                proj(b.idx_wqb, idx_qin_, idx_q_, kH, 512);
                 hk::bf16_proj(b.idx_wk, norm_, idx_kraw_, kH, 128, 1, stream_);
                 hk::bf16_proj(b.idx_wproj, norm_, idx_w_, kH, 4, 1, stream_);
                 layernorm_vec(idx_kraw_, b.idx_kn_w, b.idx_kn_b, kIdxDim, kIdxEps, idx_k_, stream_);
@@ -767,20 +868,20 @@ private:
                 if (cudaMemcpyAsync(idx_dev_, host_idx_.data(), (size_t) nk * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) != cudaSuccess)
                     return false;
                 sparse_attn(sa_q_, kc, vc, idx_dev_, nk, kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_, stream_);
-                hk::bf16_proj(b.sa_wo, sa_attn_, update_, 4096, kH, 1, stream_);
+                proj(b.sa_wo, sa_attn_, update_, 4096, kH);
             }
             kernels::wide_write(streams_, update_, b.attn_write, b.attn_ret, kH, kMaxForget, stream_);
             if (b.ffn_kind != 0) {
                 kernels::wide_read_rms(streams_, b.ffn_read, b.ffn_norm, kH, kEps, ffn_in_, stream_);
                 if (b.ffn_kind == 1) {
-                    hk::bf16_proj(b.dense_w1, ffn_in_, a_, kH, kDenseHidden, 1, stream_);
+                    proj(b.dense_w1, ffn_in_, a_, kH, kDenseHidden);
                     clamped_relu2(a_, kDenseHidden, b_, stream_);
-                    hk::bf16_proj(b.dense_w2, b_, ffn_out_, kDenseHidden, kH, 1, stream_);
+                    proj(b.dense_w2, b_, ffn_out_, kDenseHidden, kH);
                 } else {
                     // shared expert
-                    hk::bf16_proj(b.moe_shared_w1, ffn_in_, a_, kH, kMoeHidden, 1, stream_);
+                    proj(b.moe_shared_w1, ffn_in_, a_, kH, kMoeHidden);
                     clamped_relu2(a_, kMoeHidden, b_, stream_);
-                    hk::bf16_proj(b.moe_shared_w2, b_, shared_out_, kMoeHidden, kH, 1, stream_);
+                    proj(b.moe_shared_w2, b_, shared_out_, kMoeHidden, kH);
                     // routed latent input and router logits from the normed shortcut read before attention
                     hk::bf16_proj(b.moe_down, shortcut_, latent_, kH, kMoeLatent, 1, stream_);
                     hk::bf16_proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, 1, stream_);
@@ -950,6 +1051,23 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
     if (req.max_context > 1048576) {
         err = "mistral5: --max-context is beyond the model's 1048576 cells";
         return nullptr;
+    }
+    if (req.vision) {
+        core::ModelFile mf;
+        std::string e;
+        if (!mf.open(path, e)) { err = "mistral5: " + e; return nullptr; }
+        const core::FileRange range = mf.range("vision/mmproj");
+        if (range.empty()) {
+            err = "mistral5: --vision needs a pack with the vision/mmproj section (convert with --vision)";
+            return nullptr;
+        }
+        m->vision = std::make_unique<vision::Encoder>();
+        if (!m->vision->open(range, e)) {
+            err = "mistral5: " + e;
+            return nullptr;
+        }
+        halo::log::info("halo mistral5", "vision encoder ready: Pixtral %d layers, %d hidden, BF16 mapped from the pack",
+                        30, 2048);
     }
     return m;
 }

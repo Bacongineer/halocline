@@ -47,7 +47,8 @@ public:
 
     model::Result load(const model::LoadRequest& req, std::unique_ptr<model::LoadedModel>& out) const override {
         if (req.paths.empty()) return {model::Status::Error, "mistral5: no model file"};
-        if (req.vision) return {model::Status::Error, "mistral5: vision is not wired in this build (start text-only)"};
+        if (req.vision && !req.vision_in_engine)
+            return {model::Status::Error, "mistral5: --vision-external is not supported; use --vision (dynamic)"};
         if (!req.kv.empty() && req.kv != "fp16" && req.kv != "bf16")
             return {model::Status::Error, "mistral5: --kv " + req.kv + " is not supported; this build keeps BF16 K/V"};
         std::string err;
