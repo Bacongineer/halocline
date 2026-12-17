@@ -7,6 +7,10 @@ namespace halo::models::mistral5::kernels {
 
 // A row of the BF16 token embedding table as float32 values.
 void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, void* stream);
+// Same, with the token id read from device memory (a draft chain's previous pick).
+void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, float* out, void* stream);
+// out[i] = a[i] + b[i].
+void residual_add(const float* a, const float* b, int n, float* out, void* stream);
 
 // Initial wide residual streams: all three streams copy the embedding row as BF16.
 void wide_init(const float* embed, int H, uint16_t* streams, void* stream);

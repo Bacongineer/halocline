@@ -38,6 +38,19 @@ __global__ void embed_kernel(const uint16_t* __restrict__ table, int32_t token, 
     out[i] = bf_to_f(table[(size_t) token * H + i]);
 }
 
+__global__ void embed_dev_kernel(const uint16_t* __restrict__ table, const int32_t* __restrict__ token, int H,
+                                 float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= H) return;
+    out[i] = bf_to_f(table[(size_t) (*token) * H + i]);
+}
+
+__global__ void residual_add_kernel(const float* __restrict__ a, const float* __restrict__ b, int n, float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    out[i] = a[i] + b[i];
+}
+
 __global__ void wide_init_kernel(const float* __restrict__ embed, int H, uint16_t* __restrict__ streams) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
     if (i >= H) return;
@@ -381,6 +394,18 @@ void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, voi
     const int threads = 256, blocks = (n_embd + threads - 1) / threads;
     embed_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(table, token, n_embd, out);
     check("embed_row");
+}
+
+void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, float* out, void* stream) {
+    const int threads = 256, blocks = (n_embd + threads - 1) / threads;
+    embed_dev_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(table, token, n_embd, out);
+    check("embed_row_dev");
+}
+
+void residual_add(const float* a, const float* b, int n, float* out, void* stream) {
+    const int threads = 256, blocks = (n + threads - 1) / threads;
+    residual_add_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(a, b, n, out);
+    check("residual_add");
 }
 
 void wide_init(const float* embed, int H, uint16_t* streams, void* stream) {

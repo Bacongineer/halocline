@@ -142,3 +142,28 @@ The live server started with the page cache warm.
   Mistral's tool-call format.
 - **Quality:** no external BF16 KLD base exists for this model on this engine. Checks cover tensor verification,
   coherent outputs, layer math review and greedy identity before and after the expert cache.
+
+## Speed runtime changes (2026-12-17, `halo-mistral-speed`)
+
+Worktree `/home/tcrypt/wt-halo-mistral-speed`, branch `halo-mistral-speed`. Build/test done on omarchy; GPU
+validation on the 4090 is left to the main agent.
+
+- **MTP drafter wired:** `--spec 2..4` (default planned 4 when the pack carries `mtp_linear.weight`; pass `--spec 0` for the
+  old path). The session loads the `mtp_layers.0.*` non-expert tensors from the `gguf` section, uses expert ordinal 28
+  from the `experts` section, keeps its own BF16 sparse-MQA K/V and indexer K caches, fills them from the target's
+  normed hidden rows during prefill and accepted windows, and drafts 1..3 tokens through the MTP trunk, sparse MQA,
+  indexer, shortcut latent MoE and shared/untied head. Drafts are verified by the target window through the shared
+  `ModelSession::draft_begin`/`draft_end`/`decode_window` path; greedy output is checked against `--spec 0` on the
+  card.
+- **Draft head subset:** by default the drafter scores the leading 32,768 rows of `output.weight` (all special tokens
+  0..999 plus the low Tekken ranks, contiguous so row index is token id). `--draft-vocab FILE` selects another
+  ascending int32 token subset and gathers those head rows at load with `gather_rows`/`map_ids`. The target head is
+  always full for verification, so the subset changes speed and acceptance only.
+- **Batched rows:** `prefill_chunk` runs chunks of up to 8 tokens and `decode_window` runs 1..4-row verify windows
+  through one `forward_rows` loop. BF16 projections batch over rows (weight read once per chunk/window, bit-identical
+  per column), sparse indexer top-k and MoE routing sync once per layer per chunk/window instead of once per token,
+  and GDP conv/recurrence, sparse attention and expert FFNs stay per-row in stream order. Running state now also
+  saves the drafter's waiting tail row and tail cell; checkpoints and restart paths otherwise keep the old shape.
+- **Checks run:** `ninja halocline` (Release, sm_89, CUDA 13.5), `mistral5_draft_vocab_test` (CPU, pass),
+  `tools/check_model_layering.py` and `tools/check_cu_includes.sh` pass. GPU validation pending: greedy identity
+  `--spec 0` old vs new, `--spec 4` vs `--spec 0`, acceptance and speed at 8K/64K/262K, MTP memory fit.
