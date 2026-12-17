@@ -30,12 +30,12 @@ Each row is a gate that is missing or has been run once. "Blocks" says what cann
 | Gate | Why it matters | Acceptance | Blocks |
 |---|---|---|---|
 | Dense 262K, identity, speed | the 262,144-token load passed on 2026-11-18 (release ea5868de, a needle at 252,483 tokens found); the like-for-like NInfer smoke ran the same day at K8V4/175,616, prose 9-10% under; build-to-build greedy identity has not run | build-to-build greedy identity, and decode at or above NInfer on prose at 262K | the claim that dense replaces NInfer |
-| Varying-context KLD | the gate scores 512-token chunks with a 256-token prefill, so KV error at depth is invisible | KLD of scored windows at 200K and beyond, per KV format, against the same base (dense is measured at 65,536 and 140,288 for int8, K8V4 and rotated 4-bit, and at 174,080 for K8V4 and rotated 4-bit) | the claim that KV holds up past 174,080 (`evals/2026-11-17/halocline-d8-depth`, `evals/2026-11-18/halocline-long-context`); the sparse path has no depth KLD; harness for all three models in `tools/longctx` ([long-context gates](longctx-gates.md)), not yet run |
+| Varying-context KLD | the gate scores 512-token chunks with a 256-token prefill, so KV error at depth is invisible | KLD of scored windows at 200K and beyond, per KV format, against the same base (dense is measured at 65,536 and 140,288 for int8, K8V4 and rotated 4-bit, and at 174,080 for K8V4 and rotated 4-bit) | per-KV-format depth claims on the dense path; depth KLD on the served KV is measured and calibrated on all three profiles (`evals/2026-12-09/a3b-gates`, `evals/2026-12-13/gates`, [long-context gates](longctx-gates.md), updated 2026-12-17) |
 | Sampling distribution | greedy identity says nothing about the sampler under temperature | seeded sampling, N runs per prompt, top-1 and top-10 frequency within the run-to-run interval of the reference build (`tools/sampling_dist/` exists; not yet run) | "sampling is unchanged" |
 | Task suite (SWE-bench) | KLD does not predict task outcomes near the baseline | fixed subset, fixed scaffold, resolve rate with an interval, recorded per config | any "as good as BF16 on tasks" claim |
 | Broader tool-call set | the paper behind the tool check found that whether-to-call flips before which-tool | 20 or more prompts, whether-to-call accuracy against the BF16 reference path (`tools/tool_calls/` holds 24 labelled cases; not yet run) | "tool calls are preserved" beyond one example |
-| RULER-style long context | one needle at two depths is a retrieval check, not a context-quality check | multi-needle, multi-hop and aggregation tasks at 36K, 137K, 200K; retrieval and variable tracking at each model's depths (to 261K) are in `tools/longctx` ([long-context gates](longctx-gates.md)), not yet run | long-context quality claims |
-| Degeneration and KV streaming at depth | long contexts provoke repetition loops that KLD means do not show; `--kv-resident` must serve the same cells as the whole cache | loop rate, seq-rep-4 and distinct-4 of seeded long generations against the fp16-KV arm; `--kv-resident` rows byte-identical to the whole cache ([long-context gates](longctx-gates.md)); not yet run | "quantized KV does not loop at depth", KV streaming changes |
+| RULER-style long context | one needle at two depths is a retrieval check, not a context-quality check | multi-needle, multi-hop and aggregation tasks at 36K, 137K, 200K; retrieval and variable tracking at each model's depths (to 261K) are in `tools/longctx` ([long-context gates](longctx-gates.md)) | long-context quality claims beyond retrieval and tracing; RULER retrieval and tracing measured and calibrated on all three profiles (`evals/2026-12-13/gates`, 2026-12-17) |
+| Degeneration and KV streaming at depth | long contexts provoke repetition loops that KLD means do not show; `--kv-resident` must serve the same cells as the whole cache | loop rate, seq-rep-4 and distinct-4 of seeded long generations against the fp16-KV arm; `--kv-resident` rows byte-identical to the whole cache ([long-context gates](longctx-gates.md)) | seeded long-generation arms and per-format KV claims; loop baselines measured on the A3B, 27B and Flash-Next, and `--kv-resident` identity measured on the A3B (`evals/2026-12-13/gates`, `evals/2026-12-09/a3b-kv-resident-identity`, 2026-12-17) |
 | Strata KLD | retired with Strata 0.2.10 on 2026-11-18; that engine is no longer served | not planned | nothing |
 | Concurrency and cancellation | one slot is the supported mode; cancellation and reconnect paths are untested under load | scripted concurrent clients, aborts mid-stream, no stuck leases | multi-client serving |
 
@@ -73,8 +73,9 @@ state and smoke rows; its greedy identity row and the second table's rows are op
 
 ## Running the no-GPU checks (`tools/verify.sh`)
 
-Halocline has no hosted CI (the inherited workflows were removed in 33cfca03 so nothing runs on push), so this script is
-the list of checks a reviewer runs before the GPU gates:
+Hosted CI on every pull request and push to `main` runs the server suite and builds every target for sm_89 with the CPU
+suite under CUDA hidden (`.github/workflows/ci.yml`). CodeQL and dependency review also run. This script is the fuller
+local list a reviewer runs before the GPU gates:
 
 ```sh
 PYTHON=<python with requirements-test.txt> tools/verify.sh            # structure checks and Python suites
