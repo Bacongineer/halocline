@@ -238,6 +238,9 @@ public:
         return {Status::NotImplemented, "this model reads no video"};
     }
     virtual bool reads_patches() const { return false; }
+    /// An image's embedding rows may sit on pad tokens separated by break/end tokens (Pixtral); false: one contiguous
+    /// pad run per picture (the original layout).
+    virtual bool images_spread() const { return false; }
     /// A request's pictures are encoded: the encoder gives its memory back.
     virtual void images_done() {}
     /// Feeds `n_rows` embedding rows (from encode_image) at positions pos.. instead of token embeddings; `grid` as

@@ -1,25 +1,75 @@
 // src/models/mistral5/vision.cpp - Pixtral preprocessing (CPU) around the CUDA encoder.
+//
+// The reference is mistral-common 2.0.0rc1 ImageEncoder/transform_image: RGBA composited on white, resize the
+// float32 RGB image with area interpolation to nx*28 by ny*28 pixels, normalize with the CLIP mean/std, and cut
+// 14x14 patches in raster order (channel, row, column). OpenCV was not installed in the Mistral venv, so the area
+// resampler here is a separable box filter (the exact integral cv2.INTER_AREA computes for downscaling); parity
+// against cv2 on upscales and real images still needs the reference venv with opencv.
 #include "vision.hpp"
 
-#include "halo/core/model_file.hpp"
 #include "halo/vision/preprocess.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_GIF
+#include "vision/stb_image.h"
+
 namespace halo::models::mistral5::vision {
 namespace {
 
-constexpr double kMean[3] = {0.48145466, 0.4578275, 0.40821073};
-constexpr double kStd[3] = {0.26862954, 0.26130258, 0.27577711};
+constexpr float kMean[3] = {0.48145466f, 0.4578275f, 0.40821073f};
+constexpr float kStd[3] = {0.26862954f, 0.26130258f, 0.27577711f};
 constexpr int kPatch = 14, kMerge = 2, kMaxSide = 1540;
+constexpr int64_t kMaxImagePixels = 64ll << 20;
 
-// Area resampling (cv2.INTER_AREA-like): integrate the source over each output pixel's footprint.
-void resample_axis(const uint8_t* src, int sw, int sh, int dw, int dh, bool horiz, std::vector<uint8_t>& dst) {
+struct ImageF {
+    int w = 0, h = 0;
+    std::vector<float> rgb;   // interleaved float32 0..255, as cv2.resize receives
+};
+
+bool decode_rgb_white(const uint8_t* data, size_t len, ImageF& out, std::string& err) {
+    if (data == nullptr || len == 0) { err = "empty image"; return false; }
+    const int n = (int) std::min<size_t>(len, 0x7fffffff);
+    int w = 0, h = 0, c = 0;
+    if (!stbi_info_from_memory(data, n, &w, &h, &c)) {
+        err = stbi_failure_reason() ? stbi_failure_reason() : "unreadable image";
+        return false;
+    }
+    if ((int64_t) w * (int64_t) h > kMaxImagePixels) {
+        err = "the image is " + std::to_string(w) + "x" + std::to_string(h) + " pixels; the limit is " +
+              std::to_string(kMaxImagePixels >> 20) + " megapixels";
+        return false;
+    }
+    uint8_t* px = stbi_load_from_memory(data, n, &w, &h, &c, 4);
+    if (!px) {
+        err = stbi_failure_reason() ? stbi_failure_reason() : "unreadable image";
+        return false;
+    }
+    out.w = w;
+    out.h = h;
+    out.rgb.resize((size_t) w * h * 3);
+    for (size_t i = 0, np = (size_t) w * h; i < np; ++i) {
+        const float a = (float) px[i * 4 + 3] / 255.0f;
+        for (int ch = 0; ch < 3; ++ch) {
+            const float v = (float) px[i * 4 + ch] * a + 255.0f * (1.0f - a);
+            out.rgb[i * 3 + ch] = (float) std::lround(v);
+        }
+    }
+    stbi_image_free(px);
+    return true;
+}
+
+void resample_axis_f(const float* src, int sw, int sh, int dw, int dh, bool horiz, std::vector<float>& dst) {
     if (horiz) {
-        // src is sh rows x sw; output dw columns
-        dst.assign((size_t) dw * (size_t) sh * 3, 0);
+        dst.assign((size_t) dw * (size_t) sh * 3, 0.f);
         const double scale = (double) sw / (double) dw;
         std::vector<std::pair<int, double>> taps;
         for (int x = 0; x < dw; ++x) {
@@ -34,18 +84,17 @@ void resample_axis(const uint8_t* src, int sw, int sh, int dw, int dh, bool hori
             }
             if (sum <= 0.0) { taps.push_back({std::min(sw - 1, std::max(0, (int) a)), 1.0}); sum = 1.0; }
             for (int y = 0; y < sh; ++y) {
-                const uint8_t* row = src + ((size_t) y * sw) * 3;
-                uint8_t* out = dst.data() + ((size_t) y * dw + x) * 3;
+                const float* row = src + ((size_t) y * sw) * 3;
+                float* out = dst.data() + ((size_t) y * dw + x) * 3;
                 for (int ch = 0; ch < 3; ++ch) {
                     double acc = 0.0;
                     for (const auto& t : taps) acc += row[(size_t) t.first * 3 + ch] * t.second;
-                    int v = (int) std::lrint(acc / sum);
-                    out[ch] = (uint8_t) std::clamp(v, 0, 255);
+                    out[ch] = (float) (acc / sum);
                 }
             }
         }
     } else {
-        dst.assign((size_t) sw * (size_t) dh * 3, 0);
+        dst.assign((size_t) sw * (size_t) dh * 3, 0.f);
         const double scale = (double) sh / (double) dh;
         std::vector<std::pair<int, double>> taps;
         for (int y = 0; y < dh; ++y) {
@@ -62,31 +111,30 @@ void resample_axis(const uint8_t* src, int sw, int sh, int dw, int dh, bool hori
             for (int x = 0; x < sw * 3; ++x) {
                 double acc = 0.0;
                 for (const auto& t : taps) acc += src[(size_t) t.first * sw * 3 + x] * t.second;
-                const int v = (int) std::lrint(acc / sum);
-                dst[(size_t) y * sw * 3 + x] = (uint8_t) std::clamp(v, 0, 255);
+                dst[(size_t) y * sw * 3 + x] = (float) (acc / sum);
             }
         }
     }
 }
 
-halo::vision::Image resize_area(const halo::vision::Image& src, int dw, int dh) {
-    halo::vision::Image out;
+ImageF resize_area_f(const ImageF& src, int dw, int dh) {
+    ImageF out;
     out.w = dw;
     out.h = dh;
     if (src.w == dw && src.h == dh) {
         out.rgb = src.rgb;
         return out;
     }
-    const uint8_t* cur = src.rgb.data();
+    const float* cur = src.rgb.data();
     int cw = src.w, ch = src.h;
-    std::vector<uint8_t> mid, fin;
+    std::vector<float> mid, fin;
     if (cw != dw) {
-        resample_axis(cur, cw, ch, dw, ch, true, mid);
+        resample_axis_f(cur, cw, ch, dw, ch, true, mid);
         cur = mid.data();
         cw = dw;
     }
     if (ch != dh) {
-        resample_axis(cur, cw, ch, cw, dh, false, fin);
+        resample_axis_f(cur, cw, ch, cw, dh, false, fin);
         cur = fin.data();
         ch = dh;
     }
@@ -94,14 +142,14 @@ halo::vision::Image resize_area(const halo::vision::Image& src, int dw, int dh) 
     return out;
 }
 
-// Normalize to planar [3][h][w] with the CLIP/Mistral constants, then cut raster-order 14x14 patches.
-void patchify_raster(const halo::vision::Image& img, std::vector<float>& patches) {
+// Normalize to planar [3][h][w] and cut raster-order 14x14 patches (channel, row, column order per patch).
+void patchify_raster(const ImageF& img, std::vector<float>& patches) {
     const int pw = img.w / kPatch, ph = img.h / kPatch;
     const size_t plane = (size_t) img.w * img.h;
     std::vector<float> planar(plane * 3);
     for (size_t i = 0; i < plane; ++i)
         for (int c = 0; c < 3; ++c)
-            planar[c * plane + i] = (float) ((img.rgb[i * 3 + c] / 255.0 - kMean[c]) / kStd[c]);
+            planar[c * plane + i] = (img.rgb[i * 3 + c] / 255.0f - kMean[c]) / kStd[c];
     const size_t row = (size_t) 3 * kPatch * kPatch;
     patches.assign((size_t) pw * ph * row, 0.f);
     size_t n = 0;
@@ -133,14 +181,14 @@ Fit fit_size(int w, int h) {
 }
 
 bool preprocess_image(const uint8_t* data, size_t bytes, Fit& fit, std::vector<float>& patches, std::string& err) {
-    halo::vision::Image img;
-    if (!halo::vision::decode_image(data, bytes, img, err)) return false;
+    ImageF img;
+    if (!decode_rgb_white(data, bytes, img, err)) return false;
     fit = fit_size(img.w, img.h);
     if (fit.nx <= 0 || fit.ny <= 0) {
         err = "bad image size";
         return false;
     }
-    const halo::vision::Image canvas = resize_area(img, fit.w, fit.h);
+    const ImageF canvas = resize_area_f(img, fit.w, fit.h);
     patchify_raster(canvas, patches);
     return true;
 }
