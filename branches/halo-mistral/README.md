@@ -1,123 +1,144 @@
-# `branches/halo-mistral/` — Mistral 5 Nano (95B-A7B-Preview) in Halocline
+# `branches/halo-mistral/`
 
-Experimental text branch cut from `release/0.5.2` (2026-12-17). It is not gated and nothing here is planned to gate.
+Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview, Mistral AI, 2026-12-17) on Halocline's own forward. **Research and
+unsupported.** This branch is not supported the way `main` is. The build is available: it compiles, converts the
+checkpoint to a `.halo` pack, and serves text chat on one RTX 4090. `main` never writes in this folder.
+
+## The model
+
+Mistral 5 Nano Preview has 95.2B parameters and 6.7B active per token. Source:
+<https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview>, revision
+`9cd610c3f4de49ebdaed5ca745acee74757713d6`. Reference implementation:
+<https://github.com/mistral/Mistral5-NemoChonk-Preview> (Mistral's vLLM fork, Apache-2.0).
+
+| Property | Value |
+|---|---|
+| Architecture id | `mistral5` |
+| Parameters | 95.2B total, 6.7B active |
+| Sublayers | 72: 32 Gated DeltaProduct, 8 sparse MQA with a DSA indexer, 28 shortcut latent MoE, 4 dense FFN |
+| Experts | 512 routed per MoE sublayer, top 10 plus 1 shared; latent width 768, expert hidden width 4096 |
+| Residual | 3-stream wide residual, NoPE (no rotary position embedding) |
+| Context | 262,144 native; this branch serves 8,192 |
+| Vocabulary | 262,144, Tekken v15 |
+| Drafting | built-in 3-token MTP layer; packed, not wired in this build |
+| Vision | Pixtral encoder; not packed |
+| Licence | Mistral 5 Ecosystem Open-Weight License |
+
+The checkpoint is 4 safetensors shards with 63.28 GB of tensor payload. [`PLAN.md`](PLAN.md) has the research, source
+values, layer math and layout corrections measured from the checkpoint.
+
+## What this branch adds
 
 | Path | What |
 |---|---|
-| [`PLAN.md`](PLAN.md) | Research and plan: architecture, sources, fit, levers, corrections |
-| `examples/mistral5-text.json` | Local server config (port 8100, text-only) |
-| [`evals/`](evals/) | Measurements from this branch |
+| `src/models/mistral5/adapter.cpp`, `model.cpp`, `model.hpp` | registration, validation, geometry, Mistral pre-tokenizer, BF16 trunk weights in VRAM, 12.9 GiB per-layer LRU VRAM expert cache (148 slots per layer), mapped experts section copies, 40-block forward, running-state checkpoints |
+| `src/models/mistral5/kernels/mxfp4.cu` | routed expert w1 clamped ReLU^2 and weighted w2 sum over packed E2M1 + E8M0 blobs |
+| `src/models/mistral5/kernels/ops.cu`, `include/halo/models/mistral5/kernels.hpp` | wide residual read/write, conv4 + SiLU, GDP recurrence, gated RMSNorm, LayerNorm, indexer scores, sparse MQA attention, BF16 cache stores, clamped ReLU^2, embedding gather |
+| `serve/models/mistral5.py` | Mistral v15 dialect: template, thinking split, `[TOOL_CALLS]name[ARGS]` parser, `[IMG]` markers; registered in `serve/models/__init__.py` |
+| `serve/server.py`, `serve/handler.py`, `serve/engine/modelfile.py` | Mistral template and tokenizer pack support |
+| `src/program/tokenizer/tekken.cpp`, `pretok_mistral.cpp`, `bpe.cpp`, `unicode_flags.*` | Tekken v15 tokenizer, Mistral pre-tokenizer, Unicode flags |
+| `src/program/serve/protocol.cpp` | loads `tokenizer/tekken.json` when a pack carries it |
+| `tools/convert/mistral5.py`, `tools/convert/test_mistral5.py` | checkpoint to `.halo` pack, with tests |
+| `tools/tokenizer.py`, `tools/test_tokenizer.py` | Python Tekken tokenizer and parity tests |
+| `CMakeLists.txt`, `cmake/models.cmake`, `tools/check_model_layering.py` | builds `mistral5` as part of `HALO_MODELS` |
+| `branches/halo-mistral/` | `PLAN.md`, this README, `examples/mistral5-text.json`, `evals/2026-12-17/` |
 
-## Live service (2026-12-17)
+The shared engine changes stay narrow: a tokenizer pre-tokenizer, Tekken loading in the protocol, the model build entry
+and the layering check.
 
-Tailnet only: `https://aphotic.tail2a8bb.ts.net:8100/v1` (proxy to `127.0.0.1:8100` on aphotic, `tailscale serve --https=8100`).
-Model id `Mistral-5-Nano-95B-A7B-Preview`. API key off, grammar off, `--max-context 8192`, prompt cache default 6,
-`--allowed-host aphotic.tail2a8bb.ts.net`, text only. Server and engine are detached processes started with
-`setsid -f` from `/home/tcrypt/halo-mistral` (`serve/` + `tools/tokenizer.py` + `tools/model_file.py` copied from this
-branch; Python `/home/tcrypt/.venvs/halo-server/bin/python` with jinja2 and regex).
+## Pack
 
-Engine command line it runs:
-
-    /home/tcrypt/halo-mistral/bin/halocline --serve \
-      --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo \
-      --max-context 8192 --no-grammar
-
-Server command line:
-
-    PYTHONPATH=. /home/tcrypt/.venvs/halo-server/bin/python -m serve.server \
-      --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo \
-      --engine-bin /home/tcrypt/halo-mistral/bin/halocline \
-      --host 127.0.0.1 --port 8100 --allowed-host aphotic.tail2a8bb.ts.net \
-      --no-api-key --max-context 8192 --no-grammar
-
-Stop or take the tailnet proxy down with `tailscale serve --https=8100 off` and killing the two processes
-(`serve.server` python and `bin/halocline --serve`). The pack is 55.879 GiB; the server holds about 11 GiB RSS plus
-page cache of the mapped experts file, and 12.9 GiB of VRAM expert cache.
-
-## Model and pack
-
-Source: <https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview>, revision
-`9cd610c3f4de49ebdaed5ca745acee74757713d6`.
-
-Text-only pack on aphotic:
+Text-only pack on the reference machine:
 
     /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo
 
-`tools/convert/mistral5.py` streams the 4 safetensors shards into:
+Size 55.879 GiB. `tools/convert/mistral5.py` streams the 4 shards into:
 
-- `gguf`: 1193 non-vision, non-expert tensors as stored (BF16/F32, including the 112 `qscale_weight` tensors), 9.61 GiB
+- `gguf`: 1193 non-vision, non-expert tensors copied as stored (BF16/F32, including the 112 `qscale_weight` tensors),
+  9.61 GiB
 - `experts`: 29 layers x 512 MXFP4 expert blobs of 3,342,336 bytes (28 target MoE layers in block order, then the MTP
   layer), 46.22 GiB
 - `tokenizer/`: raw `tekken.json` (v15) plus `vocab.json`, `token_type.json`, `tokenizer.json`,
   `chat_template.jinja`
 - `meta`, `experts.layout`
 
-Pack verified with `tools/model_file.py verify`: 10 sections, 0 bad. The converter's 14 synthetic tests pass. Sample
-tensor bytes and the first expert blob match the source shards. The raw 59 GiB checkpoint remains at
+`tools/model_file.py verify` reports 10 sections, 0 bad. The converter's 14 synthetic tests pass. Sample tensor bytes
+and the first expert blob match the source shards. The raw 59 GiB checkpoint stays at
 `/mnt/models/hf/mistral-5-nano-preview` on aphotic.
 
-## What this branch builds
+## Build and run
 
-- `src/models/mistral5/` (`mistral5` architecture id):
-  - `adapter.cpp`: validation, geometry, adapter; Mistral pre-tokenizer; text-only
-  - `model.cpp`: BF16 trunk weights in VRAM; 12.9 GiB per-layer LRU VRAM expert cache (148 slots/layer);
-    remaining experts copied from the mapped `experts` section (page cache) on demand; one-row windows; 40-block
-    forward (wide residual, GDP, sparse MQA + indexer, shortcut latent MoE, dense FFN); minimal running-state
-    checkpoints for GDP/conv state
-  - `kernels/mxfp4.cu`: routed expert w1 clamped-ReLU^2 and weighted w2 sum over packed E2M1 + E8M0 blobs,
-    taking a device array of expert blob pointers
-  - `kernels/ops.cu`: wide residual read/write, conv4+SiLU, GDP recurrence, gated RMSNorm, LayerNorm, indexer scores,
-    sparse MQA attention, BF16 cache stores, clamped ReLU^2, embedding gather
-- `serve/models/mistral5.py`: Mistral v15 dialect (template, thinking, `[TOOL_CALLS]name[ARGS]` parser, image markers)
-- `src/program/tokenizer/tekken.cpp`, `pretok_mistral.cpp`: Tekken v15 tokenizer and Mistral pre-tokenizer (shared
-  `Tokenizer`); `protocol.cpp` loads `tokenizer/tekken.json` when the pack carries it
-- `tools/convert/mistral5.py`: checkpoint to `.halo` pack
+```sh
+cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5
+ninja -C build-89 halocline
+python3 tools/convert/mistral5.py \
+    --checkpoint /path/to/NemoChonk-Nano-95B-A7B-Preview \
+    --out Mistral-5-Nano-MXFP4-mtp.halo
+build-89/bin/halocline serve Mistral-5-Nano-MXFP4-mtp.halo --python .venv/bin/python \
+    --host 127.0.0.1 --port 8100 --max-context 8192 --no-grammar
+```
 
-## Measurements (2026-12-17, RTX 4090, context 8192)
+- The converter reads `consolidated.safetensors.index.json`, `params.json` and `tekken.json` from `--checkpoint`.
+- `halocline serve` runs the Python server from the source tree. It needs the packages in `requirements.txt`; `--python`
+  picks the interpreter.
+- `--no-grammar` is required in this build: `tool_form()` is empty, so the server parses Mistral's
+  `[TOOL_CALLS]name[ARGS]{json}` calls but does not enforce a tool grammar.
+- `--max-context 8192` matches the measured profile. The model card states 262,144 native; this branch does not test
+  that size.
 
-One session, no MTP drafter, no grammar, greedy, `--max-context 8192`. Engine and HTTP timings from live requests:
+Example server config: `examples/mistral5-text.json`.
 
-- 12.90 GiB VRAM expert cache (4144 slots, 148/layer); 725 MiB VRAM free with everything loaded.
-- Expert cache hit rate 83-92% on chat requests (measured by the engine's per-request counters).
-- Prompt "What is the capital of Italy? Answer briefly.", max_tokens 64: 25 prompt tokens in 1138 ms (22.0 tok/s),
-  41 generated tokens in 1914 ms (21.4 tok/s), 40-token thinking budget close; HTTP 3.17 s, answer "Rome.".
-- Continuation after the server's thinking-budget wrap-up: 65 of 66 prompt tokens reused from the running-state
-  checkpoint, 1 read in 0 ms, 4 generated in 114 ms (35.2 tok/s), cache hit 91%.
-- Warm repeat of the Germany prompt: 41 generated in 1026 ms (39.9 tok/s), hit 88.9%; prompt read 643 ms (38.9 tok/s).
-- Multi-turn 2+2 then 3+3: 35 prompt tokens in 1680 ms (20.8 tok/s), 43 generated in 1824 ms (23.6 tok/s), answer "6".
-- Tailnet request "What is 7*8?": 3.2 s wall, 20.9 tok/s generation, answer "56".
-- Complex new prompt (why the sky is blue), max_tokens 128: 81 generated in 4674 ms (17.3 tok/s), then 47 in
-  1897 ms (24.8 tok/s) after the wrap-up, cache hits 84.8% and 87.1%; HTTP 13.4 s.
-- Model output checked by decoding with mistral-common: `[THINK]...[/THINK]Paris.</s>` and equivalent for other
-  prompts; greedy tokens identical before and after the VRAM cache was added.
+Live service on the reference machine (2026-12-17): `https://aphotic.tail2a8bb.ts.net:8100/v1` (proxy to
+`127.0.0.1:8100` on aphotic, `tailscale serve --https=8100`), model id `Mistral-5-Nano-95B-A7B-Preview`, API key off,
+grammar off, context 8,192, text only. The server and engine run as detached `setsid -f` processes from
+`/home/tcrypt/halo-mistral` on aphotic. To stop them, run `tailscale serve --https=8100 off` and kill the
+`serve.server` and `bin/halocline --serve` processes. The engine holds 23.4 GiB of VRAM, so stop it before another GPU
+job.
 
-The cache hit rate is high because chat prompts reuse tokens and top experts; a cold new prompt is slower when it
-misses both the VRAM cache and warm page cache (disk reads run at roughly 0.5-3 GiB/s). Before a throughput run, warm
-the experts into page cache (`dd if=PACK of=/dev/null iflag=skip_bytes,count_bytes skip=50331648 count=49627004928
-bs=64M`); the live server was started with the cache warm.
+## Short tests (RTX 4090, 2026-12-17)
 
-## Checks run
+Raw run notes: [`evals/2026-12-17/live-first-light.md`](evals/2026-12-17/live-first-light.md). Greedy, one row per
+window, no MTP, BF16 K/V, context 8,192.
 
-- `python3 tools/check_model_layering.py`: pass; `bash tools/check_cu_includes.sh`: pass.
-- `serve.tests.test_mistral5_dialect` + `test_mistral5_parser`: 27 tests OK.
-- `tools.test_tokenizer` with `HALO_TEKKEN_JSON=/tmp/m5/tekken.json`: 15 tests OK (35,000 random strings against
-  mistral-common); C++ tokenizer parity 75,963 cases, 0 mismatches in the tokenizer subagent run.
-- `tools.convert.test_mistral5`: 14 tests OK.
-- Full pack `tools/model_file.py verify`: 10 sections, 0 bad.
-- Live HTTP: `/v1/models` 200; chat completions coherent and fast (measured above).
+| Test | Result |
+|---|---|
+| Pack | 55.879 GiB text pack; `tools/model_file.py verify` 10 sections, 0 bad; 1193 trunk tensors 9.61 GiB; 29 x 512 expert blobs 46.22 GiB |
+| Fit | 9.46 GiB BF16 trunk on the card plus 12.90 GiB expert cache (4,144 slots, 148 per layer); 725 MiB VRAM free with everything loaded |
+| Chat, new prompt | "What is the capital of Italy? Answer briefly.", max_tokens 64: 25 prompt tokens in 1,138 ms (22.0 tok/s), 41 generated tokens in 1,914 ms (21.4 tok/s), answer "Rome.", HTTP 3.17 s; expert cache hit 83.1% |
+| Thinking-budget wrap | Server closed the 40-token thinking budget; the next request reused 65 of 66 prompt tokens from a running-state checkpoint, read 1 token in 0 ms, generated 4 tokens in 114 ms (35.2 tok/s); hit 91.0% |
+| Warm repeat | 41 generated tokens in 1,026 ms (39.9 tok/s), hit 88.9%; prompt read 643 ms (38.9 tok/s) |
+| Multi-turn | 2+2 then 3+3: 35 prompt tokens in 1,680 ms (20.8 tok/s), 43 generated tokens in 1,824 ms (23.6 tok/s), answer "6" |
+| Complex prompt | "Explain in two sentences why the sky is blue.", max_tokens 128: 81 generated tokens in 4,674 ms (17.3 tok/s), then 47 in 1,897 ms (24.8 tok/s) after the wrap-up; HTTP 13.4 s; hits 84.8% and 87.1% |
+| Output check | `mistral-common` decodes the output as `[THINK]...[/THINK]` plus the answer; greedy tokens for the France prompt are identical before and after the VRAM expert cache was added |
+| Server | OpenAI chat completions and Anthropic messages endpoints; reasoning split; prompt-cache checkpoints; tailnet host check |
+| Tokenizer | Tekken v15 against mistral-common: 75,963 cases, 0 mismatches (7,963 fixed and 35,000 random); 15 Python tokenizer tests pass |
+| Dialect and parser | 27 tests pass |
+| Converter | 14 tests pass |
+| Checks | `tools/check_model_layering.py` and `tools/check_cu_includes.sh` pass; no external BF16 KLD base exists for this model, so no KLD gate ran |
 
-## Not yet in this build / next levers
+The expert cache hit rate is high on chat traffic because repeated prompts and top experts stay resident. A cold new
+prompt reads mapped expert blobs from disk. Warm the pack into page cache before a throughput run:
 
-- MTP drafting (`--spec 4`): the pack carries the MTP layer and experts, but the runtime runs one row per window.
-  This is the largest remaining decode lever (3 drafts per verify window).
-- Batched prompt kernels: prompt tokens still run through the single-row path, so prefill is about 20-40 tok/s and
-  long prompts are slow; no FP8 KV/indexer cache yet.
-- Reference FP8 K/V (528-byte rows) and FP8 indexer cache (132-byte rows), and FP8-quantized indexer q/k; this build
-  keeps BF16 K/V and FP32 indexer scores.
-- Vision (Pixtral encoder, image prefill): 3.31 GiB BF16, not packed; `--vision` is refused.
-- Conversation RAM/disk parking (`save_cells`/`restore_cells`): only running-state checkpoints are implemented;
-  prompt cache checkpoints work in-session.
-- Grammar/tool-call form: `--no-grammar` in the live server; `tool_form()` is empty.
-- Quality measurements: no external BF16 KLD base exists for this model on this engine (reference supports
-  Hopper/Blackwell only; llama.cpp has no support yet). Correctness is checked by tensor verification, coherent
-  outputs, layer math review, and greedy identity before/after the expert cache.
+```sh
+dd if=/mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo of=/dev/null \
+    iflag=skip_bytes,count_bytes skip=50331648 count=49627004928 bs=64M
+```
+
+The live server started with the page cache warm.
+
+## Limits and next work
+
+- **Speed:** 17 to 40 tok/s decode and 20 to 39 tok/s prefill on chat prompts. `main` models reach 130 to 260 tok/s.
+  The gap comes from one-row windows, token-by-token prefill and `--spec 0`.
+- **MTP:** the pack carries the MTP layer and experts; the runtime runs one row per window. Wiring the 3-token drafter
+  is the largest decode lever.
+- **Batched prefill:** prompt tokens run through the single-row path, so long prompts are slow.
+- **Caches:** BF16 K/V and FP32 indexer scores. The reference uses FP8 K/V (528-byte rows) and an FP8 indexer cache
+  (132-byte rows). The branch does not run 262K; the plan estimates 1.57 GiB for 262K KV and indexer caches.
+- **Vision:** the 3.31 GiB Pixtral encoder is not packed; `--vision` is refused.
+- **Conversation parking:** only running-state checkpoints for GDP and conv state exist. Prompt-cache checkpoints work
+  in-session; `save_cells` and `restore_cells` do not.
+- **Grammar and tools:** the live server runs `--no-grammar`; `tool_form()` is empty. The dialect parser handles
+  Mistral's tool-call format.
+- **Quality:** no external BF16 KLD base exists for this model on this engine. Checks cover tensor verification,
+  coherent outputs, layer math review and greedy identity before and after the expert cache.

@@ -1,4 +1,4 @@
-# 2026-12-17 live first light — Mistral 5 Nano 95B-A7B-Preview
+# 2026-12-17 live first light: Mistral 5 Nano 95B-A7B-Preview
 
 Host: aphotic, RTX 4090 24 GB, context 8192, one-row windows, no MTP, text only.
 Pack: `/mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo` (55.879 GiB).
