@@ -51,6 +51,10 @@ void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream);
+// Top-k positions per row, descending score then ascending index, into out_idx[row][k].  Row r scores
+// scores + r * row_stride, first n_base + r * n_inc (>= 1) positions; k must be a power of two <= 2048.
+void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,
+                  void* stream);
 
 // Store one sparse layer's KV row and one indexer K row.
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream);

@@ -536,19 +536,6 @@ struct Tok {
     float p;
 };
 
-void top_k_scores(const float* scores, int n, int k, std::vector<int32_t>& out) {
-    k = std::min(k, n);
-    std::vector<int32_t> idx((size_t) n);
-    std::iota(idx.begin(), idx.end(), 0);
-    auto cmp = [&](int32_t a, int32_t b) {
-        if (scores[a] != scores[b]) return scores[a] > scores[b];
-        return a < b;
-    };
-    if (k < n) std::nth_element(idx.begin(), idx.begin() + k, idx.end(), cmp);
-    std::sort(idx.begin(), idx.begin() + k, cmp);
-    out.assign(idx.begin(), idx.begin() + k);
-}
-
 void route_top10(const float* logits, const float* bias, int32_t* ids, float* ew) {
     std::vector<int32_t> idx((size_t) kExperts);
     std::iota(idx.begin(), idx.end(), 0);
@@ -653,7 +640,6 @@ public:
         ok = ok && pin(kExpertLayers * R * kTopK * sizeof(float), (void**) &host_ew_) &&
              pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
              pin(R * kExperts * sizeof(float), (void**) &host_router_) &&
-             pin(R * kSparseTopK * sizeof(int32_t), (void**) &host_idx_) &&
              pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
             ok = ok && A((size_t) max_ctx_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
@@ -698,7 +684,6 @@ public:
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
             }
         }
-        host_scores_.resize((size_t) kMaxRows * (size_t) max_ctx_);
         if (!ok) {
             size_t free_b = 0, total_b = 0;
             cudaMemGetInfo(&free_b, &total_b);
@@ -1127,16 +1112,10 @@ private:
         hk::bf16_proj(d.idx_wproj, mtp_normed_, mtp_idx_w_, kH, kIdxHeads, 1, stream_);
         layernorm_vec(mtp_idx_kraw_, d.idx_kn_w, d.idx_kn_b, kIdxDim, kIdxEps, mtp_idx_k_, stream_);
         store_indexer_k(mtp_ik_cache_, (int) cell, mtp_idx_k_, kIdxDim, stream_);
-        indexer_scores(mtp_idx_q_, mtp_idx_w_, kIdxScale, mtp_ik_cache_, (int) cell + 1, kIdxHeads, kIdxDim, scores_, stream_);
-        if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
-        if (cudaMemcpy(host_scores_.data(), scores_, (size_t) (cell + 1) * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess)
-            return false;
-        std::vector<int32_t> idx;
-        top_k_scores(host_scores_.data(), (int) cell + 1, kSparseTopK, idx);
-        const int nk = (int) idx.size();
-        std::memcpy(host_idx_, idx.data(), (size_t) nk * sizeof(int32_t));
-        if (cudaMemcpyAsync(idx_dev_, host_idx_, (size_t) nk * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) != cudaSuccess)
-            return false;
+        const int n_pos = (int) cell + 1;
+        indexer_scores(mtp_idx_q_, mtp_idx_w_, kIdxScale, mtp_ik_cache_, n_pos, kIdxHeads, kIdxDim, scores_, stream_);
+        indexer_topk(scores_, 1, 0, n_pos, 0, kSparseTopK, idx_dev_, stream_);
+        const int nk = std::min(kSparseTopK, n_pos);
         sparse_attn(mtp_q_, mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, idx_dev_, nk, kSparseHeads,
                     kSparseHeadDim, 1.0f / 16.0f, mtp_attn_, stream_);
         hk::bf16_proj(d.wo, mtp_attn_, mtp_attn_out_, 4096, kH, 1, stream_);
@@ -1248,28 +1227,13 @@ private:
                     indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc, (int) (pos + t) + 1,
                                    kIdxHeads, kIdxDim, scores_ + (size_t) t * max_ctx_, stream_);
                 }
-                const auto ts = std::chrono::steady_clock::now();
-                if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
-                timing_sparse_sync_ms_ +=
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts).count();
-                int nks[kMaxRows];
+                // GPU top-k, no host sync: row t selects over positions 0..pos+t, tie-stable like the CPU comparator.
+                indexer_topk(scores_, T, max_ctx_, (int) pos + 1, 1, kSparseTopK, idx_dev_, stream_);
                 for (int t = 0; t < T; ++t) {
-                    const int n = (int) pos + t + 1;
-                    float* hs = host_scores_.data() + (size_t) t * max_ctx_;
-                    if (cudaMemcpy(hs, scores_ + (size_t) t * max_ctx_, (size_t) n * sizeof(float), cudaMemcpyDeviceToHost) !=
-                        cudaSuccess)
-                        return false;
-                    std::vector<int32_t> idx;
-                    top_k_scores(hs, n, kSparseTopK, idx);
-                    nks[t] = (int) idx.size();
-                    std::memcpy(host_idx_ + (size_t) t * kSparseTopK, idx.data(), (size_t) nks[t] * sizeof(int32_t));
-                }
-                if (cudaMemcpyAsync(idx_dev_, host_idx_, (size_t) T * kSparseTopK * sizeof(int32_t), cudaMemcpyHostToDevice,
-                                    stream_) != cudaSuccess)
-                    return false;
-                for (int t = 0; t < T; ++t)
-                    sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) t * kSparseTopK, nks[t], kSparseHeads,
+                    const int nk = std::min(kSparseTopK, (int) pos + t + 1);
+                    sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) t * kSparseTopK, nk, kSparseHeads,
                                 kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                }
                 hk::bf16_proj(b.sa_wo, sa_attn_, update_, 4096, kH, T, stream_);
             }
             for (int t = 0; t < T; ++t)
@@ -1365,8 +1329,6 @@ private:
     float* expert_w_dev_ = nullptr;
     float* host_ew_ = nullptr;
     float* host_router_ = nullptr;
-    std::vector<float> host_scores_;
-    int32_t* host_idx_ = nullptr;
     float* d_bias_ = nullptr;
     float* d_mask_ = nullptr;
     float* lp_buf_ = nullptr;

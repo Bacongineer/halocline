@@ -282,33 +282,6 @@ __global__ void layernorm_kernel(const float* __restrict__ x, const uint16_t* __
     for (int i = tid; i < n; i += nt) out[i] = (x[i] - mean) * rstd * bf_to_f(w[i]) + bf_to_f(b[i]);
 }
 
-// ---- indexer scores
-__global__ void indexer_scores_kernel(const float* __restrict__ q, const float* __restrict__ weights, float wscale,
-                                      const uint16_t* __restrict__ k_cache, int n, int heads, int head_dim,
-                                      float* __restrict__ scores) {
-    // One block per cached position, 128 threads (head_dim = 128).
-    const int s = (int) blockIdx.x;
-    if (s >= n) return;
-    const int tid = (int) threadIdx.x;
-    __shared__ float red[4];
-    const uint16_t* kk = k_cache + (size_t) s * head_dim;
-    const float kv = (tid < head_dim) ? bf_to_f(kk[tid]) : 0.f;
-    float total = 0.f;
-    for (int h = 0; h < heads; ++h) {
-        const float prod = (tid < head_dim) ? q[h * head_dim + tid] * kv : 0.f;
-        const float wsum = warp_sum(prod);
-        if ((tid & 31) == 0) red[tid >> 5] = wsum;
-        __syncthreads();
-        if (tid == 0) {
-            float dot = 0.f;
-            for (int w = 0; w < 4; ++w) dot += red[w];
-            total += fmaxf(dot, 0.f) * weights[h];
-        }
-        __syncthreads();
-    }
-    if (tid == 0) scores[s] = total * wscale;
-}
-
 // ---- sparse cache stores
 __global__ void store_kv_kernel(uint16_t* __restrict__ kc, uint16_t* __restrict__ vc, int pos, const float* __restrict__ k,
                                 const float* __restrict__ v, int head_dim) {
@@ -471,16 +444,6 @@ void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* wei
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream) {
     layernorm_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(x, w, b, n, eps, out);
     check("layernorm_vec");
-}
-
-void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
-                    int head_dim, float* scores, void* stream) {
-    if (head_dim != 128) {
-        std::fprintf(stderr, "mistral5 indexer_scores: head_dim must be 128\n");
-        std::abort();
-    }
-    indexer_scores_kernel<<<n, 128, 0, (cudaStream_t) stream>>>(q, weights, weights_scale, k_cache, n, heads, head_dim, scores);
-    check("indexer_scores");
 }
 
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream) {
