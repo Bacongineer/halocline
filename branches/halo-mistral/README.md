@@ -18,7 +18,7 @@ Mistral 5 Nano Preview has 95.2B parameters and 6.7B active per token. Source:
 | Sublayers | 72: 32 Gated DeltaProduct, 8 sparse MQA with a DSA indexer, 28 shortcut latent MoE, 4 dense FFN |
 | Experts | 512 routed per MoE sublayer, top 10 plus 1 shared; latent width 768, expert hidden width 4096 |
 | Residual | 3-stream wide residual, NoPE (no rotary position embedding) |
-| Context | 262,144 native; this branch serves 8,192 |
+| Context | 262,144 native target (config allows 1,048,576); measured at 8,192, live entry at 65,536 |
 | Vocabulary | 262,144, Tekken v15 |
 | Drafting | built-in 3-token MTP layer; packed, not wired in this build |
 | Vision | Pixtral encoder; not packed |
@@ -83,7 +83,7 @@ build-89/bin/halocline serve Mistral-5-Nano-MXFP4-mtp.halo --python .venv/bin/py
   picks the interpreter.
 - `--no-grammar` is required in this build: `tool_form()` is empty, so the server parses Mistral's
   `[TOOL_CALLS]name[ARGS]{json}` calls but does not enforce a tool grammar.
-- `--max-context 8192` matches the measured profile. The model card states 262,144 native; this branch does not test
+- `--max-context 8192` matches the measured profile; the live console entry uses 65,536. The model card states 262,144 native (config allows 1,048,576); this branch does not test
   that size.
 
 Example server config: `examples/mistral5-text.json`.
