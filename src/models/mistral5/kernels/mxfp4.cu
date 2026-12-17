@@ -36,13 +36,13 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
-__global__ void w1_kernel(const uint8_t* __restrict__ blobs, const float* __restrict__ x, float* __restrict__ h, int n_exp,
+__global__ void w1_kernel(const uint8_t* const* __restrict__ blobs, const float* __restrict__ x, float* __restrict__ h, int n_exp,
                           int latent, int hidden) {
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
     const int g = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
     if (g >= n_exp * hidden) return;
     const int e = g / hidden, r = g % hidden;
-    const uint8_t* blob = blobs + (size_t) e * kBlobBytes;
+    const uint8_t* blob = blobs[e];
     const uint8_t* codes = blob + (size_t) r * 384;
     const uint8_t* scales = blob + kW1Bytes + (size_t) r * 24;
     float acc = 0.f;
@@ -62,14 +62,14 @@ __global__ void w1_kernel(const uint8_t* __restrict__ blobs, const float* __rest
     }
 }
 
-__global__ void w2_kernel(const uint8_t* __restrict__ blobs, const float* __restrict__ h, const float* __restrict__ weights,
+__global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float* __restrict__ h, const float* __restrict__ weights,
                           float* __restrict__ out, int n_exp, int latent) {
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
     const int row = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
     if (row >= latent) return;
     float total = 0.f;
     for (int e = 0; e < n_exp; ++e) {
-        const uint8_t* blob = blobs + (size_t) e * kBlobBytes;
+        const uint8_t* blob = blobs[e];
         const uint8_t* codes = blob + kW2Off + (size_t) row * 2048;
         const uint8_t* scales = blob + kW2ScalesOff + (size_t) row * 128;
         const float* xe = h + (size_t) e * 4096;
@@ -95,8 +95,8 @@ inline void check(const char* what) {
 
 }  // namespace
 
-void mxfp4_expert_ffn(const uint8_t* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden, float* scratch_h,
-                      float* out, void* stream) {
+void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden,
+                      float* scratch_h, float* out, void* stream) {
     if (n_exp <= 0 || latent != 768 || hidden != 4096) {
         std::fprintf(stderr, "mistral5 mxfp4_expert_ffn: bad shape\n");
         std::abort();

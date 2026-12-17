@@ -60,9 +60,9 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 
-// One MoE layer's selected experts. blobs: [n_exp][blob_bytes] on the device; x: [latent];
+// One MoE layer's selected experts. blobs: device array of n_exp blob pointers, each blob_bytes; x: [latent];
 // weights: [n_exp] routing weights; scratch_h: [n_exp][hidden] float; out: [latent].
-void mxfp4_expert_ffn(const uint8_t* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden, float* scratch_h,
-                      float* out, void* stream);
+void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden,
+                      float* scratch_h, float* out, void* stream);
 
 }  // namespace halo::models::mistral5::kernels
