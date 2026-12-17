@@ -232,5 +232,28 @@ class Template(unittest.TestCase):
         self.assertEqual(self.t.render(messages, tools=tools, **kwargs), expected_tool_session("high"))
 
 
+
+class Mistral5ImageExpansion(unittest.TestCase):
+    def test_in_engine_vision_and_image_grid(self):
+        from serve.engine.vision import ImageTokens
+        from serve.service import Service
+        d = Mistral5()
+        self.assertTrue(d.in_engine_vision)
+
+        class Tok:
+            def encode(self, text, parse_special=True):
+                return [{"[IMG]": 10, "[IMG_BREAK]": 12, "[IMG_END]": 13}.get(text, 99)]
+
+        svc = Service.__new__(Service)
+        svc.tok, svc.dialect = Tok(), d
+        # one template [IMG] marker -> 3x2 grid: three pads + break, three pads + end
+        out = Service._expand_images(svc, [5, 10, 6], [ImageTokens(6, 3, 2)])
+        self.assertEqual(out, [5, 10, 10, 10, 12, 10, 10, 10, 13, 6])
+        # plain integer count keeps the contiguous pad expansion for old paths
+        out = Service._expand_images(svc, [5, 10, 6], [4])
+        self.assertEqual(out, [5, 10, 10, 10, 10, 6])
+        with self.assertRaises(ValueError):
+            Service._expand_images(svc, [5, 10, 6], [ImageTokens(6, 3, 2), ImageTokens(6, 3, 2)])
+
 if __name__ == "__main__":
     unittest.main()

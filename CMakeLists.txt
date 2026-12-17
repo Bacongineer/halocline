@@ -149,10 +149,11 @@ endif()
 
 if(HALO_MODEL_MISTRAL5)
 add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mistral5/model.cpp
-  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/indexer.cu
-  src/models/mistral5/kernels/router.cu)
+  src/models/mistral5/vision.cpp src/models/mistral5/vision_cuda.cu
+  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/mxfp8.cu
+  src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/router.cu)
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
-target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels ${_gpu_runtime_target})
+target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core ${_gpu_runtime_target} ${_gpu_blas_target})
 if(BUILD_TESTING)
   # --draft-vocab's file: strictly ascending int32 ids inside the vocabulary, every other shape a named refusal (host only)
   add_executable(mistral5_draft_vocab_test tests/models/mistral5/draft_vocab_test.cpp)

@@ -71,6 +71,11 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
 void router_topk(const float* logits, const float* bias, int n_rows, int n_expert, int k, int32_t* ids, float* weights,
                  void* stream);
 
+// MXFP8 block-32 projection: y[t][o] = sum_k x[t][k] * e4m3(code[o,k]) * 2^(scale[o,k/32]-127), t < n_tok.
+// codes: [n_out][n_in] E4M3 bytes; scales: [n_out][n_in/32] UE8M0 bytes; x: [n_tok][n_in] fp32; y: [n_tok][n_out] fp32.
+void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
+                void* stream);
+
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 
