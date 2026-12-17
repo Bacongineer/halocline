@@ -2,12 +2,14 @@
 // directory and a golden file made by tokenizer_parity.py, exact ids against the reference tokenizer.
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "halo/program/tokenizer.hpp"
 #include "unicode_flags.hpp"
@@ -28,6 +30,7 @@ constexpr PreTok kJoyai = halo::models::deepseek41::pretok_joyai;
 constexpr PreTok kJoyai = nullptr;
 #endif
 constexpr PreTok kQwen35 = halo::program::tokenizer::pretok_qwen35;
+constexpr PreTok kMistral = halo::program::tokenizer::pretok_mistral;
 }  // namespace
 
 namespace {
@@ -117,20 +120,174 @@ void synthetic() {
     CHECK(!t.load("{\"a\":1", "", "[]", bad));
 }
 
+std::string b64(const std::string& raw) {
+    static const char tab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < raw.size(); i += 3) {
+        const uint32_t a = (uint8_t) raw[i];
+        const uint32_t b = i + 1 < raw.size() ? (uint8_t) raw[i + 1] : 0;
+        const uint32_t c = i + 2 < raw.size() ? (uint8_t) raw[i + 2] : 0;
+        out += tab[a >> 2];
+        out += tab[((a & 3) << 4) | (b >> 4)];
+        out += i + 1 < raw.size() ? tab[((b & 15) << 2) | (c >> 6)] : '=';
+        out += i + 2 < raw.size() ? tab[c & 63] : '=';
+    }
+    return out;
+}
+
+std::string json_string(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { out += '\\'; out += (char) c; }
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out += (char) c;
+    }
+    out += '"';
+    return out;
+}
+
+std::vector<std::string> mistral_pieces(const std::string& text) {
+    std::vector<size_t> ends;
+    kMistral(text.data(), text.size(), ends);
+    std::vector<std::string> out;
+    size_t begin = 0;
+    for (size_t end : ends) {
+        out.push_back(text.substr(begin, end - begin));
+        begin = end;
+    }
+    CHECK(begin == text.size());
+    return out;
+}
+
+void check_pieces(const std::string& text, const std::vector<std::string>& want) {
+    const std::vector<std::string> got = mistral_pieces(text);
+    if (got == want) return;
+    std::fprintf(stderr, "FAIL mistral pieces of:");
+    for (unsigned char c : text) std::fprintf(stderr, " %02x", c);
+    std::fprintf(stderr, "\n  got:");
+    for (const auto& p : got) std::fprintf(stderr, " [%s]", p.c_str());
+    std::fprintf(stderr, "\n  want:");
+    for (const auto& p : want) std::fprintf(stderr, " [%s]", p.c_str());
+    std::fprintf(stderr, "\n");
+    ++failures;
+}
+
+void synthetic_tekken() {
+    // 4 specials and 263 regular tokens: the 256 bytes, then ab, bc, abc, he, ll, hello, aa.
+    const char* specials[] = {"<unk>", "<s>", "</s>", "[INST]"};
+    const char* extra[] = {"ab", "bc", "abc", "he", "ll", "hello", "aa"};
+    std::string json = "{\"config\":{\"pattern\":\"x\",\"num_vocab_tokens\":263,\"default_vocab_size\":267,"
+                       "\"default_num_special_tokens\":4,\"version\":\"v15\"},\"vocab\":[";
+    for (int r = 0; r < 256; ++r) {
+        json += std::string(r ? "," : "") + "{\"rank\":" + std::to_string(r) + ",\"token_bytes\":" +
+                json_string(b64(std::string(1, (char) r))) + ",\"token_str\":null}";
+    }
+    for (int i = 0; i < 7; ++i) {
+        const int r = 256 + i;
+        json += ",{\"rank\":" + std::to_string(r) + ",\"token_bytes\":" + json_string(b64(extra[i])) +
+                ",\"token_str\":" + json_string(extra[i]) + "}";
+    }
+    json += "],\"special_tokens\":[";
+    for (int i = 0; i < 4; ++i) {
+        json += std::string(i ? "," : "") + "{\"rank\":" + std::to_string(i) + ",\"token_str\":" +
+                json_string(specials[i]) + ",\"is_control\":true}";
+    }
+    json += "]}";
+
+    Tokenizer t;
+    std::string err;
+    t.set_pretokenize(kMistral);
+    CHECK(t.load_tekken(json, err));
+    CHECK(t.vocab_size() == 267);
+    CHECK(t.n_special() == 4);
+    CHECK(t.token_bytes(0) == "<unk>");
+    CHECK(t.token_bytes(1) == "<s>");
+    CHECK(t.token_bytes(2) == "</s>");
+    CHECK(t.token_bytes(3) == "[INST]");
+    for (int b = 0; b < 256; ++b)
+        CHECK(t.token_bytes(4 + b) == std::string(1, (char) b));
+    CHECK(t.token_bytes(4 + 256) == "ab");
+    CHECK(t.token_bytes(4 + 262) == "aa");
+
+    std::vector<int32_t> ids;
+    // direct token fast path and mergeable ranks: ab/abc/bc/hello/aa are full-piece tokens
+    CHECK(t.encode("ab", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 256}));
+    CHECK(t.encode("abc", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 258}));
+    CHECK(t.encode("bc", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 257}));
+    CHECK(t.encode("hello", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 261}));
+    CHECK(t.encode("aa", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 262}));
+    // lowest rank pair first: ab (256) beats aa (262) in "aab"
+    CHECK(t.encode("aab", false, {}, ids, err) && (ids == std::vector<int32_t>{4 + 'a', 4 + 256}));
+
+    // special literals: ordinary text unless parse_special; ids are their ranks 0..3
+    CHECK(t.encode("x<s>y", false, {}, ids, err) && std::find(ids.begin(), ids.end(), 1) == ids.end());
+    CHECK(t.encode("x<s>y", true, {}, ids, err) && (ids == std::vector<int32_t>{4 + 'x', 1, 4 + 'y'}));
+    CHECK(t.encode("x[INST]y", true, {}, ids, err) && (ids == std::vector<int32_t>{4 + 'x', 3, 4 + 'y'}));
+    CHECK(t.encode("x[INST]y", true, {{1, 7}}, ids, err) &&
+          std::find(ids.begin(), ids.end(), 3) == ids.end());
+    CHECK(t.encode("<s>[INST]</s>", true, {}, ids, err) && (ids == std::vector<int32_t>{1, 3, 2}));
+    CHECK(t.encode("x<s>y", true, {}, ids, err));
+    std::string joined;
+    for (int32_t id : ids) joined += t.token_bytes(id);
+    CHECK(joined == "x<s>y");
+    CHECK(t.encode("", true, {}, ids, err) && ids.empty());
+
+    // byte round trip through a piece with every byte: bytes 0..255 one at a time via token_bytes
+    std::string all;
+    for (int b = 0; b < 256; ++b) all += t.token_bytes(4 + b);
+    CHECK(all.size() == 256);
+    for (int b = 0; b < 256; ++b) CHECK((uint8_t) all[(size_t) b] == b);
+
+    // malformed tekken.json
+    Tokenizer bad;
+    std::string berr;
+    CHECK(!bad.load_tekken("{\"config\":{},\"vocab\":[]}", berr));
+
+    // the v15 pre-tokenizer: leftmost-first alternatives, greedy quantifiers and Unicode classes
+    check_pieces("", {});
+    check_pieces("Hello, world!", {"Hello", ",", " world", "!"});
+    check_pieces("hello world", {"hello", " world"});
+    check_pieces("  leading", {" ", " leading"});
+    check_pieces("a  b", {"a", " ", " b"});
+    check_pieces("it's", {"it", "'s"});
+    check_pieces("1234567", {"1", "234", "567"});
+    check_pieces("1234", {"1", "234"});
+    check_pieces("123", {"123"});
+    check_pieces("\xE1\xB5\x83" "A", {"\xE1\xB5\x83", "A"});                 // Lm + Lu: U* V+ backtracks
+    check_pieces("A\xCC\x81" "B", {"A\xCC\x81", "B"});                       // Lu + M + Lu
+    check_pieces("a\xC7\x85", {"a", "\xC7\x85"});                            // Ll + Lt: Lt is not in V
+    check_pieces("\xC7\x85" "a", {"\xC7\x85" "a"});
+    check_pieces(" \n/\n?x", {" \n", "/\n", "?x"});
+    check_pieces("\n \n x", {"\n \n", " x"});
+    check_pieces("\xF0\x9F\x98\x80\xF0\x9F\x98\x80", {"\xF0\x9F\x98\x80\xF0\x9F\x98\x80"});
+    check_pieces("\xE4\xBD\xA0\xE5\xA5\xBD\xEF\xBC\x8C\xE4\xB8\x96\xE7\x95\x8C",
+                 {"\xE4\xBD\xA0\xE5\xA5\xBD", "\xEF\xBC\x8C\xE4\xB8\x96\xE7\x95\x8C"});
+}
+
 int parity(const std::string& dir, const std::string& golden) {
     Tokenizer t;
     std::string err;
     const auto t0 = std::chrono::steady_clock::now();
-    // the rule the pack names
-    const PreTok pre = read_all(dir + "/tokenizer.json").find("\"pre\": \"joyai-llm\"") != std::string::npos ? kJoyai : kQwen35;
-    if (pre == nullptr) {
-        std::fprintf(stderr, "the pre-tokenizer of this pack belongs to a model this build left out\n");
-        return 1;
-    }
-    t.set_pretokenize(pre);
-    if (!t.load(read_all(dir + "/vocab.json"), read_all(dir + "/merges.txt"), read_all(dir + "/token_type.json"), err)) {
-        std::fprintf(stderr, "load: %s\n", err.c_str());
-        return 1;
+    const std::string tekken_json = read_all(dir + "/tekken.json");
+    if (!tekken_json.empty()) {
+        t.set_pretokenize(kMistral);
+        if (!t.load_tekken(tekken_json, err)) {
+            std::fprintf(stderr, "load tekken.json: %s\n", err.c_str());
+            return 1;
+        }
+    } else {
+        const PreTok pre = read_all(dir + "/tokenizer.json").find("\"pre\": \"joyai-llm\"") != std::string::npos ? kJoyai : kQwen35;
+        if (pre == nullptr) {
+            std::fprintf(stderr, "the pre-tokenizer of this pack belongs to a model this build left out\n");
+            return 1;
+        }
+        t.set_pretokenize(pre);
+        if (!t.load(read_all(dir + "/vocab.json"), read_all(dir + "/merges.txt"), read_all(dir + "/token_type.json"), err)) {
+            std::fprintf(stderr, "load: %s\n", err.c_str());
+            return 1;
+        }
     }
     std::fprintf(stderr, "load %.0f ms, %zu tokens\n",
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), t.vocab_size());
@@ -198,8 +355,9 @@ int parity(const std::string& dir, const std::string& golden) {
 
 int main(int argc, char** argv) {
     synthetic();
+    synthetic_tekken();
     if (failures) return 1;
     if (argc >= 3) return parity(argv[1], argv[2]);
-    std::printf("tokenizer_test: synthetic checks passed\n");
+    std::printf("tokenizer_test: synthetic and tekken checks passed\n");
     return 0;
 }

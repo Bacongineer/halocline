@@ -908,7 +908,11 @@ def make_handler(target: Service | Router):
             if not isinstance(ids, list) or not all(isinstance(t, int) and not isinstance(t, bool) and t >= 0 for t in ids):
                 raise ValueError("tokens: a list of token ids")
             try:
-                text = self.svc.tok.decode(ids)
+                tok = self.svc.tok
+                if hasattr(tok, "token_bytes"):
+                    text = b"".join(tok.token_bytes(t) for t in ids).decode("utf-8", errors="replace")
+                else:
+                    text = tok.decode(ids)
             except (IndexError, KeyError):
                 raise ValueError("tokens: an id outside the model's vocabulary") from None
             self._json(200, {"content": text})
