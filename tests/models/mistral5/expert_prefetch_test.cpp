@@ -1,13 +1,16 @@
-// tests/models/mistral5/expert_prefetch_test.cpp - the --prefetch-experts chunk walk, host only.
+// tests/models/mistral5/expert_prefetch_test.cpp - the --prefetch-experts chunk walk and teardown, host only.
 // prefetch_experts() against fake read functions: the exact offsets and counts it asks for, a read that answers
-// false, and a stop requested from inside a read callback.  No pack, no file, no thread and no sleep: every call
-// runs in this process, in this order, so every expectation below is exact rather than a range.
+// false, and a stop requested from inside a read callback.  The last case runs the loader's teardown pattern: an
+// owner holding a std::jthread that request_stop()s and joins, destroyed while the walk still has work.  No pack and
+// no file: every call runs in this process, in this order, so every byte expectation below is exact.
 #include "models/mistral5/expert_prefetch.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <stop_token>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -201,6 +204,30 @@ int main() {
         check(prefetch_experts(std::stop_token{}, span, read) == span, "a span past the scratch buffer is covered");
         check(calls.size() == 1024, "an 8 GiB span is 1024 chunk reads");
         check_shape(calls, "the 8 GiB walk keeps every read inside the chunk size");
+    }
+
+    // the loader's teardown (model.cpp's ~Model): the owner request_stop()s its jthread, then join()s it, while the
+    // walk is inside a read.  The read waits until the stop is asked, so the interleaving is pinned: main sees the
+    // first read enter, asks for the stop (what ~Model does to the jthread it owns), then joins.  The walk covers
+    // that one read, sees the stop at the top of the next turn and returns; the join gives main the final counts.
+    {
+        std::stop_source src;
+        std::atomic<uint64_t> reads{0};
+        uint64_t covered = 0;
+        {
+            std::jthread t([&src, &reads, &covered] {
+                covered = prefetch_experts(src.get_token(), 8 * kPrefetchChunkBytes, [&](uint64_t, size_t) {
+                    if (reads.fetch_add(1) == 0)
+                        while (!src.stop_requested()) std::this_thread::yield();
+                    return true;
+                });
+            });
+            while (reads.load() == 0) std::this_thread::yield();
+            src.request_stop();
+            t.join();
+        }
+        check(reads.load() == 1, "the walk left its first read on the stop and entered no second one before joining");
+        check(covered == kPrefetchChunkBytes, "the torn-down walk returned the bytes covered before the stop");
     }
 
     std::printf("%s expert prefetch walk: %d failures\n", failures == 0 ? "PASS" : "FAIL", failures);

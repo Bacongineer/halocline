@@ -725,7 +725,11 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         const uint64_t span = uint64_t(req.draft ? kExpertLayers : kMoeLayers) * kExperts * kBlobBytes;
         try {
             std::ifstream file(path, std::ios::binary);
-            if (!file.seekg(es->offset)) {
+            if (!file.is_open()) {
+                err = "mistral5: cannot open " + path + " for expert prefetch";
+                return nullptr;
+            }
+            if (!file.seekg(static_cast<std::streamoff>(es->offset))) {
                 err = "mistral5: cannot seek to the experts section for prefetch";
                 return nullptr;
             }
