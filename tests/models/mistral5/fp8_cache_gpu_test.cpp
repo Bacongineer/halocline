@@ -31,7 +31,8 @@ bool cuda_ok(const char* what) {
 }  // namespace
 
 int main() {
-    std::printf("device %d\n", (int) 0);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("starting fp8 cache GPU parity test\n");
     // 1. 528-byte KV row, byte-for-byte against the CPU helper
     {
         std::vector<float> k(256), v(256);
@@ -39,7 +40,7 @@ int main() {
             k[i] = std::sin((float) i * 0.37f) * 3.0f;
             v[i] = std::cos((float) i * 0.11f) * 0.004f;
         }
-        std::vector<float> dk, dv;
+        std::vector<float> dk(256), dv(256);
         float *dk_d = nullptr, *dv_d = nullptr;
         uint8_t* cache_d = nullptr;
         check(cudaMalloc(&dk_d, 256 * 4) == cudaSuccess && cudaMalloc(&dv_d, 256 * 4) == cudaSuccess &&
@@ -56,9 +57,14 @@ int main() {
             check(std::memcmp(row.data(), want.data(), kKvRowBytes) == 0,
                   "528-byte KV row matches CPU quantization byte for byte");
             dequantize_kv_row(row.data(), dk.data(), dv.data());
-            float maxerr = 0.0f;
-            for (int i = 0; i < 256; ++i) maxerr = std::fmax(maxerr, std::fmax(std::fabs(dk[i] - k[i]), std::fabs(dv[i] - v[i])));
-            check(maxerr < 0.05f, "dequantized KV stays close to the source");
+            float maxerr_k = 0.0f, maxerr_v = 0.0f;
+            for (int i = 0; i < 256; ++i) {
+                maxerr_k = std::fmax(maxerr_k, std::fabs(dk[i] - k[i]));
+                maxerr_v = std::fmax(maxerr_v, std::fabs(dv[i] - v[i]));
+            }
+            // K values are ~3.0 with scale 2^-7 (E4M3 half-step 0.125 plus BF16 input rounding up to 0.0078);
+            // V values are ~0.004 (half-step 0.000244 plus BF16 rounding). CPU measurement: 0.1303 and 0.000128.
+            check(maxerr_k <= 0.15f && maxerr_v <= 0.0003f, "dequantized KV stays within one E4M3 half-step of the source");
         }
         cudaFree(dk_d); cudaFree(dv_d); cudaFree(cache_d);
     }
