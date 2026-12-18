@@ -247,6 +247,8 @@ def main() -> int:
     ap.add_argument("--report", help="print the summary of an existing rows.tsv and exit")
     ap.add_argument("--diff", nargs=2, metavar=("A", "B"), help="compare two rows.tsv files row by row and exit")
     a, extra = ap.parse_known_args()
+    if extra and extra[0] == "--":
+        extra = extra[1:]
     a.engine_args = extra
     if a.diff:
         print(diff(*a.diff))
