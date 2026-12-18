@@ -18,9 +18,12 @@
 
 namespace halo::models::mistral5 {
 
-/// The most blobs one grouped block asks the OS for.  One kernel chunk streams at most 32 missed blobs through the
-/// scratch area (model.cpp's kGroupScratchBlobs), so this bound is two chunks' worth of misses: a block never queues
-/// more reads than that ahead of its own copies.  64 blobs of 3,342,336 bytes is 204 MiB per block.
+/// A per-block cap on how many experts one grouped block asks the OS for: at most this many, each once.  This cap
+/// does not bound the block's real reads.  One kernel chunk streams at most kGroupScratchBlobs (32) missed blobs
+/// through the scratch area, and one chunk holds at most kGroupEntries (2048) uses.  A block has T * kTopK uses, so a
+/// prefill block reaches 2048 * 10 uses and spans many chunks, and its distinct cache-miss experts can top 64 (up to
+/// kExperts).  64 is only where the hint list stops: 204 MiB of hints per block (64 blobs of 3,342,336 bytes).  A
+/// missed expert past the cap is simply not hinted; its pages still arrive on the block's own demand reads.
 inline constexpr int kPrefetchHintBlobs = 64;
 
 /// Fills `out` with the experts of `plan` whose blobs this block reads from the mapped view: those `resident` marks

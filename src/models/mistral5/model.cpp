@@ -880,6 +880,9 @@ public:
         // A hint can only reach pages the OS reads on a fault: the mapped view when the pack's experts are not
         // page-locked by the driver.  Nothing here pins anything.
         expert_map_hintable_ = m_->expert_map_raw != nullptr && !m_->experts_pinned;
+        // Reserve both hint arrays here so the grouped block never allocates on its first block.  plan_grouped_prefetch
+        // clears and refills out, so out grows only if it passes kPrefetchHintBlobs; the reserve holds the cap.
+        hint_experts_.reserve(kPrefetchHintBlobs);
         hint_seen_.assign(kExperts, 0);
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -2211,7 +2214,8 @@ private:
     std::vector<int32_t> slot_expert_, expert_slot_;
     std::vector<uint64_t> slot_stamp_;
     std::vector<uint64_t> expert_heat_;
-    /// --prefetch-misses: the grouped block's mapped blobs to hint.  Scratch, so a block allocates nothing.
+    /// --prefetch-misses: the grouped block's mapped blobs to hint.  The constructor reserves the scratch to
+    /// kPrefetchHintBlobs, so a block allocates nothing.
     bool prefetch_misses_ = false;       ///< the flag, off unless the start asked for it
     bool expert_map_hintable_ = false;   ///< the experts section is a mapped view the driver does not hold pinned
     std::vector<int32_t> hint_experts_;  ///< the experts the current block names, in the plan's group order
