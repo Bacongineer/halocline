@@ -2,6 +2,8 @@
 // bf16_proj_rows and mxfp8_proj rows against the small-row projection, and grouped MXFP4 expert kernels against
 // mxfp4_expert_ffn (bitwise).
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/models/mistral5/fp8_cache.hpp"
+#include "halo/kernels/bf16_bits.hpp"
 #include "models/mistral5/expert_group.hpp"
 
 #include "halo/kernels/bf16_proj.hpp"
@@ -173,6 +175,53 @@ int main() {
         check(ok, "grouped MXFP4 experts bitwise equal mxfp4_expert_ffn");
         cudaFree(dblobs); cudaFree(dx); cudaFree(dw); cudaFree(dold); cudaFree(dnew); cudaFree(dh); cudaFree(dpart); cudaFree(dhscr);
         cudaFree(dptr); cudaFree(drows); cudaFree(dent); cudaFree(dblobptr);
+    }
+    // Tensor-core prefill helpers: f32 -> BF16 RNE and MXFP8 E4M3/UE8M0 -> BF16 exact dequantization.
+    {
+        const int n_in = 64, n_out = 3;
+        std::vector<uint8_t> codes((size_t) n_in * n_out), scales((size_t) (n_in / 32) * n_out);
+        for (size_t i = 0; i < codes.size(); ++i) {
+            uint8_t c = (uint8_t) (rng() & 0xff);
+            if ((c & 0x7f) == 0x7f) c &= 0x7e;   // skip E4M3 NaN encodings
+            codes[i] = c;
+        }
+        for (size_t i = 0; i < scales.size(); ++i) scales[i] = (uint8_t) (120 + (rng() % 16));
+        uint8_t *dc = nullptr, *ds = nullptr;
+        uint16_t *dw = nullptr, *df32 = nullptr;
+        check(cudaMalloc((void**) &dc, codes.size()) == cudaSuccess, "malloc tc codes");
+        check(cudaMalloc((void**) &ds, scales.size()) == cudaSuccess, "malloc tc scales");
+        check(cudaMalloc((void**) &dw, codes.size() * 2) == cudaSuccess, "malloc tc bf16");
+        const int nf = 257;
+        check(cudaMalloc((void**) &df32, (size_t) nf * 2) == cudaSuccess, "malloc f32-to-bf16");
+        cudaMemcpy(dc, codes.data(), codes.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(ds, scales.data(), scales.size(), cudaMemcpyHostToDevice);
+        std::vector<float> dvals((size_t) nf);
+        for (float& v : dvals) v = dist(rng);
+        float* din = nullptr;
+        check(cudaMalloc((void**) &din, (size_t) nf * sizeof(float)) == cudaSuccess, "malloc tc x");
+        cudaMemcpy(din, dvals.data(), (size_t) nf * sizeof(float), cudaMemcpyHostToDevice);
+        mxfp8_to_bf16(dc, ds, dw, n_in, n_out, nullptr);
+        f32_to_bf16(din, df32, nf, nullptr);
+        cudaDeviceSynchronize();
+        std::vector<uint16_t> got((size_t) codes.size()), want((size_t) codes.size());
+        cudaMemcpy(got.data(), dw, got.size() * 2, cudaMemcpyDeviceToHost);
+        for (int r = 0; r < n_out; ++r)
+            for (int k = 0; k < n_in; ++k) {
+                const int blk = k / 32;
+                const float sc = std::ldexp(1.0f, (int) scales[(size_t) r * (n_in / 32) + blk] - 127);
+                const float v = sc * fp8::e4m3_to_float(codes[(size_t) r * n_in + k]);
+                want[(size_t) r * n_in + k] = halo::kernels::bf16_from_f32(v);
+            }
+        bool ok = true;
+        for (size_t i = 0; i < got.size(); ++i) ok = ok && got[i] == want[i];
+        check(ok, "mxfp8_to_bf16 matches the CPU E4M3*2^(e8m0-127) dequantization");
+        std::vector<uint16_t> gotf((size_t) nf), wantf((size_t) nf);
+        cudaMemcpy(gotf.data(), df32, (size_t) nf * 2, cudaMemcpyDeviceToHost);
+        for (int i = 0; i < nf; ++i) wantf[(size_t) i] = halo::kernels::bf16_from_f32(dvals[(size_t) i]);
+        ok = true;
+        for (size_t i = 0; i < gotf.size(); ++i) ok = ok && gotf[i] == wantf[i];
+        check(ok, "f32_to_bf16 matches bf16_from_f32 RNE bits");
+        cudaFree(dc); cudaFree(ds); cudaFree(dw); cudaFree(df32); cudaFree(din);
     }
     if (failures != 0) return 1;
     std::printf("all prefill parity tests passed\n");
