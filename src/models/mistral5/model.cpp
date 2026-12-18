@@ -60,9 +60,12 @@ constexpr int kMoeLayers = 28;
 constexpr int kExpertLayers = kMoeLayers + 1;  // target MoE layers, then the MTP layer (ordinal 28)
 constexpr int kMtpLayer = kMoeLayers;
 constexpr int kMaxRows = 8;      // decode/spec window rows and old-path capacity
-constexpr int kPrefillRows = 256; // large prefill block (row buffers and one weight read per matrix)
+constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
+constexpr int kMaxPrefillRows = 2048;  // largest automatic prefill block the 24 GB card can fit
+constexpr int kMaxPrefillRowsEnv = 4096;  // cap for HALO_MISTRAL_PREFILL_ROWS overrides
 constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
-constexpr int kGroupEntries = 128;  // active selections per grouped-expert kernel chunk
+constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
+constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
 constexpr int64_t kDefaultDraftRows = 32768;  // the draft head's leading rows: all specials plus the most frequent Tekken ranks
 constexpr int kDenseLayers = 4;
@@ -88,6 +91,74 @@ constexpr float kRoutedScale = 3.16f;
 constexpr float kMaxForget = 0.1f;
 constexpr uint64_t kBlobBytes = 3342336;
 constexpr const char* kPattern = "M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-";
+
+// Exact VRAM cost of one prefill row's working buffers (the per-row terms in Session::init).
+size_t prefill_row_vram_bytes(bool kv_fp8) {
+    return (size_t) 3 * kH * 2
+         + (size_t) 9 * kH * 4
+         + (size_t) 2 * kDenseHidden * 4
+         + (size_t) 3 * kMoeLatent * 4
+         + (size_t) kExperts * 4
+         + (size_t) 2 * (3072 + 9216 + 4608) * 4
+         + (size_t) 3 * 1536 * 4
+         + (size_t) (24 + 72) * 4
+         + (size_t) (4096 + 256 + 256 + 4096) * 4
+         + (size_t) (kH + 512 + 128 + 128 + 4) * 4
+         + (size_t) kTopK * kMoeLatent * 4
+         + (size_t) kTopK * 4      // router_ids_dev_
+         + (size_t) 4              // pick_dev_
+         + (size_t) kTopK * 4      // expert_w_dev_
+         + (size_t) kTopK * 8      // expert_ptrs_dev_
+         + (size_t) kTopK * 4      // group_rows_dev_
+         + (size_t) kTopK * 4      // group_entries_dev_
+         + (size_t) kTopK * 8      // group_blob_dev_
+         + (kv_fp8 ? (size_t) 512 + (size_t) 4 * 4 : 0);  // idx_q8_, idx_w8_
+}
+
+size_t prefill_scratch_vram_bytes(int rows, int64_t max_ctx, bool kv_fp8) {
+    return (size_t) rows * prefill_row_vram_bytes(kv_fp8)
+         + (size_t) kGroupEntries * kMoeHidden * 4
+         + (size_t) kTopK * kMoeHidden * 4
+         + (size_t) kScoreRows * (size_t) max_ctx * 4
+         + (size_t) kScoreRows * kSparseTopK * 4;
+}
+
+// Fixed session VRAM (everything except the per-row prefill block): KV/indexer caches, running state,
+// logits, scores, MTP buffers and the permanent expert scratch blobs.
+size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_fp8) {
+    size_t n = (size_t) kH * 4                                         // tail_
+             + (size_t) kTopK * kMoeHidden * 4                         // expert_h_
+             + (size_t) kMaxRows * kVocab * 4                          // logits_
+             + (size_t) kScoreRows * (size_t) max_ctx * 4              // scores_
+             + (size_t) kScoreRows * kSparseTopK * 4                   // idx_dev_
+             + 4                                                        // pick_zero_
+             + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4     // gdp_state_
+             + (size_t) kGdpLayers * 3 * kConvCh * 4;                  // conv_state_
+    if (draft && spec >= 2)
+        n += (size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4
+           + (size_t) kMaxWindow * kGdpLayers * 3 * kConvCh * 4;
+    if (kv_fp8)
+        n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) f8::kKvRowBytes + (size_t) f8::kIndexerRowBytes);
+    else
+        n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) kSparseHeadDim * 2 * 2 + (size_t) kIdxDim * 2);
+    n += (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;    // expert_blobs_/scratch
+    n += (size_t) kGroupEntries * kMoeHidden * 4;                     // group_h_
+    if (draft) {
+        n += (size_t) max_ctx * kSparseHeadDim * 2 * 2;               // mtp_kv_cache_
+        n += kv_fp8 ? (size_t) max_ctx * (size_t) f8::kIndexerRowBytes : (size_t) max_ctx * kIdxDim * 2;
+        n += (size_t) 16 * kH * 4                                     // mtp_embed_, cat(2), x, normed, normed_ffn,
+                                                                      // attn_out, res, routed_in, shared, routed_up,
+                                                                      // chain0, chain1, hid_out, final_pre, idx_qin
+           + (size_t) 4 * 4096 * 4                                    // mtp_a_, mtp_b_, mtp_q_, mtp_attn_
+           + (size_t) (256 + 256 + 512 + 128 + 128 + 4) * 4
+           + (size_t) 3 * kMoeLatent * 4
+           + (size_t) kTopK * kMoeHidden * 4
+           + (size_t) (kExperts + kVocab) * 4
+           + (size_t) kMaxWindow * hk::kLogprobStride * 4
+           + (size_t) hk::row_logprobs_scratch_floats(1, kVocab) * 4;
+    }
+    return n;
+}
 
 struct LayerW {
     int mixer_kind = 0;  // 0 GDP, 1 sparse MQA
@@ -646,6 +717,40 @@ public:
             return false;
         }
         cache_layers_ = draft_ ? kExpertLayers : kMoeLayers;
+        std::string rows_source = "auto";
+        prefill_rows_ = kMinPrefillRows;
+        {
+            size_t free_at_start = 0, total_at_start = 0;
+            if (cudaMemGetInfo(&free_at_start, &total_at_start) != cudaSuccess) {
+                (void) cudaGetLastError();
+                free_at_start = 0;
+            }
+            const char* env_rows = std::getenv("HALO_MISTRAL_PREFILL_ROWS");
+            if (env_rows != nullptr && *env_rows != '\0') {
+                char* end = nullptr;
+                const long v = std::strtol(env_rows, &end, 10);
+                if (end != env_rows && *end == '\0' && v >= 8 && v <= kMaxPrefillRowsEnv) {
+                    prefill_rows_ = (int) v;
+                    rows_source = "env";
+                } else {
+                    halo::log::warn("halo mistral5", "HALO_MISTRAL_PREFILL_ROWS=%s ignored (want 8..%d)", env_rows,
+                                    kMaxPrefillRowsEnv);
+                }
+            }
+            if (rows_source == "auto") {
+                const size_t row_bytes = prefill_row_vram_bytes(kv_fp8_);
+                const size_t fixed_bytes = session_fixed_vram_bytes(max_ctx_, spec_, draft_, kv_fp8_);
+                const size_t reserve = 700ull << 20;
+                const size_t min_cache = (size_t) std::min(kExperts, 96) * (size_t) cache_layers_ * kBlobBytes;
+                const int candidates[] = {kMaxPrefillRows, 1024, 512, kMinPrefillRows};
+                for (int cand : candidates) {
+                    if (free_at_start >= fixed_bytes + (size_t) cand * row_bytes + reserve + min_cache) {
+                        prefill_rows_ = cand;
+                        break;
+                    }
+                }
+            }
+        }
         const size_t kv_per_layer = (size_t) max_ctx_ * kSparseHeadDim * 2;
         auto alloc = [&](size_t bytes, void** out) -> bool {
             if (cudaMalloc(out, bytes) != cudaSuccess) {
@@ -669,7 +774,7 @@ public:
             ptr = static_cast<std::decay_t<decltype(ptr)>>(v);
             return true;
         };
-        const size_t R = kPrefillRows;
+        const size_t R = (size_t) prefill_rows_;
         bool ok = true;
         ok = ok && A(R * 3 * kH, 2, streams_);
         ok = ok && A(R * kH, 4, emb_) && A(R * kH, 4, norm_) && A(R * kH, 4, shortcut_) && A(R * kH, 4, ffn_in_) &&
@@ -700,24 +805,24 @@ public:
         if (kv_fp8_) {
             ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kKvRowBytes, 1, kv_cache_fp8_);
             ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kIndexerRowBytes, 1, ik_cache_fp8_);
-            ok = ok && A((size_t) kPrefillRows * 512, 1, idx_q8_) && A((size_t) kPrefillRows * 4, 4, idx_w8_);
+            ok = ok && A(R * 512, 1, idx_q8_) && A(R * 4, 4, idx_w8_);
         } else {
             ok = ok && A((size_t) kSparseLayers * kv_per_layer, 2, kv_cache_);
             ok = ok && A((size_t) kSparseLayers * max_ctx_ * kIdxDim, 2, ik_cache_);
         }
-        ok = ok && A((size_t) kTopK * kBlobBytes, 1, expert_blobs_);
+        ok = ok && A((size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes, 1, expert_blobs_);
         ok = ok && A(R * kTopK, 4, expert_w_dev_);
         ok = ok && A(R * kTopK, sizeof(uint64_t), expert_ptrs_dev_);
-        ok = ok && A((size_t) kPrefillRows * kTopK * kMoeLatent, 4, expert_partials_) &&
+        ok = ok && A(R * kTopK * kMoeLatent, 4, expert_partials_) &&
              A((size_t) kGroupEntries * kMoeHidden, 4, group_h_) &&
-             A((size_t) kPrefillRows * kTopK, 4, group_rows_dev_) &&
-             A((size_t) kPrefillRows * kTopK, 4, group_entries_dev_) &&
-             A((size_t) kPrefillRows * kTopK, sizeof(uint64_t), group_blob_dev_);
+             A(R * kTopK, 4, group_rows_dev_) &&
+             A(R * kTopK, 4, group_entries_dev_) &&
+             A(R * kTopK, sizeof(uint64_t), group_blob_dev_);
         ok = ok && pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
              pin(R * kTopK * sizeof(int32_t), (void**) &router_ids_host_) &&
-             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(int32_t), (void**) &group_rows_host_) &&
-             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(int32_t), (void**) &group_entries_host_) &&
-             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(uint64_t), (void**) &group_blob_host_) &&
+             pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_rows_host_) &&
+             pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_entries_host_) &&
+             pin((size_t) kMoeLayers * R * kTopK * sizeof(uint64_t), (void**) &group_blob_host_) &&
              pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
             ok = ok && A((size_t) max_ctx_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
@@ -760,21 +865,20 @@ public:
                 slot_expert_.assign((size_t) cache_layers_ * slots_per_layer_, -1);
                 expert_slot_.assign((size_t) cache_layers_ * kExperts, -1);
                 slot_stamp_.assign((size_t) cache_layers_ * slots_per_layer_, 0);
+                expert_heat_.assign((size_t) cache_layers_ * kExperts, 0);
                 halo::log::info("halo mistral5", "expert cache: %d slots per layer (%d slots, %.2f GiB)",
                                 slots_per_layer_, slots_per_layer_ * cache_layers_,
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
             }
         }
         if (ok) {
-            const size_t prefill_scratch =
-                (size_t) kPrefillRows * (3 * kH * 2 + 9 * kH * 4 + 2 * kDenseHidden * 4 + 3 * kMoeLatent * 4 +
-                                         kExperts * 4 + (3072 + 9216 + 4608) * 2 * 4 + 3 * 1536 * 4 + 96 * 4 +
-                                         (4096 + 256 + 256 + 4096) * 4 + (kH + 512 + 128 + 128 + 4) * 4 +
-                                         kTopK * kMoeLatent * 4 + 2 * kTopK * 4 + kTopK * 8) +
-                (size_t) kGroupEntries * kMoeHidden * 4 + (size_t) kTopK * kMoeHidden * 4 +
-                (size_t) kScoreRows * (size_t) max_ctx_ * 4;
-            halo::log::info("halo mistral5", "prefill block: %d rows, group chunk %d entries, prefill scratch %.1f MiB",
-                            kPrefillRows, kGroupEntries, (double) prefill_scratch / 1048576.0);
+            const size_t prefill_scratch = prefill_scratch_vram_bytes(prefill_rows_, max_ctx_, kv_fp8_);
+            const size_t expert_scratch = (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;
+            halo::log::info("halo mistral5",
+                            "prefill block: %d rows (%s), group chunk %d entries, group scratch %d blobs, "
+                            "prefill scratch %.1f MiB, expert scratch %.1f MiB",
+                            prefill_rows_, rows_source.c_str(), kGroupEntries, kGroupScratchBlobs,
+                            (double) prefill_scratch / 1048576.0, (double) expert_scratch / 1048576.0);
             const f8::CacheBytes cb = f8::cache_bytes(max_ctx_, kSparseLayers, draft_ ? 1 : 0);
             halo::log::info("halo mistral5", "KV cache: %s (%zu bytes target%s; fp8 target kv %zu + idx %zu bytes)",
                             kv_fp8_ ? "fp8 528/132-byte reference rows" : "bf16 1024/256-byte rows",
@@ -853,7 +957,7 @@ public:
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (Result s = settle(r.pos); !s.ok()) return s;
         for (int at = 0; at < r.n_tokens;) {
-            const int n = std::min(kPrefillRows, r.n_tokens - at);
+            const int n = std::min(prefill_rows_, r.n_tokens - at);
             const int64_t p = r.pos + at;
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
             if (draft_ && !update_mtp_history(r.tokens + at, p, n)) return fail("mistral5: the drafter history failed");
@@ -987,7 +1091,7 @@ public:
         if (pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (Result s = settle(pos); !s.ok()) return s;
         for (int at = 0; at < n_rows;) {
-            const int n = std::min(kPrefillRows, n_rows - at);
+            const int n = std::min(prefill_rows_, n_rows - at);
             const int64_t p = pos + at;
             const float* emb_rows = rows + (size_t) at * kH;
             if (!forward_rows(nullptr, p, n, false, draft_, false, emb_rows)) return fail("mistral5: forward failed");
@@ -1197,82 +1301,104 @@ private:
             hk::bf16_proj(w, x, y, n_in, n_out, n_tok, stream_);
     }
 
-    bool acquire_expert(int layer, int e, uint8_t** out, bool& hit) {
-        if (slots_per_layer_ <= 0) return false;
-        const size_t base = (size_t) layer * (size_t) slots_per_layer_;
-        int32_t slot = expert_slot_[(size_t) layer * kExperts + e];
-        if (slot >= 0) {
-            slot_stamp_[base + (size_t) slot] = ++use_clock_;
-            hit = true;
-        } else {
-            int s = -1;
-            for (int j = 0; j < slots_per_layer_; ++j)
-                if (slot_expert_[base + (size_t) j] < 0) {
-                    s = j;
-                    break;
-                }
-            if (s < 0) {
-                uint64_t best = UINT64_MAX;
-                for (int j = 0; j < slots_per_layer_; ++j)
-                    if (slot_stamp_[base + (size_t) j] < best) {
-                        best = slot_stamp_[base + (size_t) j];
-                        s = j;
-                    }
-                const int old = slot_expert_[base + (size_t) s];
-                expert_slot_[(size_t) layer * kExperts + old] = -1;
-            }
-            slot_expert_[base + (size_t) s] = e;
-            expert_slot_[(size_t) layer * kExperts + e] = s;
-            slot_stamp_[base + (size_t) s] = ++use_clock_;
-            slot = s;
-            hit = false;
-            const uint8_t* src = m_->expert_blob(layer, e);
-            if (cudaMemcpyAsync(expert_cache_ + (base + (size_t) s) * kBlobBytes, src, kBlobBytes, cudaMemcpyHostToDevice,
-                                stream_) != cudaSuccess)
-                return false;
-        }
-        *out = expert_cache_ + (base + (size_t) slot) * kBlobBytes;
-        return true;
-    }
-
-    // Grouped routed MoE over a block of T rows: each unique expert is loaded once per layer and every row's
-    // contributions are combined in the original top-k order.  router_ids_host_ holds T*10 ids.
+    // Grouped routed MoE over a block of T rows: hot experts stay resident in the per-layer cache and every
+    // other used expert streams once per chunk through the scratch blobs.  Uses are combined in the original
+    // top-k selection order, so the arithmetic is bitwise the same as the per-row path.  router_ids_host_
+    // holds T*10 ids.
     bool run_grouped_moe(int layer, int T) {
+        if (slots_per_layer_ <= 0 || expert_heat_.size() < (size_t) cache_layers_ * kExperts) return false;
         const ExpertGroupPlan plan = build_expert_group_plan(router_ids_host_, T, kTopK, kExperts);
         const int entries = plan.entries;
-        const size_t layer_off = (size_t) layer * (size_t) kPrefillRows * (size_t) kTopK;
+        const size_t base_e = (size_t) layer * kExperts;
+        const size_t base_slot = (size_t) layer * (size_t) slots_per_layer_;
+        uint64_t* heat = expert_heat_.data() + base_e;
+
+        std::vector<uint8_t> cached(kExperts, 0);
+        for (int e = 0; e < kExperts; ++e) cached[(size_t) e] = expert_slot_[base_e + (size_t) e] >= 0 ? 1 : 0;
+        add_expert_group_heat(plan, heat, kExperts);
+        const std::vector<uint8_t> resident =
+            select_resident_experts(plan, cached.data(), heat, kExperts, slots_per_layer_);
+
+        // Cache hit counters for this block (cache contents before this block's expert loads).
+        for (size_t g = 0; g < plan.group_expert.size(); ++g) {
+            const int e = plan.group_expert[g];
+            lookups_ += plan.group_count[g];
+            if (cached[(size_t) e]) hits_ += plan.group_count[g];
+        }
+
+        // Reconcile the per-layer cache with the chosen resident set.  This happens before any kernel of the
+        // block uses a blob pointer; admitted experts are copied on the same stream ahead of the grouped kernels.
+        for (int e = 0; e < kExperts; ++e) {
+            if (cached[(size_t) e] && !resident[(size_t) e]) {
+                const int32_t slot = expert_slot_[base_e + (size_t) e];
+                if (slot >= 0) {
+                    slot_expert_[base_slot + (size_t) slot] = -1;
+                    expert_slot_[base_e + (size_t) e] = -1;
+                }
+            }
+        }
+        std::vector<uint64_t> resident_ptr(kExperts, 0);
+        int next_free = 0;
+        for (int e = 0; e < kExperts; ++e) {
+            if (!resident[(size_t) e]) continue;
+            int32_t slot = expert_slot_[base_e + (size_t) e];
+            if (slot < 0) {
+                while (next_free < slots_per_layer_ && slot_expert_[base_slot + (size_t) next_free] >= 0) ++next_free;
+                if (next_free >= slots_per_layer_) return false;
+                slot = next_free;
+                slot_expert_[base_slot + (size_t) slot] = e;
+                expert_slot_[base_e + (size_t) e] = slot;
+                const uint8_t* src = m_->expert_blob(layer, e);
+                if (cudaMemcpyAsync(expert_cache_ + (base_slot + (size_t) slot) * kBlobBytes, src, kBlobBytes,
+                                    cudaMemcpyHostToDevice, stream_) != cudaSuccess)
+                    return false;
+            }
+            slot_stamp_[base_slot + (size_t) slot] = ++use_clock_;
+            resident_ptr[(size_t) e] = (uint64_t) (expert_cache_ + (base_slot + (size_t) slot) * kBlobBytes);
+        }
+
+        const ExpertGroupPlan ordered = reorder_expert_group_plan_for_cache(plan, resident.data(), heat, kExperts);
+        const size_t layer_off = (size_t) layer * (size_t) prefill_rows_ * (size_t) kTopK;
         int32_t* hr = group_rows_host_ + layer_off;
         int32_t* he = group_entries_host_ + layer_off;
         uint64_t* hb = group_blob_host_ + layer_off;
         for (int i = 0; i < entries; ++i) {
-            hr[i] = plan.uses[(size_t) i].row;
-            he[i] = plan.uses[(size_t) i].row * kTopK + plan.uses[(size_t) i].sel;
+            hr[i] = ordered.uses[(size_t) i].row;
+            he[i] = ordered.uses[(size_t) i].row * kTopK + ordered.uses[(size_t) i].sel;
         }
         if (cudaMemcpyAsync(group_rows_dev_, hr, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) !=
                 cudaSuccess ||
             cudaMemcpyAsync(group_entries_dev_, he, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) !=
                 cudaSuccess)
             return false;
-        const int chunk_cap = std::min(kGroupEntries, slots_per_layer_);
-        for (int start = 0; start < entries; start += chunk_cap) {
-            const int count = std::min(chunk_cap, entries - start);
-            int misses = 0;
-            int last_expert = -1;
-            uint64_t last_ptr = 0;
+
+        const std::vector<ExpertGroupChunk> chunks =
+            chunk_expert_group_plan(ordered, resident.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
+        std::vector<int32_t> scratch_slot(kExperts, -1);
+        for (const ExpertGroupChunk& ch : chunks) {
+            const int start = ch.start, count = ch.count;
+            std::fill(scratch_slot.begin(), scratch_slot.end(), -1);
+            int next_scratch = 0;
             for (int i = start; i < start + count; ++i) {
-                const int e = plan.uses[(size_t) i].expert;
-                if (i == start || e != last_expert) {
-                    uint8_t* ptr = nullptr;
-                    bool hit = false;
-                    if (!acquire_expert(layer, e, &ptr, hit)) return false;
-                    if (!hit) ++misses;
-                    last_expert = e;
-                    last_ptr = (uint64_t) ptr;
+                const int e = ordered.uses[(size_t) i].expert;
+                uint64_t ptr = 0;
+                if (resident[(size_t) e]) {
+                    ptr = resident_ptr[(size_t) e];
+                } else {
+                    int32_t idx = scratch_slot[(size_t) e];
+                    if (idx < 0) {
+                        if (next_scratch >= kGroupScratchBlobs) return false;
+                        idx = next_scratch++;
+                        scratch_slot[(size_t) e] = idx;
+                        const uint8_t* src = m_->expert_blob(layer, e);
+                        if (cudaMemcpyAsync(expert_blobs_ + (size_t) idx * kBlobBytes, src, kBlobBytes,
+                                            cudaMemcpyHostToDevice, stream_) != cudaSuccess)
+                            return false;
+                    }
+                    ptr = (uint64_t) (expert_blobs_ + (size_t) idx * kBlobBytes);
                 }
-                hb[i] = last_ptr;
+                hb[i] = ptr;
             }
-            lookups_ += count;
-            hits_ += count - misses;
             if (cudaMemcpyAsync(group_blob_dev_ + start, hb + start, (size_t) count * sizeof(uint64_t),
                                 cudaMemcpyHostToDevice, stream_) != cudaSuccess)
                 return false;
@@ -1287,7 +1413,7 @@ private:
 
     // The routed experts of layer `layer` for one row: fills the pinned pointer row and queues the cache copies.
     bool prepare_experts(int layer, const int32_t* ids, int row) {
-        const size_t base_slot = ((size_t) layer * kPrefillRows + row) * kTopK;
+        const size_t base_slot = ((size_t) layer * (size_t) prefill_rows_ + row) * kTopK;
         if (slots_per_layer_ > 0) {
             const int base = layer * slots_per_layer_;
             for (int i = 0; i < kTopK; ++i) {
@@ -1338,7 +1464,7 @@ private:
     }
 
     bool run_routed_ffn(int layer, int row, const float* x, float* scratch_h, float* out) {
-        const size_t base_slot = ((size_t) layer * kPrefillRows + row) * kTopK;
+        const size_t base_slot = ((size_t) layer * (size_t) prefill_rows_ + row) * kTopK;
         const size_t dev_off = (size_t) row * kTopK;
         if (cudaMemcpyAsync(expert_ptrs_dev_ + dev_off, host_ptrs_ + base_slot, (size_t) kTopK * sizeof(uint64_t),
                             cudaMemcpyHostToDevice, stream_) != cudaSuccess)
@@ -1456,7 +1582,7 @@ private:
                       const float* embed_override = nullptr) {
         const Model& m = *m_;
         using namespace kernels;
-        if (T < 1 || T > kPrefillRows || (need_logits && T > kMaxRows)) return false;
+        if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
         for (int t = 0; t < T; ++t) {
             if (embed_override != nullptr) {
                 if (cudaMemcpyAsync(emb_ + (size_t) t * kH, embed_override + (size_t) t * kH, (size_t) kH * sizeof(float),
@@ -1654,6 +1780,7 @@ private:
     std::shared_ptr<Model> m_;
     int cache_layers_ = kMoeLayers;
     int64_t max_ctx_ = 0;
+    int prefill_rows_ = kMinPrefillRows;
     int spec_ = 0;
     bool draft_ = false;
     cudaStream_t stream_ = nullptr;
@@ -1713,6 +1840,7 @@ private:
     uint64_t* host_ptrs_ = nullptr;
     std::vector<int32_t> slot_expert_, expert_slot_;
     std::vector<uint64_t> slot_stamp_;
+    std::vector<uint64_t> expert_heat_;
     uint64_t use_clock_ = 0;
     int64_t hits_ = 0, lookups_ = 0;
     int32_t* h_picks_ = nullptr;

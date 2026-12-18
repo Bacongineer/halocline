@@ -106,6 +106,109 @@ int main() {
             if (std::memcmp(&out[i], &out2[i], sizeof(float)) != 0) differs = true;
         check(differs, "order matters for the synthetic combine values");
     }
+    // cache-aware planning: LFU heat accumulates, hot cached experts stay resident, cold misses do not evict them
+    {
+        const int rows = 3, topk = 2, E = 12;
+        const int32_t ids[] = {5, 8, 5, 9, 8, 9};
+        const ExpertGroupPlan p = build_expert_group_plan(ids, rows, topk, E);
+        std::vector<uint64_t> heat((size_t) E, 0);
+        heat[5] = 50; heat[6] = 40; heat[7] = 5;
+        add_expert_group_heat(p, heat.data(), E);
+        check(heat[5] == 52 && heat[8] == 2 && heat[9] == 2, "heat adds each group's selection count");
+        std::vector<uint8_t> cached((size_t) E, 0);
+        cached[5] = cached[6] = cached[7] = 1;
+        const std::vector<uint8_t> resident = select_resident_experts(p, cached.data(), heat.data(), E, 3);
+        check(resident[5] && resident[6] && resident[7], "hot cached experts stay resident");
+        check(!resident[8] && !resident[9], "cold used experts stream instead of evicting hot cache entries");
+        // ties prefer an already-cached expert, then the lower id
+        const int32_t tie_ids[] = {1, 2};
+        const ExpertGroupPlan tp = build_expert_group_plan(tie_ids, 1, 2, 4);
+        std::vector<uint64_t> th((size_t) 4, 0);
+        th[2] = 1;
+        add_expert_group_heat(tp, th.data(), 4);
+        std::vector<uint8_t> tc((size_t) 4, 0);
+        tc[2] = 1;
+        const std::vector<uint8_t> tr = select_resident_experts(tp, tc.data(), th.data(), 4, 1);
+        check(tr[2] && !tr[1], "resident tie prefers cached expert");
+        const std::vector<uint8_t> all = select_resident_experts(p, cached.data(), heat.data(), E, E);
+        check(all[5] && all[6] && all[7] && all[8] && all[9], "slots covering all candidates keep every used expert");
+    }
+    // cache-aware order and chunking preserve every use's original (row, selection) entry
+    {
+        const int rows = 128, topk = 10, E = 64;
+        std::mt19937 rng(99);
+        std::uniform_int_distribution<int> dist(0, E - 1);
+        std::vector<int32_t> ids((size_t) rows * topk);
+        for (int32_t& v : ids) v = dist(rng);
+        const ExpertGroupPlan p = build_expert_group_plan(ids.data(), rows, topk, E);
+        std::vector<uint64_t> heat((size_t) E, 0);
+        std::vector<uint8_t> cached((size_t) E, 0);
+        for (int e = 0; e < E; ++e) {
+            heat[(size_t) e] = (uint64_t) ((e * 37) % 23);
+            cached[(size_t) e] = (e % 7 == 0) ? 1 : 0;
+        }
+        add_expert_group_heat(p, heat.data(), E);
+        const std::vector<uint8_t> resident = select_resident_experts(p, cached.data(), heat.data(), E, 12);
+        const ExpertGroupPlan q = reorder_expert_group_plan_for_cache(p, resident.data(), heat.data(), E);
+        check(q.entries == p.entries && q.uses.size() == p.uses.size(), "reorder keeps the entry count");
+        bool first_nonresident = false, order_ok = true, map_ok = true;
+        std::vector<int> seen((size_t) rows * topk, 0);
+        for (int i = 0; i < q.entries; ++i) {
+            const ExpertUse& u = q.uses[(size_t) i];
+            if (u.expert != ids[(size_t) u.row * topk + u.sel]) map_ok = false;
+            seen[(size_t) u.row * topk + u.sel]++;
+            if (!resident[(size_t) u.expert]) first_nonresident = true;
+            else if (first_nonresident) order_ok = false;
+        }
+        check(map_ok, "reordered uses keep their original entry mapping");
+        for (int i = 0; i < q.entries; ++i) check(seen[(size_t) i] == 1, "reorder keeps every (row, sel) once");
+        check(order_ok, "resident experts come before non-resident experts");
+        int sum = 0;
+        for (size_t g = 0; g < q.group_expert.size(); ++g) {
+            check(q.group_offset[g] == sum, "reordered group offsets stay contiguous");
+            for (int j = 0; j < q.group_count[g]; ++j)
+                check(q.uses[(size_t) (sum + j)].expert == q.group_expert[g], "reordered group stays contiguous");
+            sum += q.group_count[g];
+        }
+        check(sum == q.entries, "reordered groups cover every entry");
+        const ExpertGroupPlan q2 = reorder_expert_group_plan_for_cache(p, resident.data(), heat.data(), E);
+        bool det = q2.group_expert == q.group_expert;
+        for (int i = 0; i < q.entries && det; ++i)
+            det = q2.uses[(size_t) i].expert == q.uses[(size_t) i].expert &&
+                  q2.uses[(size_t) i].row == q.uses[(size_t) i].row &&
+                  q2.uses[(size_t) i].sel == q.uses[(size_t) i].sel;
+        check(det, "reorder is deterministic");
+
+        const std::vector<ExpertGroupChunk> chunks = chunk_expert_group_plan(q, resident.data(), E, 97, 3);
+        int cursor = 0;
+        std::vector<int> covered((size_t) rows * topk, 0);
+        for (const ExpertGroupChunk& ch : chunks) {
+            check(ch.count > 0 && ch.count <= 97, "chunk entry count is bounded");
+            check(ch.start == cursor, "chunks are contiguous");
+            std::set<int32_t> bypass;
+            for (int i = ch.start; i < ch.start + ch.count; ++i) {
+                const ExpertUse& u = q.uses[(size_t) i];
+                covered[(size_t) u.row * topk + u.sel]++;
+                if (!resident[(size_t) u.expert]) bypass.insert(u.expert);
+            }
+            check((int) bypass.size() <= 3, "chunk bypass expert count is bounded");
+            cursor += ch.count;
+        }
+        check(cursor == q.entries, "chunks cover every entry");
+        for (int i = 0; i < q.entries; ++i) check(covered[(size_t) i] == 1, "chunks cover each (row, sel) once");
+        // a single large group splits across chunks; a resident expert needs no bypass slot
+        const int32_t single[] = {3, 3, 3, 3, 3, 3, 3, 3, 3};
+        const ExpertGroupPlan sp = build_expert_group_plan(single, 9, 1, 8);
+        std::vector<uint8_t> cold((size_t) 8, 0), hot((size_t) 8, 0);
+        hot[3] = 1;
+        const auto cold_chunks = chunk_expert_group_plan(sp, cold.data(), 8, 4, 1);
+        check(cold_chunks.size() == 3 && cold_chunks[0].count == 4 && cold_chunks[1].count == 4 &&
+                  cold_chunks[2].count == 1,
+              "one non-resident group splits by max entries");
+        const auto hot_chunks = chunk_expert_group_plan(sp, hot.data(), 8, 4, 1);
+        check(hot_chunks.size() == 3 && hot_chunks[0].count == 4 && hot_chunks[2].count == 1,
+              "one resident group splits by max entries");
+    }
     if (failures != 0) return 1;
     std::printf("all expert group tests passed\n");
     return 0;
