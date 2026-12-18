@@ -189,6 +189,8 @@ void usage() {
                  "  --expert-cache N|auto  keep N expert blobs resident in VRAM and compute their rows on the\n"
                  "                       GPU.  Default auto with an expert profile.  auto = as many as fit in the VRAM\n"
                  "                       left after the weights, the session and --vram-reserve-mib\n"
+                 "  --prefetch-experts   read mapped expert layers in the background (default off). This can\n"
+                 "                       reduce demand reads but uses disk bandwidth and page cache space\n"
                  "  --vram-reserve-mib N  VRAM left free on the primary GPU for graphs, scratch and the head when\n"
                  "                       --expert-cache auto sizes the tier (default 700; at least 256)\n"
                  "  --adapt-every N      adaptive expert tier: a round every N decode windows (default 1 for a\n"
