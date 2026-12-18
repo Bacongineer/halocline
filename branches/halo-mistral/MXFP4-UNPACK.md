@@ -182,10 +182,14 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
        cmake --build build --target narrow_bf16_parity -j3
        ctest --test-dir build -R narrow_bf16_parity --output-on-failure
 
-3. A new GPU parity case, which this change needs and does not carry: run the four kernels over an expert blob's w1 and
-   w2 rows on the card and compare every output float, bit for bit, against the host model in
-   `mistral5_mxfp4_decoder_test.cpp` and against the double reference. It belongs in `tests/models/mistral5/` as a
-   `halo_gpu_test`; adding a second test file is outside this change's write scope, so it is not here.
+3. The GPU parity case this change needed: the three fixtures in `tests/models/mistral5/prefill_parity_test.cpp`,
+   committed with this update. `mxfp4_host_model.hpp` holds the host model (the same `prmt.b32`-model, pair decoder and
+   UE8M0 scale arithmetic `mistral5_mxfp4_decoder_test.cpp` runs, factored to a shared header). The fixtures run the
+   grouped w1/w2 and combine kernels over an expert blob's rows on the card: exact-dyadic codes and scales so every
+   term is exact in f32 (bitwise against the host model), random codes against a double reference with a 1e-5 bound on
+   the relative error of the summed terms, and `combine` against the host `fmaf` chain bitwise. They compiled clean
+   with `-Wall -Wextra -Wpedantic`; they have not run, because this change has no GPU window. They are gated as
+   `halo_gpu_test`, so a cardless `ctest` skips them with exit 77 rather than false-passing.
 
 4. Bitwise-unchanged engine output, with the expert tiers pinned (CONTRIBUTING item 3):
 
@@ -199,4 +203,5 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
 
 No GPU run of any kind. Until gate 1 or 3 runs, the claim that the kernels' output bits are unchanged rests on the
 unchanged expression and the unchanged FP mix in SASS, not on measured output. No kernel time, no KLD or PPL figure, no
-`halocline-bench` row, no new GPU test file. The `kBlobBytes` warning in `mxfp4.cu` is left where it is.
+`halocline-bench` row. The gate 3 fixtures exist and compile but have not run. The `kBlobBytes` warning in `mxfp4.cu`
+is left where it is.
