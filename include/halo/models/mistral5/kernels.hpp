@@ -80,6 +80,23 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
 
+// Reference FP8 cache paths (selectable --kv fp8):
+// 528-byte sparse MQA KV row: [K e4m3(256) | V e4m3(256) | 4 fp32 power-of-two scales]; 132-byte
+// indexer K row: [k e4m3(128) | fp32 power-of-two scale]. Inputs to the KV writer and the indexer
+// K writer are BF16-rounded first, as the reference receives BF16 projection outputs.
+void store_sparse_kv_fp8(uint8_t* cache_rows, int pos, const float* k, const float* v, void* stream);
+void sparse_attn_fp8(const float* q, const uint8_t* cache_rows, const int32_t* idx, int k, int heads, float scale,
+                     float* out, void* stream);
+// Quantize indexer queries q[n_tokens][heads][128] and weights[n_tokens][heads] into q_codes and
+// weights_out = bf16(weight) * q_scale * weights_scale (the q scale folded into the head weights).
+void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,
+                            float amax_floor, uint8_t* q_codes, float* weights_out, void* stream);
+// Fused indexer K LayerNorm + BF16 rounding + FP8 quantize into one 132-byte row.
+void store_indexer_k_norm_fp8(const float* k_raw, const uint16_t* norm_w, const uint16_t* norm_b, float eps,
+                              float amax_floor, uint8_t* row, void* stream);
+void indexer_scores_fp8(const uint8_t* q_codes, const float* weights_out, const uint8_t* cache_rows, int n, int heads,
+                        int head_dim, float* scores, void* stream);
+
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 
