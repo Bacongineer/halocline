@@ -16,6 +16,7 @@
 #include "halo/kernels/sampler.hpp"
 #include "halo/log.hpp"
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "state_slots.hpp"
@@ -45,6 +46,7 @@
 
 namespace halo::models::mistral5 {
 namespace hk = ::halo::kernels;
+namespace f8 = fp8;
 using model::Result;
 namespace {
 
@@ -611,8 +613,8 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
         draft_ = draft && m_->mtp_present;
     }
     ~Session() override {
@@ -691,8 +693,14 @@ public:
             ok = ok && A((size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
             ok = ok && A((size_t) kMaxWindow * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
         }
-        ok = ok && A((size_t) kSparseLayers * kv_per_layer, 2, kv_cache_);
-        ok = ok && A((size_t) kSparseLayers * max_ctx_ * kIdxDim, 2, ik_cache_);
+        if (kv_fp8_) {
+            ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kKvRowBytes, 1, kv_cache_fp8_);
+            ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kIndexerRowBytes, 1, ik_cache_fp8_);
+            ok = ok && A((size_t) kMaxRows * 512, 1, idx_q8_) && A((size_t) kMaxRows * 4, 4, idx_w8_);
+        } else {
+            ok = ok && A((size_t) kSparseLayers * kv_per_layer, 2, kv_cache_);
+            ok = ok && A((size_t) kSparseLayers * max_ctx_ * kIdxDim, 2, ik_cache_);
+        }
         ok = ok && A((size_t) kTopK * kBlobBytes, 1, expert_blobs_);
         ok = ok && A(R * kTopK, 4, expert_w_dev_);
         ok = ok && A(R * kTopK, sizeof(uint64_t), expert_ptrs_dev_);
@@ -701,7 +709,10 @@ public:
              pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
             ok = ok && A((size_t) max_ctx_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
-            ok = ok && A((size_t) max_ctx_ * kIdxDim, 2, mtp_ik_cache_);
+            if (kv_fp8_)
+                ok = ok && A((size_t) max_ctx_ * (size_t) f8::kIndexerRowBytes, 1, mtp_ik_cache_fp8_);
+            else
+                ok = ok && A((size_t) max_ctx_ * kIdxDim, 2, mtp_ik_cache_);
             ok = ok && A(kH, 4, mtp_embed_) && A(2 * kH, 4, mtp_cat_) && A(kH, 4, mtp_x_) && A(kH, 4, mtp_normed_) &&
                  A(kH, 4, mtp_normed_ffn_) && A(4096, 4, mtp_q_) && A(256, 4, mtp_k_) && A(256, 4, mtp_v_) &&
                  A(4096, 4, mtp_attn_) && A(kH, 4, mtp_attn_out_) && A(kH, 4, mtp_res_) && A(kH, 4, mtp_routed_in_) &&
@@ -741,6 +752,13 @@ public:
                                 slots_per_layer_, slots_per_layer_ * cache_layers_,
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
             }
+        }
+        if (ok) {
+            const f8::CacheBytes cb = f8::cache_bytes(max_ctx_, kSparseLayers, draft_ ? 1 : 0);
+            halo::log::info("halo mistral5", "KV cache: %s (%zu bytes target%s; fp8 target kv %zu + idx %zu bytes)",
+                            kv_fp8_ ? "fp8 528/132-byte reference rows" : "bf16 1024/256-byte rows",
+                            kv_fp8_ ? cb.total_fp8_target_only() : cb.total_bf16_target_only(),
+                            draft_ ? ", plus MTP" : "", cb.target_kv_fp8, cb.target_idx_fp8);
         }
         if (!ok) {
             size_t free_b = 0, total_b = 0;
@@ -1008,7 +1026,7 @@ public:
         return c;
     }
     std::string info_words() const override {
-        return std::string("kv=bf16 gpu_weight_bytes=") + std::to_string(m_->weights_bytes) +
+        return std::string("kv=") + (kv_fp8_ ? "fp8" : "bf16") + " gpu_weight_bytes=" + std::to_string(m_->weights_bytes) +
                " host_weight_bytes=0 host_embedding_bytes=0" + (draft_ ? " drafter=mtp" : "");
     }
     int64_t disk_min_tokens() const override { return 8192; }
@@ -1019,12 +1037,24 @@ private:
     bool clear_state_gpu() {
         const size_t kv_elems = (size_t) kSparseLayers * (size_t) max_ctx_ * kSparseHeadDim * 2;
         bool ok = cudaMemsetAsync(gdp_state_, 0, (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4, stream_) == cudaSuccess &&
-                  cudaMemsetAsync(conv_state_, 0, (size_t) kGdpLayers * 3 * kConvCh * 4, stream_) == cudaSuccess &&
-                  cudaMemsetAsync(kv_cache_, 0, kv_elems * 2, stream_) == cudaSuccess &&
-                  cudaMemsetAsync(ik_cache_, 0, (size_t) kSparseLayers * max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+                  cudaMemsetAsync(conv_state_, 0, (size_t) kGdpLayers * 3 * kConvCh * 4, stream_) == cudaSuccess;
+        if (ok && kv_fp8_) {
+            ok = cudaMemsetAsync(kv_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kKvRowBytes,
+                                 stream_) == cudaSuccess &&
+                 cudaMemsetAsync(ik_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kIndexerRowBytes,
+                                 stream_) == cudaSuccess;
+        } else if (ok) {
+            ok = cudaMemsetAsync(kv_cache_, 0, kv_elems * 2, stream_) == cudaSuccess &&
+                 cudaMemsetAsync(ik_cache_, 0, (size_t) kSparseLayers * max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+        }
         if (ok && draft_) {
-            ok = cudaMemsetAsync(mtp_kv_cache_, 0, (size_t) max_ctx_ * kSparseHeadDim * 2 * 2, stream_) == cudaSuccess &&
-                 cudaMemsetAsync(mtp_ik_cache_, 0, (size_t) max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+            ok = cudaMemsetAsync(mtp_kv_cache_, 0, (size_t) max_ctx_ * kSparseHeadDim * 2 * 2, stream_) == cudaSuccess;
+            if (ok) {
+                if (kv_fp8_)
+                    ok = cudaMemsetAsync(mtp_ik_cache_fp8_, 0, (size_t) max_ctx_ * f8::kIndexerRowBytes, stream_) == cudaSuccess;
+                else
+                    ok = cudaMemsetAsync(mtp_ik_cache_, 0, (size_t) max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+            }
         }
         return ok;
     }
@@ -1112,8 +1142,7 @@ private:
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
-        layernorm_vec(mtp_idx_kraw_, d.idx_kn_w, d.idx_kn_b, kIdxDim, kIdxEps, mtp_idx_k_, stream_);
-        store_indexer_k(mtp_ik_cache_, (int) cell, mtp_idx_k_, kIdxDim, stream_);
+        mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
     }
 
@@ -1208,6 +1237,28 @@ private:
         return true;
     }
 
+    // The MTP indexer K row: BF16 indexer cache by default, reference 132-byte FP8 row with --kv fp8.
+    void mtp_indexer_write(const MtpW& d, int cell, const float* k_raw) {
+        using namespace kernels;
+        if (kv_fp8_) {
+            store_indexer_k_norm_fp8(k_raw, d.idx_kn_w, d.idx_kn_b, kIdxEps, f8::kIndexerAmaxFloor,
+                                     mtp_ik_cache_fp8_ + (size_t) cell * f8::kIndexerRowBytes, stream_);
+        } else {
+            layernorm_vec(k_raw, d.idx_kn_w, d.idx_kn_b, kIdxDim, kIdxEps, mtp_idx_k_, stream_);
+            store_indexer_k(mtp_ik_cache_, cell, mtp_idx_k_, kIdxDim, stream_);
+        }
+    }
+    void mtp_indexer_scores(const float* q, const float* w, int cell) {
+        using namespace kernels;
+        const int n_pos = cell + 1;
+        if (kv_fp8_) {
+            quantize_indexer_q_fp8(q, w, 1, kIdxHeads, kIdxScale, f8::kIndexerAmaxFloor, idx_q8_, idx_w8_, stream_);
+            indexer_scores_fp8(idx_q8_, idx_w8_, mtp_ik_cache_fp8_, n_pos, kIdxHeads, kIdxDim, scores_, stream_);
+        } else {
+            indexer_scores(q, w, kIdxScale, mtp_ik_cache_, n_pos, kIdxHeads, kIdxDim, scores_, stream_);
+        }
+    }
+
     // The MTP layer's history row: only the attention K/V and indexer K caches are written.
     bool mtp_history_row(int32_t token_host, const float* hidden, int64_t cell) {
         const Model& m = *m_;
@@ -1224,8 +1275,7 @@ private:
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
-        layernorm_vec(mtp_idx_kraw_, d.idx_kn_w, d.idx_kn_b, kIdxDim, kIdxEps, mtp_idx_k_, stream_);
-        store_indexer_k(mtp_ik_cache_, (int) cell, mtp_idx_k_, kIdxDim, stream_);
+        mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
     }
 
@@ -1252,10 +1302,9 @@ private:
         proj(d.idx_wqb, mtp_idx_qin_, mtp_idx_q_, kH, 512, 1);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
         hk::bf16_proj(d.idx_wproj, mtp_normed_, mtp_idx_w_, kH, kIdxHeads, 1, stream_);
-        layernorm_vec(mtp_idx_kraw_, d.idx_kn_w, d.idx_kn_b, kIdxDim, kIdxEps, mtp_idx_k_, stream_);
-        store_indexer_k(mtp_ik_cache_, (int) cell, mtp_idx_k_, kIdxDim, stream_);
+        mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         const int n_pos = (int) cell + 1;
-        indexer_scores(mtp_idx_q_, mtp_idx_w_, kIdxScale, mtp_ik_cache_, n_pos, kIdxHeads, kIdxDim, scores_, stream_);
+        mtp_indexer_scores(mtp_idx_q_, mtp_idx_w_, (int) cell);
         indexer_topk(scores_, 1, 0, n_pos, 0, kSparseTopK, idx_dev_, stream_);
         const int nk = std::min(kSparseTopK, n_pos);
         sparse_attn(mtp_q_, mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, idx_dev_, nk, kSparseHeads,
@@ -1364,15 +1413,29 @@ private:
                 hk::bf16_proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T, stream_);
             } else {
                 const int si = b.sparse_index;
-                uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
-                uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
-                uint16_t* ikc = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+                uint16_t* kc = nullptr;
+                uint16_t* vc = nullptr;
+                uint16_t* ikc = nullptr;
+                uint8_t* kv8 = nullptr;
+                uint8_t* ik8 = nullptr;
+                if (kv_fp8_) {
+                    kv8 = kv_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kKvRowBytes;
+                    ik8 = ik_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kIndexerRowBytes;
+                } else {
+                    kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+                    vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
+                    ikc = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+                }
                 proj(b.sa_wq, norm_, sa_q_, kH, 4096, T);
                 proj(b.sa_wk, norm_, sa_k_, kH, 256, T);
                 proj(b.sa_wv, norm_, sa_v_, kH, 256, T);
                 for (int t = 0; t < T; ++t) {
-                    store_sparse_kv(kc, vc, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
-                                    kSparseHeadDim, stream_);
+                    if (kv_fp8_)
+                        store_sparse_kv_fp8(kv8, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
+                                            stream_);
+                    else
+                        store_sparse_kv(kc, vc, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
+                                        kSparseHeadDim, stream_);
                     layernorm_vec(norm_ + (size_t) t * kH, b.idx_qin_w, b.idx_qin_b, kH, kIdxEps,
                                   idx_qin_ + (size_t) t * kH, stream_);
                 }
@@ -1380,18 +1443,35 @@ private:
                 hk::bf16_proj(b.idx_wk, norm_, idx_kraw_, kH, 128, T, stream_);
                 hk::bf16_proj(b.idx_wproj, norm_, idx_w_, kH, 4, T, stream_);
                 for (int t = 0; t < T; ++t) {
-                    layernorm_vec(idx_kraw_ + (size_t) t * 128, b.idx_kn_w, b.idx_kn_b, kIdxDim, kIdxEps,
-                                  idx_k_ + (size_t) t * 128, stream_);
-                    store_indexer_k(ikc, (int) (pos + t), idx_k_ + (size_t) t * 128, kIdxDim, stream_);
-                    indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc, (int) (pos + t) + 1,
-                                   kIdxHeads, kIdxDim, scores_ + (size_t) t * max_ctx_, stream_);
+                    if (kv_fp8_) {
+                        store_indexer_k_norm_fp8(idx_kraw_ + (size_t) t * 128, b.idx_kn_w, b.idx_kn_b, kIdxEps,
+                                                 f8::kIndexerAmaxFloor,
+                                                 ik8 + (size_t) (pos + t) * f8::kIndexerRowBytes, stream_);
+                        quantize_indexer_q_fp8(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, 1, kIdxHeads,
+                                               kIdxScale, f8::kIndexerAmaxFloor, idx_q8_ + (size_t) t * 512,
+                                               idx_w8_ + (size_t) t * 4, stream_);
+                        indexer_scores_fp8(idx_q8_ + (size_t) t * 512, idx_w8_ + (size_t) t * 4, ik8,
+                                           (int) (pos + t) + 1, kIdxHeads, kIdxDim,
+                                           scores_ + (size_t) t * max_ctx_, stream_);
+                    } else {
+                        layernorm_vec(idx_kraw_ + (size_t) t * 128, b.idx_kn_w, b.idx_kn_b, kIdxDim, kIdxEps,
+                                      idx_k_ + (size_t) t * 128, stream_);
+                        store_indexer_k(ikc, (int) (pos + t), idx_k_ + (size_t) t * 128, kIdxDim, stream_);
+                        indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc,
+                                       (int) (pos + t) + 1, kIdxHeads, kIdxDim,
+                                       scores_ + (size_t) t * max_ctx_, stream_);
+                    }
                 }
                 // GPU top-k, no host sync: row t selects over positions 0..pos+t, tie-stable like the CPU comparator.
                 indexer_topk(scores_, T, max_ctx_, (int) pos + 1, 1, kSparseTopK, idx_dev_, stream_);
                 for (int t = 0; t < T; ++t) {
                     const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                    sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) t * kSparseTopK, nk, kSparseHeads,
-                                kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                    if (kv_fp8_)
+                        sparse_attn_fp8(sa_q_ + (size_t) t * 4096, kv8, idx_dev_ + (size_t) t * kSparseTopK, nk,
+                                        kSparseHeads, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                    else
+                        sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) t * kSparseTopK, nk,
+                                    kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
                 }
                 proj(b.sa_wo, sa_attn_, update_, 4096, kH, T);
             }
@@ -1478,6 +1558,11 @@ private:
     int state_capture_T_ = 0;
     uint16_t* kv_cache_ = nullptr;
     uint16_t* ik_cache_ = nullptr;
+    uint8_t* kv_cache_fp8_ = nullptr;
+    uint8_t* ik_cache_fp8_ = nullptr;
+    uint8_t* idx_q8_ = nullptr;
+    float* idx_w8_ = nullptr;
+    bool kv_fp8_ = false;
     uint8_t* expert_blobs_ = nullptr;
     float* expert_w_dev_ = nullptr;
     float* d_bias_ = nullptr;
@@ -1502,6 +1587,7 @@ private:
     // MTP drafter state
     uint16_t* mtp_kv_cache_ = nullptr;
     uint16_t* mtp_ik_cache_ = nullptr;
+    uint8_t* mtp_ik_cache_fp8_ = nullptr;
     float *mtp_embed_ = nullptr, *mtp_cat_ = nullptr, *mtp_x_ = nullptr, *mtp_normed_ = nullptr, *mtp_normed_ffn_ = nullptr;
     float *mtp_q_ = nullptr, *mtp_k_ = nullptr, *mtp_v_ = nullptr, *mtp_attn_ = nullptr, *mtp_attn_out_ = nullptr;
     float *mtp_res_ = nullptr, *mtp_routed_in_ = nullptr, *mtp_shared_ = nullptr, *mtp_routed_up_ = nullptr;
@@ -1617,9 +1703,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  std::string& err) {
+                                                  bool kv_fp8, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
     if (!s->init(err)) return nullptr;
     return s;
 }
