@@ -104,11 +104,12 @@ prompt chunk), so the wait moves earlier rather than being added.
 
 ### The hook PR #142 calls
 
-`void raise_dirty_bounds(int64_t row_end)` in `Session`. It raises both the target and the drafter mark and never
-lowers one, so `restore_cells` may call it once per restored layer or once in total. It takes no layer argument: a
-mark covers a class of cache, not one layer, so a layer argument would be unread. `restore_cells` calls it with one
-past the last row it wrote back, before it enqueues the restore writes. The bounds then carry the restored range
-into the next reset, including a restore of a shorter conversation than the one before it.
+`void raise_dirty_bounds(int64_t row_end)` in `Session` (model.cpp:1490). It raises both the target and the drafter
+mark and never lowers one, so `restore_cells` may call it once per restored layer or once in total. It takes no layer
+argument: a mark covers a class of cache, not one layer, so a layer argument would be unread. `restore_cells` calls it
+with one past the last row it wrote back, before it enqueues the restore writes. The bounds then carry the restored
+range into the next reset, including a restore of a shorter conversation than the one before it. PR #142 adds the
+call; this branch adds the hook.
 
 ### Host checks that ran
 
