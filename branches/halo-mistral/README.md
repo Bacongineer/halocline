@@ -3,6 +3,7 @@
 Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview, Mistral AI, 2026-12-17) on Halocline's own forward. **Research and
 unsupported.** This branch is not supported the way `main` is. The build is available: it compiles, converts the
 checkpoint to a `.halo` pack, and serves text chat on one RTX 4090. `main` never writes in this folder.
+Research only: the operator does not plan to deploy this model; no console release uses it.
 
 ## The model
 

@@ -3,6 +3,9 @@
 Run on aphotic (RTX 4090). Logs, row files, and raw logits stay in
 `/home/tcrypt/mistral-validate` and `/mnt/models/halocline/kld-bases/mistral5`.
 
+Status: research only. The operator does not plan to use or deploy this model; these results stay
+as a reference for future kernel work.
+
 ## Quality base and 20-chunk scores
 
 The checkpoint stores routed experts as MXFP4 codes, and no other engine runs this architecture on SM89.
@@ -54,4 +57,3 @@ The base is a self-reference from the BF16-trunk + MXFP4-expert control binary
 - Run phase profiling on the card, then profile and KLD-check the tensor-core projection arm.
 - Add CUDA graphs and remove remaining decode host waits.
 - Finish the 100-chunk base and run 100-chunk KLD arms.
-- Pick the final pack combination, rebuild the console release, and update the live entry.
