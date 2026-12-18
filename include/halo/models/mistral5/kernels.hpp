@@ -76,6 +76,10 @@ void router_topk(const float* logits, const float* bias, int n_rows, int n_exper
 void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
                 void* stream);
 
+// BF16 projection over a large row block: weight row loaded to shared once, tokens processed in groups of eight
+// with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
+void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
+
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
 
@@ -83,5 +87,15 @@ void clamped_relu2(const float* in, int n, float* out, void* stream);
 // weights: [n_exp] routing weights; scratch_h: [n_exp][hidden] float; out: [latent].
 void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden,
                       float* scratch_h, float* out, void* stream);
+// Grouped routed experts: for a block's selection entries [start, start+count) sorted by expert, blob_ptrs[e] is
+// the blob of entry e, rows[e] its token row and entries[e] its row*topk+sel index.  w1 computes the activation
+// for each active entry into h_group, w2 its unweighted latent contribution into partials[entry*latent], and
+// combine adds the top-k contributions in selection order into out[rows][latent].
+void mxfp4_expert_w1_group(const uint64_t* blob_ptrs, const int32_t* rows, int start, int count, const float* x_rows,
+                           float* h_group, int latent, int hidden, void* stream);
+void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, int start, int count, const float* h_group,
+                           float* partials, int latent, int hidden, void* stream);
+void mxfp4_expert_combine(const float* weights, const float* partials, int rows, int topk, int latent, float* out,
+                          void* stream);
 
 }  // namespace halo::models::mistral5::kernels

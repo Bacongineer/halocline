@@ -1,0 +1,180 @@
+// tests/models/mistral5/prefill_parity_test.cpp - GPU parity for the large-block prefill kernels:
+// bf16_proj_rows and mxfp8_proj rows against the small-row projection, and grouped MXFP4 expert kernels against
+// mxfp4_expert_ffn (bitwise).
+#include "halo/models/mistral5/kernels.hpp"
+#include "models/mistral5/expert_group.hpp"
+
+#include "halo/kernels/bf16_proj.hpp"
+
+#include <cuda_runtime.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace {
+int failures = 0;
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::printf("FAIL %s\n", what);
+        ++failures;
+    }
+}
+bool same_bits(float a, float b) {
+    uint32_t x, y;
+    std::memcpy(&x, &a, 4);
+    std::memcpy(&y, &b, 4);
+    return x == y;
+}
+}  // namespace
+
+int main() {
+    using namespace halo::models::mistral5;
+    using namespace halo::models::mistral5::kernels;
+    std::mt19937 rng(321);
+    std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+
+    // BF16 large-block projection: each column bitwise equals bf16_proj on that row alone.
+    for (auto [n_in, n_out] : {std::pair<int, int>{3072, 64}, {768, 48}, {12288, 32}}) {
+        const int T = 33;
+        std::vector<uint16_t> w((size_t) n_in * n_out);
+        for (uint16_t& v : w) v = (uint16_t) ((rng() & 0x3fff) | 0x3c00);  // values near 1.0
+        std::vector<float> x((size_t) T * n_in), y((size_t) T * n_out), ref((size_t) T * n_out);
+        for (float& v : x) v = dist(rng);
+        uint16_t* dw = nullptr;
+        float *dx = nullptr, *dy = nullptr, *dr = nullptr;
+        check(cudaMalloc((void**) &dw, w.size() * 2) == cudaSuccess, "malloc w");
+        check(cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess, "malloc x");
+        check(cudaMalloc((void**) &dy, y.size() * 4) == cudaSuccess, "malloc y");
+        check(cudaMalloc((void**) &dr, ref.size() * 4) == cudaSuccess, "malloc ref");
+        cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        bf16_proj_rows(dw, dx, dy, n_in, n_out, T, nullptr);
+        for (int t = 0; t < T; ++t) halo::kernels::bf16_proj(dw, dx + (size_t) t * n_in, dr + (size_t) t * n_out, n_in, n_out, 1, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(y.data(), dy, y.size() * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(ref.data(), dr, ref.size() * 4, cudaMemcpyDeviceToHost);
+        bool ok = true;
+        for (size_t i = 0; i < y.size(); ++i) ok = ok && same_bits(y[i], ref[i]);
+        check(ok, "bf16_proj_rows bitwise equals bf16_proj per column");
+        cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+    }
+
+    // MXFP8 large-block projection: rows kernel bitwise equals 8-row kernels.
+    {
+        const int n_in = 3072, n_out = 64, T = 19;
+        std::vector<uint8_t> codes((size_t) n_in * n_out), scales((size_t) (n_in / 32) * n_out);
+        for (uint8_t& v : codes) v = (uint8_t) (rng() & 0x7f);
+        for (uint8_t& v : scales) v = (uint8_t) (120 + (rng() % 8));
+        std::vector<float> x((size_t) T * n_in), y((size_t) T * n_out), ref((size_t) T * n_out);
+        for (float& v : x) v = dist(rng);
+        uint8_t *dc = nullptr, *ds = nullptr;
+        float *dx = nullptr, *dy = nullptr, *dr = nullptr;
+        check(cudaMalloc((void**) &dc, codes.size()) == cudaSuccess, "malloc codes");
+        check(cudaMalloc((void**) &ds, scales.size()) == cudaSuccess, "malloc scales");
+        check(cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess, "malloc x");
+        check(cudaMalloc((void**) &dy, y.size() * 4) == cudaSuccess, "malloc y");
+        check(cudaMalloc((void**) &dr, ref.size() * 4) == cudaSuccess, "malloc ref");
+        cudaMemcpy(dc, codes.data(), codes.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(ds, scales.data(), scales.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        mxfp8_proj(dc, ds, dx, dy, n_in, n_out, T, nullptr);
+        for (int t0 = 0; t0 < T; t0 += 8) {
+            const int n = T - t0 < 8 ? T - t0 : 8;
+            mxfp8_proj(dc, ds, dx + (size_t) t0 * n_in, dr + (size_t) t0 * n_out, n_in, n_out, n, nullptr);
+        }
+        cudaDeviceSynchronize();
+        cudaMemcpy(y.data(), dy, y.size() * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(ref.data(), dr, ref.size() * 4, cudaMemcpyDeviceToHost);
+        bool ok = true;
+        for (size_t i = 0; i < y.size(); ++i) ok = ok && same_bits(y[i], ref[i]);
+        check(ok, "mxfp8_proj rows bitwise equals 8-row calls");
+        cudaFree(dc); cudaFree(ds); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+    }
+
+    // Grouped MXFP4 experts: w1_group/w2_group/combine bitwise equals mxfp4_expert_ffn per row.
+    {
+        constexpr int kBlob = 3342336, kTopk = 10, T = 4, latent = 768, hidden = 4096, n_blob = 3;
+        std::vector<uint8_t> blobs((size_t) n_blob * kBlob);
+        for (uint8_t& v : blobs) v = (uint8_t) (rng() & 0xff);
+        for (int b = 0; b < n_blob; ++b) {
+            // valid UE8M0 scale exponents across the blob
+            const size_t w1s = (size_t) b * kBlob + 4096 * 384;
+            for (size_t i = 0; i < 4096 * 24; ++i) blobs[w1s + i] = (uint8_t) (125 + (rng() % 6));
+            const size_t w2s = (size_t) b * kBlob + 4096 * 384 + 4096 * 24 + 768 * 2048;
+            for (size_t i = 0; i < 768 * 128; ++i) blobs[w2s + i] = (uint8_t) (125 + (rng() % 6));
+        }
+        uint8_t* dblobs = nullptr;
+        check(cudaMalloc((void**) &dblobs, blobs.size()) == cudaSuccess, "malloc blobs");
+        cudaMemcpy(dblobs, blobs.data(), blobs.size(), cudaMemcpyHostToDevice);
+        std::vector<int32_t> ids((size_t) T * kTopk);
+        for (int r = 0; r < T; ++r)
+            for (int s = 0; s < kTopk; ++s) ids[(size_t) r * kTopk + s] = (r * 3 + s) % n_blob;
+        std::vector<float> x((size_t) T * latent), w((size_t) T * kTopk), out_old((size_t) T * latent), out_new((size_t) T * latent);
+        for (float& v : x) v = dist(rng) * 0.1f;
+        for (float& v : w) v = std::fabs(dist(rng));
+        float *dx = nullptr, *dw = nullptr, *dold = nullptr, *dh = nullptr, *dpart = nullptr, *dhscr = nullptr;
+        check(cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess, "malloc x");
+        check(cudaMalloc((void**) &dw, w.size() * 4) == cudaSuccess, "malloc w");
+        check(cudaMalloc((void**) &dold, out_old.size() * 4) == cudaSuccess, "malloc old");
+        check(cudaMalloc((void**) &dh, (size_t) 128 * hidden * 4) == cudaSuccess, "malloc group h");
+        check(cudaMalloc((void**) &dpart, (size_t) T * kTopk * latent * 4) == cudaSuccess, "malloc partials");
+        check(cudaMalloc((void**) &dhscr, (size_t) kTopk * hidden * 4) == cudaSuccess, "malloc scratch");
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice);
+        uint64_t* dptr = nullptr;
+        int32_t* drows = nullptr;
+        int32_t* dent = nullptr;
+        uint64_t* dblobptr = nullptr;
+        check(cudaMalloc((void**) &dptr, kTopk * 8) == cudaSuccess, "malloc ptrs");
+        const ExpertGroupPlan plan = build_expert_group_plan(ids.data(), T, kTopk, n_blob);
+        const int entries = plan.entries;
+        check(cudaMalloc((void**) &drows, (size_t) entries * 4) == cudaSuccess, "malloc rows");
+        check(cudaMalloc((void**) &dent, (size_t) entries * 4) == cudaSuccess, "malloc entries");
+        check(cudaMalloc((void**) &dblobptr, (size_t) entries * 8) == cudaSuccess, "malloc blobptr");
+        std::vector<int32_t> rows((size_t) entries), ents((size_t) entries);
+        std::vector<uint64_t> bp((size_t) entries);
+        for (int i = 0; i < entries; ++i) {
+            rows[(size_t) i] = plan.uses[(size_t) i].row;
+            ents[(size_t) i] = plan.uses[(size_t) i].row * kTopk + plan.uses[(size_t) i].sel;
+            bp[(size_t) i] = (uint64_t) (dblobs + (size_t) plan.uses[(size_t) i].expert * kBlob);
+        }
+        cudaMemcpy(drows, rows.data(), (size_t) entries * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dent, ents.data(), (size_t) entries * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dblobptr, bp.data(), (size_t) entries * 8, cudaMemcpyHostToDevice);
+        // old path
+        for (int r = 0; r < T; ++r) {
+            std::vector<uint64_t> rowptr((size_t) kTopk);
+            for (int s = 0; s < kTopk; ++s) rowptr[(size_t) s] = (uint64_t) (dblobs + (size_t) ids[(size_t) r * kTopk + s] * kBlob);
+            cudaMemcpy(dptr, rowptr.data(), (size_t) kTopk * 8, cudaMemcpyHostToDevice);
+            mxfp4_expert_ffn((const uint8_t* const*) dptr, kTopk, dx + (size_t) r * latent, dw + (size_t) r * kTopk,
+                             latent, hidden, dhscr, dold + (size_t) r * latent, nullptr);
+        }
+        // grouped path (two chunks of entries to exercise the chunk loop)
+        for (int start = 0; start < entries; start += 20) {
+            const int count = entries - start < 20 ? entries - start : 20;
+            mxfp4_expert_w1_group(dblobptr, drows, start, count, dx, dh, latent, hidden, nullptr);
+            mxfp4_expert_w2_group(dblobptr, dent, start, count, dh, dpart, latent, hidden, nullptr);
+        }
+        std::vector<float> got_old((size_t) T * latent), got_new((size_t) T * latent);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got_old.data(), dold, got_old.size() * 4, cudaMemcpyDeviceToHost);
+        float* dnew = nullptr;
+        check(cudaMalloc((void**) &dnew, got_new.size() * 4) == cudaSuccess, "malloc new");
+        mxfp4_expert_combine(dw, dpart, T, kTopk, latent, dnew, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got_new.data(), dnew, got_new.size() * 4, cudaMemcpyDeviceToHost);
+        bool ok = true;
+        for (size_t i = 0; i < got_new.size(); ++i) ok = ok && same_bits(got_old[i], got_new[i]);
+        check(ok, "grouped MXFP4 experts bitwise equal mxfp4_expert_ffn");
+        cudaFree(dblobs); cudaFree(dx); cudaFree(dw); cudaFree(dold); cudaFree(dnew); cudaFree(dh); cudaFree(dpart); cudaFree(dhscr);
+        cudaFree(dptr); cudaFree(drows); cudaFree(dent); cudaFree(dblobptr);
+    }
+    if (failures != 0) return 1;
+    std::printf("all prefill parity tests passed\n");
+    return 0;
+}

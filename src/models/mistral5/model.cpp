@@ -18,6 +18,7 @@
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
+#include "expert_group.hpp"
 #include "state_slots.hpp"
 
 #include <cuda_runtime.h>
@@ -56,7 +57,10 @@ constexpr int kSparseLayers = 8;
 constexpr int kMoeLayers = 28;
 constexpr int kExpertLayers = kMoeLayers + 1;  // target MoE layers, then the MTP layer (ordinal 28)
 constexpr int kMtpLayer = kMoeLayers;
-constexpr int kMaxRows = 8;      // batched prefill chunk and spec window rows (bf16_proj reads up to 8)
+constexpr int kMaxRows = 8;      // decode/spec window rows and old-path capacity
+constexpr int kPrefillRows = 256; // large prefill block (row buffers and one weight read per matrix)
+constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
+constexpr int kGroupEntries = 128;  // active selections per grouped-expert kernel chunk
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
 constexpr int64_t kDefaultDraftRows = 32768;  // the draft head's leading rows: all specials plus the most frequent Tekken ranks
 constexpr int kDenseLayers = 4;
@@ -663,7 +667,7 @@ public:
             ptr = static_cast<std::decay_t<decltype(ptr)>>(v);
             return true;
         };
-        const size_t R = kMaxRows;
+        const size_t R = kPrefillRows;
         bool ok = true;
         ok = ok && A(R * 3 * kH, 2, streams_);
         ok = ok && A(R * kH, 4, emb_) && A(R * kH, 4, norm_) && A(R * kH, 4, shortcut_) && A(R * kH, 4, ffn_in_) &&
@@ -671,7 +675,7 @@ public:
              A(R * kH, 4, hid_) && A((size_t) kH, 4, tail_);
         ok = ok && A(R * kDenseHidden, 4, a_) && A(R * kDenseHidden, 4, b_);
         ok = ok && A(R * kMoeLatent, 4, moe_latent_in_) && A(R * kMoeLatent, 4, moe_latent_out_) &&
-             A(R * kMoeLatent, 4, latent_) && A(R * kTopK * kMoeHidden, 4, expert_h_) &&
+             A(R * kMoeLatent, 4, latent_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_) &&
              A(R * kExperts, 4, router_logits_);
         ok = ok && A(R * 3072, 4, qraw_) && A(R * 9216, 4, kraw_) && A(R * 4608, 4, vraw_) && A(R * 3072, 4, qconv_) &&
              A(R * 9216, 4, kconv_) && A(R * 4608, 4, vconv_) && A(R * 1536, 4, gdp_gate_) && A(R * 1536, 4, gdp_raw_) &&
@@ -679,9 +683,9 @@ public:
         ok = ok && A(R * 4096, 4, sa_q_) && A(R * 256, 4, sa_k_) && A(R * 256, 4, sa_v_) && A(R * 4096, 4, sa_attn_) &&
              A(R * kH, 4, idx_qin_) && A(R * 512, 4, idx_q_) && A(R * 128, 4, idx_kraw_) && A(R * 128, 4, idx_k_) &&
              A(R * 4, 4, idx_w_);
-        ok = ok && A(R * kVocab, 4, logits_);
-        ok = ok && A(R * (size_t) max_ctx_, 4, scores_);
-        ok = ok && A(R * kSparseTopK, 4, idx_dev_);
+        ok = ok && A((size_t) kMaxRows * kVocab, 4, logits_);
+        ok = ok && A((size_t) kScoreRows * (size_t) max_ctx_, 4, scores_);
+        ok = ok && A((size_t) kScoreRows * kSparseTopK, 4, idx_dev_);
         ok = ok && A(R * kTopK, 4, router_ids_dev_);
         ok = ok && A(R, 4, pick_dev_);
         ok = ok && A(1, 4, pick_zero_);
@@ -696,8 +700,16 @@ public:
         ok = ok && A((size_t) kTopK * kBlobBytes, 1, expert_blobs_);
         ok = ok && A(R * kTopK, 4, expert_w_dev_);
         ok = ok && A(R * kTopK, sizeof(uint64_t), expert_ptrs_dev_);
+        ok = ok && A((size_t) kPrefillRows * kTopK * kMoeLatent, 4, expert_partials_) &&
+             A((size_t) kGroupEntries * kMoeHidden, 4, group_h_) &&
+             A((size_t) kPrefillRows * kTopK, 4, group_rows_dev_) &&
+             A((size_t) kPrefillRows * kTopK, 4, group_entries_dev_) &&
+             A((size_t) kPrefillRows * kTopK, sizeof(uint64_t), group_blob_dev_);
         ok = ok && pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
              pin(R * kTopK * sizeof(int32_t), (void**) &router_ids_host_) &&
+             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(int32_t), (void**) &group_rows_host_) &&
+             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(int32_t), (void**) &group_entries_host_) &&
+             pin((size_t) kMoeLayers * kPrefillRows * kTopK * sizeof(uint64_t), (void**) &group_blob_host_) &&
              pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
             ok = ok && A((size_t) max_ctx_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
@@ -741,6 +753,17 @@ public:
                                 slots_per_layer_, slots_per_layer_ * cache_layers_,
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
             }
+        }
+        if (ok) {
+            const size_t prefill_scratch =
+                (size_t) kPrefillRows * (3 * kH * 2 + 9 * kH * 4 + 2 * kDenseHidden * 4 + 3 * kMoeLatent * 4 +
+                                         kExperts * 4 + (3072 + 9216 + 4608) * 2 * 4 + 3 * 1536 * 4 + 96 * 4 +
+                                         (4096 + 256 + 256 + 4096) * 4 + (kH + 512 + 128 + 128 + 4) * 4 +
+                                         kTopK * kMoeLatent * 4 + 2 * kTopK * 4 + kTopK * 8) +
+                (size_t) kGroupEntries * kMoeHidden * 4 + (size_t) kTopK * kMoeHidden * 4 +
+                (size_t) kScoreRows * (size_t) max_ctx_ * 4;
+            halo::log::info("halo mistral5", "prefill block: %d rows, group chunk %d entries, prefill scratch %.1f MiB",
+                            kPrefillRows, kGroupEntries, (double) prefill_scratch / 1048576.0);
         }
         if (!ok) {
             size_t free_b = 0, total_b = 0;
@@ -814,7 +837,7 @@ public:
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (Result s = settle(r.pos); !s.ok()) return s;
         for (int at = 0; at < r.n_tokens;) {
-            const int n = std::min(8, r.n_tokens - at);
+            const int n = std::min(kPrefillRows, r.n_tokens - at);
             const int64_t p = r.pos + at;
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
             if (draft_ && !update_mtp_history(r.tokens + at, p, n)) return fail("mistral5: the drafter history failed");
@@ -948,7 +971,7 @@ public:
         if (pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (Result s = settle(pos); !s.ok()) return s;
         for (int at = 0; at < n_rows;) {
-            const int n = std::min(8, n_rows - at);
+            const int n = std::min(kPrefillRows, n_rows - at);
             const int64_t p = pos + at;
             const float* emb_rows = rows + (size_t) at * kH;
             if (!forward_rows(nullptr, p, n, false, draft_, false, emb_rows)) return fail("mistral5: forward failed");
@@ -1141,13 +1164,103 @@ private:
         const auto it = m_->mx_scales.find(w);
         if (it != m_->mx_scales.end())
             kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), it->second, x, y, n_in, n_out, n_tok, stream_);
+        else if (n_tok > 8)
+            kernels::bf16_proj_rows(w, x, y, n_in, n_out, n_tok, stream_);
         else
             hk::bf16_proj(w, x, y, n_in, n_out, n_tok, stream_);
     }
 
+    bool acquire_expert(int layer, int e, uint8_t** out, bool& hit) {
+        if (slots_per_layer_ <= 0) return false;
+        const size_t base = (size_t) layer * (size_t) slots_per_layer_;
+        int32_t slot = expert_slot_[(size_t) layer * kExperts + e];
+        if (slot >= 0) {
+            slot_stamp_[base + (size_t) slot] = ++use_clock_;
+            hit = true;
+        } else {
+            int s = -1;
+            for (int j = 0; j < slots_per_layer_; ++j)
+                if (slot_expert_[base + (size_t) j] < 0) {
+                    s = j;
+                    break;
+                }
+            if (s < 0) {
+                uint64_t best = UINT64_MAX;
+                for (int j = 0; j < slots_per_layer_; ++j)
+                    if (slot_stamp_[base + (size_t) j] < best) {
+                        best = slot_stamp_[base + (size_t) j];
+                        s = j;
+                    }
+                const int old = slot_expert_[base + (size_t) s];
+                expert_slot_[(size_t) layer * kExperts + old] = -1;
+            }
+            slot_expert_[base + (size_t) s] = e;
+            expert_slot_[(size_t) layer * kExperts + e] = s;
+            slot_stamp_[base + (size_t) s] = ++use_clock_;
+            slot = s;
+            hit = false;
+            const uint8_t* src = m_->expert_blob(layer, e);
+            if (cudaMemcpyAsync(expert_cache_ + (base + (size_t) s) * kBlobBytes, src, kBlobBytes, cudaMemcpyHostToDevice,
+                                stream_) != cudaSuccess)
+                return false;
+        }
+        *out = expert_cache_ + (base + (size_t) slot) * kBlobBytes;
+        return true;
+    }
+
+    // Grouped routed MoE over a block of T rows: each unique expert is loaded once per layer and every row's
+    // contributions are combined in the original top-k order.  router_ids_host_ holds T*10 ids.
+    bool run_grouped_moe(int layer, int T) {
+        const ExpertGroupPlan plan = build_expert_group_plan(router_ids_host_, T, kTopK, kExperts);
+        const int entries = plan.entries;
+        const size_t layer_off = (size_t) layer * (size_t) kPrefillRows * (size_t) kTopK;
+        int32_t* hr = group_rows_host_ + layer_off;
+        int32_t* he = group_entries_host_ + layer_off;
+        uint64_t* hb = group_blob_host_ + layer_off;
+        for (int i = 0; i < entries; ++i) {
+            hr[i] = plan.uses[(size_t) i].row;
+            he[i] = plan.uses[(size_t) i].row * kTopK + plan.uses[(size_t) i].sel;
+        }
+        if (cudaMemcpyAsync(group_rows_dev_, hr, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) !=
+                cudaSuccess ||
+            cudaMemcpyAsync(group_entries_dev_, he, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) !=
+                cudaSuccess)
+            return false;
+        const int chunk_cap = std::min(kGroupEntries, slots_per_layer_);
+        for (int start = 0; start < entries; start += chunk_cap) {
+            const int count = std::min(chunk_cap, entries - start);
+            int misses = 0;
+            int last_expert = -1;
+            uint64_t last_ptr = 0;
+            for (int i = start; i < start + count; ++i) {
+                const int e = plan.uses[(size_t) i].expert;
+                if (i == start || e != last_expert) {
+                    uint8_t* ptr = nullptr;
+                    bool hit = false;
+                    if (!acquire_expert(layer, e, &ptr, hit)) return false;
+                    if (!hit) ++misses;
+                    last_expert = e;
+                    last_ptr = (uint64_t) ptr;
+                }
+                hb[i] = last_ptr;
+            }
+            lookups_ += count;
+            hits_ += count - misses;
+            if (cudaMemcpyAsync(group_blob_dev_ + start, hb + start, (size_t) count * sizeof(uint64_t),
+                                cudaMemcpyHostToDevice, stream_) != cudaSuccess)
+                return false;
+            kernels::mxfp4_expert_w1_group(group_blob_dev_, group_rows_dev_, start, count, moe_latent_in_, group_h_,
+                                           kMoeLatent, kMoeHidden, stream_);
+            kernels::mxfp4_expert_w2_group(group_blob_dev_, group_entries_dev_, start, count, group_h_, expert_partials_,
+                                           kMoeLatent, kMoeHidden, stream_);
+        }
+        kernels::mxfp4_expert_combine(expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent, moe_latent_out_, stream_);
+        return true;
+    }
+
     // The routed experts of layer `layer` for one row: fills the pinned pointer row and queues the cache copies.
     bool prepare_experts(int layer, const int32_t* ids, int row) {
-        const size_t base_slot = ((size_t) layer * kMaxRows + row) * kTopK;
+        const size_t base_slot = ((size_t) layer * kPrefillRows + row) * kTopK;
         if (slots_per_layer_ > 0) {
             const int base = layer * slots_per_layer_;
             for (int i = 0; i < kTopK; ++i) {
@@ -1198,7 +1311,7 @@ private:
     }
 
     bool run_routed_ffn(int layer, int row, const float* x, float* scratch_h, float* out) {
-        const size_t base_slot = ((size_t) layer * kMaxRows + row) * kTopK;
+        const size_t base_slot = ((size_t) layer * kPrefillRows + row) * kTopK;
         const size_t dev_off = (size_t) row * kTopK;
         if (cudaMemcpyAsync(expert_ptrs_dev_ + dev_off, host_ptrs_ + base_slot, (size_t) kTopK * sizeof(uint64_t),
                             cudaMemcpyHostToDevice, stream_) != cudaSuccess)
@@ -1296,6 +1409,7 @@ private:
                       const float* embed_override = nullptr) {
         const Model& m = *m_;
         using namespace kernels;
+        if (T < 1 || T > kPrefillRows || (need_logits && T > kMaxRows)) return false;
         for (int t = 0; t < T; ++t) {
             if (embed_override != nullptr) {
                 if (cudaMemcpyAsync(emb_ + (size_t) t * kH, embed_override + (size_t) t * kH, (size_t) kH * sizeof(float),
@@ -1317,8 +1431,8 @@ private:
                                   shortcut_ + (size_t) t * kH, stream_);
                 // The routed branch depends only on the block-input shortcut: run its projections, router top-k
                 // and ids copy before the attention kernels, so the host wait lands while the GPU is in attention.
-                hk::bf16_proj(b.moe_down, shortcut_, moe_latent_in_, kH, kMoeLatent, T, stream_);
-                hk::bf16_proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, T, stream_);
+                proj(b.moe_down, shortcut_, moe_latent_in_, kH, kMoeLatent, T);
+                proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, T);
                 router_topk(router_logits_, b.router_bias, T, kExperts, kTopK, router_ids_dev_, expert_w_dev_, stream_);
                 if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) T * kTopK * sizeof(int32_t),
                                     cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
@@ -1332,12 +1446,12 @@ private:
                 float* qhist = hist_base;
                 float* khist = hist_base + 3 * 3072;
                 float* vhist = hist_base + 3 * 3072 + 3 * 9216;
-                hk::bf16_proj(b.gdp_wq, norm_, qraw_, kH, 3072, T, stream_);
-                hk::bf16_proj(b.gdp_wk, norm_, kraw_, kH, 9216, T, stream_);
-                hk::bf16_proj(b.gdp_wv, norm_, vraw_, kH, 4608, T, stream_);
-                hk::bf16_proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T, stream_);
-                hk::bf16_proj(b.gdp_wdecay, norm_, decay_, kH, 24, T, stream_);
-                hk::bf16_proj(b.gdp_wbeta, norm_, beta_, kH, 72, T, stream_);
+                proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
+                proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
+                proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
+                proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
+                proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
+                proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
                 for (int t = 0; t < T; ++t) {
                     conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
                     conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
@@ -1361,7 +1475,7 @@ private:
                             return false;
                     }
                 }
-                hk::bf16_proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T, stream_);
+                proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
             } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
@@ -1377,21 +1491,28 @@ private:
                                   idx_qin_ + (size_t) t * kH, stream_);
                 }
                 proj(b.idx_wqb, idx_qin_, idx_q_, kH, 512, T);
-                hk::bf16_proj(b.idx_wk, norm_, idx_kraw_, kH, 128, T, stream_);
-                hk::bf16_proj(b.idx_wproj, norm_, idx_w_, kH, 4, T, stream_);
+                proj(b.idx_wk, norm_, idx_kraw_, kH, 128, T);
+                proj(b.idx_wproj, norm_, idx_w_, kH, 4, T);
                 for (int t = 0; t < T; ++t) {
                     layernorm_vec(idx_kraw_ + (size_t) t * 128, b.idx_kn_w, b.idx_kn_b, kIdxDim, kIdxEps,
                                   idx_k_ + (size_t) t * 128, stream_);
                     store_indexer_k(ikc, (int) (pos + t), idx_k_ + (size_t) t * 128, kIdxDim, stream_);
-                    indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc, (int) (pos + t) + 1,
-                                   kIdxHeads, kIdxDim, scores_ + (size_t) t * max_ctx_, stream_);
                 }
-                // GPU top-k, no host sync: row t selects over positions 0..pos+t, tie-stable like the CPU comparator.
-                indexer_topk(scores_, T, max_ctx_, (int) pos + 1, 1, kSparseTopK, idx_dev_, stream_);
-                for (int t = 0; t < T; ++t) {
-                    const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                    sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) t * kSparseTopK, nk, kSparseHeads,
-                                kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                // Score/top-k in chunks of kScoreRows against the row's own causal cache length; attention is per row.
+                for (int r0 = 0; r0 < T; r0 += kScoreRows) {
+                    const int C = std::min(kScoreRows, T - r0);
+                    for (int c = 0; c < C; ++c) {
+                        const int t = r0 + c;
+                        indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc, (int) (pos + t) + 1,
+                                       kIdxHeads, kIdxDim, scores_ + (size_t) c * max_ctx_, stream_);
+                    }
+                    indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
+                    for (int c = 0; c < C; ++c) {
+                        const int t = r0 + c;
+                        const int nk = std::min(kSparseTopK, (int) pos + t + 1);
+                        sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) c * kSparseTopK, nk, kSparseHeads,
+                                    kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                    }
                 }
                 proj(b.sa_wo, sa_attn_, update_, 4096, kH, T);
             }
@@ -1418,17 +1539,20 @@ private:
                     timing_router_sync_ms_ +=
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
                     const int layer = b.moe_index;
-                    for (int t = 0; t < T; ++t) {
-                        if (!prepare_experts(layer, router_ids_host_ + (size_t) t * kTopK, t)) return false;
-                        if (!run_routed_ffn(layer, t, moe_latent_in_ + (size_t) t * kMoeLatent,
-                                            expert_h_ + (size_t) t * kTopK * kMoeHidden,
-                                            moe_latent_out_ + (size_t) t * kMoeLatent))
-                            return false;
+                    if (use_grouped_moe(slots_per_layer_, T)) {
+                        if (!run_grouped_moe(layer, T)) return false;
+                    } else {
+                        for (int t = 0; t < T; ++t) {
+                            if (!prepare_experts(layer, router_ids_host_ + (size_t) t * kTopK, t)) return false;
+                            if (!run_routed_ffn(layer, t, moe_latent_in_ + (size_t) t * kMoeLatent, expert_h_,
+                                                moe_latent_out_ + (size_t) t * kMoeLatent))
+                                return false;
+                        }
                     }
                     for (int t = 0; t < T; ++t)
                         rmsnorm_vec(moe_latent_out_ + (size_t) t * kMoeLatent, b.moe_rnorm, kMoeLatent, kEps,
                                     latent_ + (size_t) t * kMoeLatent, stream_);
-                    hk::bf16_proj(b.moe_up, latent_, routed_up_, kMoeLatent, kH, T, stream_);
+                    proj(b.moe_up, latent_, routed_up_, kMoeLatent, kH, T);
                     hk::add_inplace(shared_out_, routed_up_, (int64_t) T * kH, stream_);
                     for (int t = 0; t < T; ++t)
                         wide_write(streams_ + (size_t) t * 3 * kH, shared_out_ + (size_t) t * kH, b.ffn_write, b.ffn_ret,
@@ -1459,6 +1583,14 @@ private:
           *routed_up_ = nullptr, *shared_out_ = nullptr, *hid_ = nullptr, *tail_ = nullptr;
     float *a_ = nullptr, *b_ = nullptr, *moe_latent_in_ = nullptr, *moe_latent_out_ = nullptr, *latent_ = nullptr,
           *expert_h_ = nullptr, *router_logits_ = nullptr;
+    float* expert_partials_ = nullptr;
+    float* group_h_ = nullptr;
+    int32_t* group_rows_dev_ = nullptr;
+    int32_t* group_entries_dev_ = nullptr;
+    uint64_t* group_blob_dev_ = nullptr;
+    int32_t* group_rows_host_ = nullptr;
+    int32_t* group_entries_host_ = nullptr;
+    uint64_t* group_blob_host_ = nullptr;
     float *qraw_ = nullptr, *kraw_ = nullptr, *vraw_ = nullptr, *qconv_ = nullptr, *kconv_ = nullptr, *vconv_ = nullptr;
     float *gdp_gate_ = nullptr, *gdp_raw_ = nullptr, *gdp_gated_ = nullptr, *decay_ = nullptr, *beta_ = nullptr;
     float *sa_q_ = nullptr, *sa_k_ = nullptr, *sa_v_ = nullptr, *sa_attn_ = nullptr;
