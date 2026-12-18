@@ -28,7 +28,9 @@ PROMPTS = ("conv", "struct", "prose")
 BASE = ["--spec", "7", "--max-context", "8192"]
 SPARSE_PINNED = ["--adapt-swaps", "0"]   # the sparse path's adaptive expert swaps move experts between builds
 DENSE_ARCH = "qwen35"
-NO_SWAP_ARCHS = {DENSE_ARCH, "mistral5"}  # no --adapt-swaps flag in these adapters
+# Packs that take no --adapt-swaps flag. mistral5 has an LRU expert cache and no adaptive swaps; it also has no
+# one-row default gate, so its greedy and quality baselines run --spec 0.
+NO_ADAPT_ARCHES = ("qwen35", "mistral5")
 
 
 def arch_of(model: str) -> str:
@@ -38,12 +40,17 @@ def arch_of(model: str) -> str:
 
 def pinned_flags(model: str) -> list[str]:
     """The placement flags for this pack. Dense packs and mistral5 have no --adapt-swaps flag."""
-    return [] if arch_of(model) in NO_SWAP_ARCHS else SPARSE_PINNED
+    return [] if arch_of(model) in NO_ADAPT_ARCHES else SPARSE_PINNED
+
+
+def base_args(model: str) -> list[str]:
+    """BASE, with --spec 0 for mistral5 (the gate and identity baselines are one-row windows)."""
+    return set_args(list(BASE), ["--spec", "0"]) if arch_of(model) == "mistral5" else list(BASE)
 
 
 def engine_args(model: str, extra: list[str]) -> list[str]:
     """One side's engine arguments: BASE with the pinned flags and `extra` replacing the same flags."""
-    return set_args(["--model", model, *BASE], pinned_flags(model) + extra)
+    return set_args(["--model", model, *base_args(model)], pinned_flags(model) + extra)
 
 
 def set_args(args: list[str], extra: list[str]) -> list[str]:

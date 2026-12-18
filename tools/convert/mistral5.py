@@ -1,7 +1,7 @@
 """Convert a Mistral 5 Nano checkpoint (4 consolidated safetensors shards) to a text-only .halo pack.
 
     python3 tools/convert/mistral5.py --checkpoint DIR --out PACK.halo [--name NAME] [--chat-template FILE]
-                                      [--vision] [--force] [--verify]
+                                      [--vision] [--trunk bf16|mxfp8] [--force] [--verify]
     python3 tools/convert/mistral5.py --checkpoint DIR --verify PACK.halo [--chat-template FILE]
 
 Only the Python standard library is used, so the converter runs on a machine without numpy (aphotic).
@@ -117,7 +117,11 @@ GGUF metadata keys (meta.gguf_kv; all values are JSON scalars/arrays, arrays at 
                             tokenizer.ggml.{unk,bos,eos,padding,image,image_break,image_end}_token_id when the
                             named special token exists, tokenizer.chat_template when a template was written
   Vision tensors (prefixes vision_encoder., patch_merger., pre_mm_projector_norm., vision_language_adapter.) are
-  skipped in this text-only pack; --vision is a placeholder flag and fails until vision packing is implemented.
+  skipped unless --vision is given; then they are packed as the vision/mmproj section, a GGUF v3 "clip" projector
+  (projector type "pixtral") with BF16 tensors, the Pixtral hyper-parameters and CLIP image mean/std.
+  --trunk mxfp8 quantizes the 112 qscale_weight pairs (BF16 weight + F32 power-of-two scales) to the reference MXFP8
+  block-32 form: E4M3 codes as GGUF type 44 and UE8M0 exponent bytes as GGUF type 24 (I8); meta.trunk records the
+  format and source sizes. The default --trunk bf16 keeps every tensor as stored.
 
 Shape convention: meta.tensors[name].shape is GGUF order (dimension 0 fastest, reversed from safetensors).
 Tensor names are exactly the safetensors names.  tensor[source_sha256] is the SHA-256 of the source tensor bytes.
@@ -491,11 +495,302 @@ class Geometry:
         return out
 
 
+
+# ------------------------------------------------------------------ vision section (GGUF "clip", projector "pixtral")
+VISION_GGUF_ALIGN = 32
+VISION_PROJECTOR = "pixtral"
+VISION_HYPER = {
+    "general.architecture": ("str", "clip"),
+    "clip.projector_type": ("str", VISION_PROJECTOR),
+    "clip.vision.image_size": ("u32", 1540),
+    "clip.vision.patch_size": ("u32", 14),
+    "clip.vision.embedding_length": ("u32", 2048),
+    "clip.vision.feed_forward_length": ("u32", 6144),
+    "clip.vision.block_count": ("u32", 30),
+    "clip.vision.attention.head_count": ("u32", 16),
+    "clip.vision.spatial_merge_size": ("u32", 2),
+    "clip.vision.projection_dim": ("u32", 3072),
+    "clip.vision.attention.layer_norm_epsilon": ("f32", 1e-5),
+    "clip.vision.image_mean": ("f32x3", (0.48145466, 0.4578275, 0.40821073)),
+    "clip.vision.image_std": ("f32x3", (0.26862954, 0.26130258, 0.27577711)),
+    "clip.vision.rope_theta": ("f32", 10000.0),
+    "clip.vision.image_min_pixels": ("u32", 0),
+    "clip.projector.gelu_tanh_approximate": ("bool", True),
+}
+
+
+def _gguf_str(s: str) -> bytes:
+    b = s.encode("utf-8")
+    return struct.pack("<Q", len(b)) + b
+
+
+def _vision_kv_bytes(key: str, kind: str, value) -> bytes:
+    out = _gguf_str(key)
+    if kind == "str":
+        return out + struct.pack("<I", 8) + _gguf_str(value)
+    if kind == "u32":
+        return out + struct.pack("<II", 4, int(value))
+    if kind == "i32":
+        return out + struct.pack("<Ii", 5, int(value))
+    if kind == "f32":
+        return out + struct.pack("<If", 6, float(value))
+    if kind == "bool":
+        return out + struct.pack("<I?", 7, bool(value))
+    if kind == "f32x3":
+        return out + struct.pack("<IIQ", 9, 6, 3) + struct.pack("<3f", *[float(x) for x in value])
+    raise AssertionError(kind)
+
+
+def vision_hparams(params: dict) -> dict:
+    """The Pixtral hparams from params.json vision_encoder, checked against the known model geometry."""
+    v = params.get("vision_encoder")
+    if not isinstance(v, dict):
+        raise ConvertError("params.json has no vision_encoder object")
+    out = {
+        "image_size": int(v.get("image_size") or v.get("max_image_size") or 1540),
+        "patch_size": int(v.get("patch_size") or 14),
+        "embedding_length": int(v.get("hidden_size") or 2048),
+        "feed_forward_length": int(v.get("intermediate_size") or 6144),
+        "block_count": int(v.get("num_hidden_layers") or 30),
+        "attention_head_count": int(v.get("num_attention_heads") or 16),
+        "spatial_merge_size": int(v.get("spatial_merge_size") or 2),
+        "projection_dim": int(v.get("dim") or params.get("dim") or 3072),
+        "layer_norm_epsilon": 1e-5,
+        "rope_theta": float(v.get("rope_theta") or 10000.0),
+        "image_token_id": int(v.get("image_token_id") or 10),
+        "image_break_token_id": int(v.get("image_break_token_id") or 12),
+        "image_end_token_id": int(v.get("image_end_token_id") or 13),
+        "gelu_tanh_approximate": bool(v.get("projector_gelu_tanh_approximate", False)),
+    }
+    for key, want in (("patch_size", 14), ("embedding_length", 2048), ("feed_forward_length", 6144),
+                      ("block_count", 30), ("attention_head_count", 16), ("spatial_merge_size", 2)):
+        if out[key] != want:
+            raise ConvertError(f"params.vision_encoder {key} is {out[key]}, the Pixtral encoder expects {want}")
+    if out["projection_dim"] <= 0 or out["projection_dim"] % 1:
+        raise ConvertError("params.vision_encoder projection dim is invalid")
+    return out
+
+
+def vision_tensor_table(plan) -> list[dict]:
+    """The GGUF tensor table of the vision section: checkpoint order by shard/offset, offsets from the section start."""
+    hp = plan.vision_hparams
+    tensors = sorted(plan.vision_tensors, key=lambda t: (t.shard_idx, t.offset))
+    for t in tensors:
+        if t.dtype != "BF16":
+            raise ConvertError(f"{t.name}: vision tensor dtype {t.dtype}, expected BF16")
+        if not (1 <= len(t.shape) <= 4):
+            raise ConvertError(f"{t.name}: vision tensor rank {len(t.shape)} is outside GGUF's 1..4")
+    kv = dict(VISION_HYPER)
+    kv["clip.vision.image_size"] = ("u32", hp["image_size"])
+    kv["clip.vision.patch_size"] = ("u32", hp["patch_size"])
+    kv["clip.vision.embedding_length"] = ("u32", hp["embedding_length"])
+    kv["clip.vision.feed_forward_length"] = ("u32", hp["feed_forward_length"])
+    kv["clip.vision.block_count"] = ("u32", hp["block_count"])
+    kv["clip.vision.attention.head_count"] = ("u32", hp["attention_head_count"])
+    kv["clip.vision.spatial_merge_size"] = ("u32", hp["spatial_merge_size"])
+    kv["clip.vision.projection_dim"] = ("u32", hp["projection_dim"])
+    kv["clip.vision.attention.layer_norm_epsilon"] = ("f32", hp["layer_norm_epsilon"])
+    kv["clip.vision.rope_theta"] = ("f32", hp["rope_theta"])
+    kv["clip.projector.gelu_tanh_approximate"] = ("bool", hp["gelu_tanh_approximate"])
+    header = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
+    header += b"".join(_vision_kv_bytes(k, kind, v) for k, (kind, v) in kv.items())
+    entries, cur = [], 0
+    for t in tensors:
+        cur = (cur + VISION_GGUF_ALIGN - 1) // VISION_GGUF_ALIGN * VISION_GGUF_ALIGN
+        entries.append({"name": t.name, "type": "BF16", "type_id": 30, "shape": t.shape_gguf(),
+                        "bytes": t.size, "offset": cur, "source": t.shard, "source_offset": t.offset,
+                        "source_sha256": None, "data_offset": 0})
+        cur += t.size
+    dir_bytes = bytearray()
+    for t, e in zip(tensors, entries):
+        dir_bytes += _gguf_str(t.name) + struct.pack("<I", len(t.shape_gguf()))
+        dir_bytes += struct.pack("<" + "Q" * len(t.shape_gguf()), *t.shape_gguf())
+        dir_bytes += struct.pack("<IQ", 30, e["offset"])
+    data_off = (len(header) + len(dir_bytes) + VISION_GGUF_ALIGN - 1) // VISION_GGUF_ALIGN * VISION_GGUF_ALIGN
+    for e in entries:
+        e["data_offset"] = data_off + e["offset"]      # offset within the section (header + pad + tensor data)
+    pad = data_off - (len(header) + len(dir_bytes))
+    head = header + bytes(dir_bytes) + b"\0" * pad
+    assert len(head) == data_off
+    total = data_off + cur
+    return {"tensors": tensors, "entries": entries, "head": head, "data_offset": data_off, "bytes": total,
+            "hparams": hp, "kv": {k: v[1] for k, v in kv.items()}}
+
+
+def vision_gguf_chunks(plan, pool: FilePool, table: dict):
+    """Yield the vision/mmproj section: GGUF header, tensor directory, aligned BF16 tensor data (hashed in table)."""
+    yield table["head"]
+    pos = len(table["head"])
+    for t, e in zip(table["tensors"], table["entries"]):
+        want_pad = (e["data_offset"] - pos)
+        if want_pad > 0:
+            yield b"\0" * want_pad
+            pos += want_pad
+        h = hashlib.sha256()
+        n = 0
+        for b in pool.chunks(str(t.path), t.offset, t.size):
+            h.update(b)
+            n += len(b)
+            yield b
+        if n != t.size:
+            raise ConvertError(f"{t.name}: short read from the source shard")
+        e["source_sha256"] = h.hexdigest()
+        pos += n
+    assert pos == table["bytes"]
+
+
+def parse_vision_gguf_head(buf: bytes):
+    """Parse the header and tensor directory of a vision/mmproj GGUF v3 (the subset the converter writes)."""
+    if len(buf) < 24 or buf[:4] != b"GGUF":
+        raise ConvertError("vision/mmproj is not a GGUF file")
+    version, n_tensors, n_kv = struct.unpack_from("<IQQ", buf, 4)
+    if version != 3:
+        raise ConvertError(f"vision/mmproj GGUF version {version}, expected 3")
+    pos = 24
+
+    def take_str():
+        nonlocal pos
+        (n,) = struct.unpack_from("<Q", buf, pos)
+        pos += 8
+        s = buf[pos:pos + n].decode("utf-8", "replace")
+        pos += n
+        return s
+
+    def take_value(t):
+        nonlocal pos
+        if t == 8:
+            return take_str()
+        if t == 4:
+            (v,) = struct.unpack_from("<I", buf, pos); pos += 4; return v
+        if t == 5:
+            (v,) = struct.unpack_from("<i", buf, pos); pos += 4; return v
+        if t == 6:
+            (v,) = struct.unpack_from("<f", buf, pos); pos += 4; return v
+        if t == 7:
+            (v,) = struct.unpack_from("<B", buf, pos); pos += 1; return bool(v)
+        if t == 9:
+            et, count = struct.unpack_from("<IQ", buf, pos); pos += 12
+            return [take_value(et) for _ in range(count)]
+        raise ConvertError(f"vision/mmproj has GGUF value type {t} the reader does not handle")
+    kv = {}
+    for _ in range(n_kv):
+        key = take_str()
+        (t,) = struct.unpack_from("<I", buf, pos); pos += 4
+        kv[key] = take_value(t)
+    tensors = []
+    for _ in range(n_tensors):
+        name = take_str()
+        (nd,) = struct.unpack_from("<I", buf, pos); pos += 4
+        shape = list(struct.unpack_from("<" + "Q" * nd, buf, pos)); pos += 8 * nd
+        (t, off) = struct.unpack_from("<IQ", buf, pos); pos += 12
+        tensors.append({"name": name, "type_id": t, "shape": shape, "offset": off})
+    data_off = (pos + VISION_GGUF_ALIGN - 1) // VISION_GGUF_ALIGN * VISION_GGUF_ALIGN
+    return kv, tensors, data_off
+
+
+# ------------------------------------------------------------------ MXFP8 block-32 trunk quantization
+MXFP8_GROUP = 32
+MXFP8_MIN = -448.0
+MXFP8_MAX = 448.0
+
+
+def quantize_mxfp8_block32(weight_bf16: bytes, qscale_f32: bytes, shape: list[int]):
+    """Quantize one BF16 [rows, cols] matrix with its F32 [rows, cols/32] power-of-two qscale tensor to the
+    reference MXFP8 form: E4M3 codes (1 byte/value) and UE8M0 exponents (1 byte per 32 inputs).
+
+    Formula (Mistral5 reference quantize_weight_to_mxfp8):
+      scaled = clamp(weight / scale, -448, 448)
+      code   = float8_e4m3fn round-to-nearest-even of scaled
+      e8m0   = exponent bits of the F32 scale ((bits >> 23) & 0xff)
+    """
+    try:
+        import numpy as np
+    except ImportError as e:  # pragma: no cover
+        raise ConvertError("--trunk mxfp8 needs numpy for the quantization step") from e
+    if len(shape) != 2:
+        raise ConvertError(f"MXFP8 weight shape {shape} is not two-dimensional")
+    rows, cols = int(shape[0]), int(shape[1])
+    if rows <= 0 or cols <= 0 or cols % MXFP8_GROUP:
+        raise ConvertError(f"MXFP8 weight shape {shape} has a column count not divisible by {MXFP8_GROUP}")
+    blocks = cols // MXFP8_GROUP
+    if len(weight_bf16) != rows * cols * 2:
+        raise ConvertError(f"MXFP8 weight bytes {len(weight_bf16)} != {rows * cols * 2}")
+    if len(qscale_f32) != rows * blocks * 4:
+        raise ConvertError(f"MXFP8 qscale bytes {len(qscale_f32)} != {rows * blocks * 4}")
+    u16 = np.frombuffer(weight_bf16, dtype="<u2")
+    w = (u16.astype(np.uint32) << 16).view(np.float32).reshape(rows, cols)
+    if not np.isfinite(w).all():
+        raise ConvertError("MXFP8 weight has non-finite values")
+    bits = np.frombuffer(qscale_f32, dtype="<u4").reshape(rows, blocks)
+    if np.any((bits & np.uint32(0x807FFFFF)) != 0):
+        raise ConvertError("MXFP8 qscale_weight has a value that is not a positive power of two")
+    exp = (bits >> np.uint32(23)) & np.uint32(0xFF)
+    if np.any((exp < 1) | (exp > 254)):
+        raise ConvertError("MXFP8 qscale_weight exponent is outside E8M0's 1..254 range")
+    e8m0 = exp.astype(np.uint8)
+    scale = bits.view(np.float32)
+    scaled = (w.reshape(rows, blocks, MXFP8_GROUP) / scale.reshape(rows, blocks, 1)).reshape(rows, cols)
+    scaled = np.clip(scaled, np.float32(MXFP8_MIN), np.float32(MXFP8_MAX)).astype(np.float32)
+    sign = ((scaled.view(np.uint32) >> np.uint32(31)) & np.uint32(1)).astype(np.uint8) << np.uint8(7)
+    a = np.abs(scaled)
+    codes_pos = np.zeros(a.shape, dtype=np.uint8)
+    sub = a < np.float32(1.0 / 64.0)
+    if np.any(sub):
+        r = np.rint(a[sub] * np.float32(512.0)).astype(np.int32)
+        codes_pos[sub] = np.minimum(r, 8).astype(np.uint8)
+    norm = ~sub
+    if np.any(norm):
+        m, e = np.frexp(a[norm])
+        t = m.astype(np.float32) * np.float32(16.0)
+        r = np.rint(t).astype(np.int32)
+        carry = r == 16
+        r = np.where(carry, 8, r)
+        ef = e.astype(np.int32) + 6 + carry.astype(np.int32)
+        # clamping above keeps every normal value at or below 448 (field 15, frac 6)
+        ef = np.where(ef > 15, 15, ef)
+        frac = np.where(ef >= 15, np.minimum(r - 8, 6), r - 8)
+        ef = np.where(r - 8 > 7, 15, ef)
+        codes_pos[norm] = ((ef << 3) | frac).astype(np.uint8)
+    codes = (sign | codes_pos).astype(np.uint8)
+    return codes.tobytes(), e8m0.tobytes()
+
+
+def dequantize_mxfp8_block32(codes: bytes, scales: bytes, shape: list[int]):
+    """The reference dequantization for verification: E4M3 code * 2^(e8m0 - 127) per 32-value block, as float32."""
+    try:
+        import numpy as np
+    except ImportError as e:  # pragma: no cover
+        raise ConvertError("MXFP8 verification needs numpy") from e
+    rows, cols = int(shape[0]), int(shape[1])
+    blocks = cols // MXFP8_GROUP
+    c = np.frombuffer(codes, dtype=np.uint8)
+    e4 = []  # table of the 256 E4M3 codes as float32
+    for x in range(256):
+        s = -1.0 if (x & 0x80) else 1.0
+        e = (x >> 3) & 0xF
+        m = x & 7
+        if e == 0:
+            v = (m / 8.0) * (2.0 ** -6)
+        elif e == 15 and m == 7:
+            v = float("nan")
+        else:
+            v = (1.0 + m / 8.0) * (2.0 ** (e - 7))
+        e4.append(s * v)
+    table = np.asarray(e4, dtype=np.float32)
+    q = table[c].reshape(rows, blocks, MXFP8_GROUP)
+    sc = ((np.frombuffer(scales, dtype=np.uint8).astype(np.uint32) << np.uint32(23)).view(np.float32)
+          .reshape(rows, blocks, 1))
+    return (q * sc).reshape(rows, cols).astype(np.float32)
+
+
 class Plan:
     """Validated conversion plan: expert layer/tensor map, gguf tensors, vision tensors and layout skeleton."""
 
-    def __init__(self, ck: Checkpoint):
+    def __init__(self, ck: Checkpoint, trunk: str = "bf16"):
         self.ck = ck
+        self.trunk = trunk
+        if trunk not in ("bf16", "mxfp8"):
+            raise ConvertError(f"unknown trunk format {trunk!r} (use bf16 or mxfp8)")
         self.geom = Geometry(ck.params)
         g = self.geom
         expected = {spec["prefix"]: spec for spec in g.expert_layers}
@@ -546,22 +841,62 @@ class Plan:
         self.expert_tensors = expert_tensors
         self.expert_names = seen_expert_names
 
-        self.gguf_tensors: list[Tensor] = []
+        # qscale_weight pairs: the reference MXFP8 matrices. Every qscale tensor must pair with a BF16 weight.
+        paired: dict[str, Tensor] = {}
+        paired_q: set[str] = set()
+        for name, t in ck.tensors.items():
+            if not name.endswith(".qscale_weight") or name in seen_expert_names:
+                continue
+            base = name[:-len(".qscale_weight")]
+            wname = base + ".weight"
+            w = ck.tensors.get(wname)
+            if w is None:
+                raise ConvertError(f"{name}: no paired {wname} in the checkpoint")
+            if w.dtype != "BF16":
+                raise ConvertError(f"{wname}: dtype {w.dtype}, expected BF16 for an MXFP8 qscale pair")
+            if t.dtype != "F32":
+                raise ConvertError(f"{name}: dtype {t.dtype}, expected F32 qscale_weight")
+            if len(w.shape) != 2 or len(t.shape) != 2 or t.shape != [w.shape[0], w.shape[1] // 32] or w.shape[1] % 32:
+                raise ConvertError(f"{name}: shape {t.shape} does not match {wname} shape {w.shape} (block-32)")
+            paired[wname] = t
+            paired_q.add(name)
+        self.mxfp8_pairs = paired
+        self.gguf_items: list[dict] = []
         self.vision_tensors: list[Tensor] = []
         for name, t in ck.tensors.items():
-            if name in seen_expert_names:
+            if name in seen_expert_names or (trunk == "mxfp8" and name in paired_q):
                 continue
             if name.startswith(VISION_PREFIXES):
                 self.vision_tensors.append(t)
-            else:
-                if t.dtype not in GGUF_TRUNK_TYPES:
-                    raise ConvertError(f"{name}: dtype {t.dtype} has no plain GGUF type (BF16/F32/F16 only)")
-                if not (1 <= len(t.shape) <= 4):
-                    raise ConvertError(f"{name}: shape {t.shape} has {len(t.shape)} dimensions (GGUF allows 1..4)")
-                self.gguf_tensors.append(t)
-        self.gguf_tensors.sort(key=lambda t: (t.shard_idx, t.offset))
-        self.total_gguf_bytes = sum(t.size for t in self.gguf_tensors)
+                continue
+            if trunk == "mxfp8" and name in paired:
+                q = paired[name]
+                rows, cols = int(t.shape[0]), int(t.shape[1])
+                self.gguf_items.append({
+                    "kind": "mxfp8", "source": t, "qscale_source": q, "shape": [rows, cols],
+                    "name": name, "qscale_name": q.name, "code_bytes": rows * cols,
+                    "scale_bytes": rows * cols // 32,
+                })
+                continue
+            if t.dtype not in GGUF_TRUNK_TYPES:
+                raise ConvertError(f"{name}: dtype {t.dtype} has no plain GGUF type (BF16/F32/F16 only)")
+            if not (1 <= len(t.shape) <= 4):
+                raise ConvertError(f"{name}: shape {t.shape} has {len(t.shape)} dimensions (GGUF allows 1..4)")
+            self.gguf_items.append({"kind": "copy", "source": t, "name": name,
+                                    "type": GGUF_TRUNK_TYPES[t.dtype], "shape": t.shape_gguf(),
+                                    "bytes": t.size})
+        self.gguf_items.sort(key=lambda it: (it["source"].shard_idx, it["source"].offset))
+        self.total_gguf_bytes = sum((it.get("code_bytes", 0) + it.get("scale_bytes", 0)) if it["kind"] == "mxfp8"
+                                    else it["bytes"] for it in self.gguf_items)
+        self.gguf_tensor_count = sum(2 if it["kind"] == "mxfp8" else 1 for it in self.gguf_items)
         self.vision_bytes = sum(t.size for t in self.vision_tensors)
+        self.vision_hparams = vision_hparams(ck.params) if isinstance(ck.params.get("vision_encoder"), dict) else None
+        self.gguf_records: dict[str, dict] = {}
+        self.mxfp8_source_bytes = sum(
+            2 * it["shape"][0] * it["shape"][1] + it["shape"][0] * it["shape"][1] // 32 * 4
+            for it in self.gguf_items if it["kind"] == "mxfp8")
+        self.mxfp8_packed_bytes = sum(it["code_bytes"] + it["scale_bytes"]
+                                      for it in self.gguf_items if it["kind"] == "mxfp8")
 
         g = self.geom
         total = g.n_expert_layers * g.n_expert * g.blob_bytes
@@ -791,7 +1126,7 @@ def tokenizer_kv(info: dict, template_text: str | None) -> dict:
 
 
 def build_kv(ck: Checkpoint, geom: Geometry, name: str, info: dict, template_text: str | None,
-             blob_bytes: int, n_expert_layers: int) -> dict:
+             blob_bytes: int, n_expert_layers: int, vision_packed: bool = False, trunk: str = "bf16") -> dict:
     p = ck.params
     kv: dict = {
         "general.architecture": ARCH,
@@ -929,7 +1264,7 @@ def build_kv(ck: Checkpoint, geom: Geometry, name: str, info: dict, template_tex
                 kv["mistral5.wide_residual." + key] = float(ret[src])
     if isinstance(p.get("vision_encoder"), dict):
         kv["mistral5.vision.present"] = True
-        kv["mistral5.vision.packed"] = False
+        kv["mistral5.vision.packed"] = bool(vision_packed)
     kv.update(tokenizer_kv(info, template_text))
     return kv
 
@@ -997,20 +1332,21 @@ def overall_manifest(plan: Plan) -> str:
 
 
 def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_template: str | None = None,
-               force: bool = False, vision: bool = False, verify_after: bool = False) -> Path:
-    if vision:
-        raise ConvertError(
-            "--vision is not implemented yet: this converter writes a text-only pack and skips the Pixtral vision "
-            "tensors (vision_encoder.*, patch_merger.*, pre_mm_projector_norm.*, vision_language_adapter.*). "
-            "TODO: pack them as vision/pixtral sections later.")
+               force: bool = False, vision: bool = False, verify_after: bool = False, trunk: str = "bf16") -> Path:
+    if vision and not trunk:
+        raise ConvertError("bad trunk")
     out = Path(out_path)
     if out.exists() and not force:
         raise ConvertError(f"{out} exists (use --force to overwrite)")
     partial = Path(str(out) + ".partial")
     out.parent.mkdir(parents=True, exist_ok=True)
     ck = Checkpoint(checkpoint)
-    plan = Plan(ck)
+    plan = Plan(ck, trunk=trunk)
     geom = plan.geom
+    if vision and not plan.vision_tensors:
+        raise ConvertError("--vision: the checkpoint has no Pixtral vision tensors to pack")
+    if vision and plan.vision_hparams is None:
+        raise ConvertError("--vision: params.json has no vision_encoder object")
     info = parse_tekken(ck)
     if chat_template is not None:
         tpl = Path(chat_template)
@@ -1030,11 +1366,12 @@ def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_te
             print("note: mistral_common is not installed; tokenizer/chat_template.jinja is not written "
                   "(pass --chat-template FILE to include it)", flush=True)
     assets = tokenizer_assets(ck, info, template_bytes)
+    vis_note = (f"vision packed {len(plan.vision_tensors)} tensors ({plan.vision_bytes / (1 << 30):.3f} GiB)"
+                if vision else f"vision skipped {len(plan.vision_tensors)} tensors ({plan.vision_bytes / (1 << 30):.3f} GiB)")
     print(f"{ck.dir.name}: {len(ck.shard_names)} shards, {len(ck.tensors)} tensors; "
-          f"gguf {len(plan.gguf_tensors)} tensors ({plan.total_gguf_bytes / (1 << 30):.3f} GiB), "
+          f"gguf {plan.gguf_tensor_count} tensors ({plan.total_gguf_bytes / (1 << 30):.3f} GiB, trunk {trunk}), "
           f"experts {geom.n_expert_layers} layers x {geom.n_expert} x {geom.blob_bytes} bytes "
-          f"({plan.expert_total_bytes / (1 << 30):.3f} GiB), vision skipped {len(plan.vision_tensors)} tensors "
-          f"({plan.vision_bytes / (1 << 30):.3f} GiB)", flush=True)
+          f"({plan.expert_total_bytes / (1 << 30):.3f} GiB), {vis_note}", flush=True)
     print("hashing source shards ...", flush=True)
     shard_hashes = ck.shard_hashes(verbose=True)
     if partial.exists():
@@ -1054,33 +1391,105 @@ def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_te
                 t0 = time.time()
                 w.add_bytes("tokenizer/" + fname, assets[fname])
                 job.report("tokenizer/" + fname, len(assets[fname]), time.time() - t0)
-        # gguf section: aligned raw tensor bytes, each streamed and hashed once
+        # gguf section: aligned tensor bytes streamed once; MXFP8 pairs are quantized on the fly
         t0 = time.time()
-        gguf_parts = []
-        gguf_state = []
-        for tensor in plan.gguf_tensors:
-            h = hashlib.sha256()
-            gguf_state.append((tensor, h))
+        tensors_meta: dict[str, dict] = {}
 
-            def gen(tensor=tensor, h=h):
-                for b in pool.chunks(str(tensor.path), tensor.offset, tensor.size):
-                    h.update(b)
-                    yield b
+        def gguf_chunks():
+            pos = 0
+            for item in plan.gguf_items:
+                if item["kind"] == "copy":
+                    tensor = item["source"]
+                    pad = (-pos) % TENSOR_ALIGN
+                    if pad:
+                        yield b"\0" * pad
+                        pos += pad
+                    off = pos
+                    h = hashlib.sha256()
+                    n = 0
+                    for b in pool.chunks(str(tensor.path), tensor.offset, tensor.size):
+                        h.update(b)
+                        yield b
+                        n += len(b)
+                    if n != tensor.size:
+                        raise ConvertError(f"{tensor.name}: short read from the source shard")
+                    pos += n
+                    type_name, type_id = item["type"]
+                    tensors_meta[tensor.name] = {
+                        "type": type_name, "type_id": type_id, "shape": item["shape"],
+                        "bytes": item["bytes"], "offset": off,
+                        "source": tensor.shard, "source_offset": tensor.offset,
+                        "source_sha256": h.hexdigest(),
+                    }
+                else:
+                    weight, qscale = item["source"], item["qscale_source"]
+                    wbytes = pool.read(str(weight.path), weight.offset, weight.size)
+                    if len(wbytes) != weight.size:
+                        raise ConvertError(f"{weight.name}: short read from the source shard")
+                    qbytes = pool.read(str(qscale.path), qscale.offset, qscale.size)
+                    if len(qbytes) != qscale.size:
+                        raise ConvertError(f"{qscale.name}: short read from the source shard")
+                    wsha = sha256_bytes(wbytes)
+                    qsha = sha256_bytes(qbytes)
+                    codes, scales = quantize_mxfp8_block32(wbytes, qbytes, item["shape"])
+                    del wbytes, qbytes
+                    pad = (-pos) % TENSOR_ALIGN
+                    if pad:
+                        yield b"\0" * pad
+                        pos += pad
+                    codes_off = pos
+                    yield codes
+                    pos += len(codes)
+                    pad = (-pos) % TENSOR_ALIGN
+                    if pad:
+                        yield b"\0" * pad
+                        pos += pad
+                    scales_off = pos
+                    yield scales
+                    pos += len(scales)
+                    tensors_meta[weight.name] = {
+                        "type": "F8_E4M3", "type_id": 44, "shape": weight.shape_gguf(),
+                        "bytes": len(codes), "offset": codes_off,
+                        "source": weight.shard, "source_offset": weight.offset, "source_sha256": wsha,
+                        "format": "mxfp8_block32", "group_size": MXFP8_GROUP,
+                        "scale_tensor": qscale.name, "scale_source_sha256": qsha,
+                        "source_type": "BF16", "source_bytes": weight.size,
+                    }
+                    tensors_meta[qscale.name] = {
+                        "type": "I8", "type_id": 24, "shape": qscale.shape_gguf(),
+                        "bytes": len(scales), "offset": scales_off,
+                        "source": qscale.shard, "source_offset": qscale.offset, "source_sha256": qsha,
+                        "format": "mxfp8_block32_scales", "encoding": "ue8m0_u8", "group_size": MXFP8_GROUP,
+                        "weight_tensor": weight.name, "source_type": "F32", "source_bytes": qscale.size,
+                    }
 
-            gguf_parts.append(Stream(tensor.size, gen()))
-        offs = w.add_parts("gguf", gguf_parts, TENSOR_ALIGN)
-        job.report("gguf", w.entries[-1][2], time.time() - t0)
-        tensors_meta = {}
-        gguf_bytes = 0
-        for (tensor, h), part_off in zip(gguf_state, offs):
-            type_name, type_id = GGUF_TRUNK_TYPES[tensor.dtype]
-            tensors_meta[tensor.name] = {
-                "type": type_name, "type_id": type_id, "shape": tensor.shape_gguf(),
-                "bytes": tensor.size, "offset": part_off,
-                "source": tensor.shard, "source_offset": tensor.offset,
-                "source_sha256": h.hexdigest(),
+        gguf_len = w.add_chunks("gguf", gguf_chunks())
+        if len(tensors_meta) != plan.gguf_tensor_count:
+            raise ConvertError(f"gguf wrote {len(tensors_meta)} tensor records, expected {plan.gguf_tensor_count}")
+        job.report("gguf", gguf_len, time.time() - t0)
+        gguf_bytes = plan.total_gguf_bytes
+        # vision section (optional): a GGUF "clip" projector holding the Pixtral tensors as BF16
+        vision_meta: dict = {
+            "packed": False,
+            "reason": "text-only pack; Pixtral ViT and projector tensors are skipped (pass --vision to pack them)",
+            "prefixes": list(VISION_PREFIXES),
+            "skipped_tensors": len(plan.vision_tensors), "skipped_bytes": plan.vision_bytes,
+        }
+        if vision:
+            t0 = time.time()
+            vtab = vision_tensor_table(plan)
+            vlen = w.add_chunks("vision/mmproj", vision_gguf_chunks(plan, pool, vtab))
+            if vlen != vtab["bytes"]:
+                raise ConvertError(f"vision/mmproj section is {vlen} bytes, expected {vtab['bytes']}")
+            job.report("vision/mmproj", vlen, time.time() - t0)
+            vision_meta = {
+                "packed": True, "section": "vision/mmproj", "format": "gguf_v3_clip_bf16",
+                "architecture": "clip", "projector": VISION_PROJECTOR,
+                "bytes": vlen, "tensor_count": len(vtab["entries"]),
+                "data_offset": vtab["data_offset"], "hparams": vtab["hparams"],
+                "metadata": vtab["kv"], "tensors": {e["name"]: e for e in vtab["entries"]},
+                "prefixes": list(VISION_PREFIXES),
             }
-            gguf_bytes += tensor.size
         # experts section: 28 target MoE layers in pattern order + MTP layers
         t0 = time.time()
 
@@ -1099,7 +1508,8 @@ def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_te
         w.add_bytes("experts.layout", layout_bytes)
         job.report("experts.layout", len(layout_bytes), 0.0)
         manifest = overall_manifest(plan)
-        kv = build_kv(ck, geom, name, info, template_text, geom.blob_bytes, geom.n_expert_layers)
+        kv = build_kv(ck, geom, name, info, template_text, geom.blob_bytes, geom.n_expert_layers,
+                      vision_packed=vision, trunk=trunk)
         sources = meta_sources(ck, shard_hashes)
         license_text = ck.license_path.read_text(encoding="utf-8", errors="replace") if ck.license_path.is_file() else None
         tok_sections = {
@@ -1143,19 +1553,27 @@ def build_pack(checkpoint: str, out_path: str, name: str = DEFAULT_NAME, chat_te
                 },
             },
             "gguf": {
-                "section": "gguf", "tensor_count": len(plan.gguf_tensors), "bytes": gguf_bytes,
+                "section": "gguf", "tensor_count": plan.gguf_tensor_count, "bytes": gguf_bytes,
                 "shape_order": "GGUF order: dimension 0 varies fastest (reversed from safetensors shape)",
-                "bytes_as_stored": True, "metadata": "meta.gguf_kv",
+                "bytes_as_stored": trunk == "bf16", "metadata": "meta.gguf_kv",
             },
             "gguf_kv": kv,
             "tensors": tensors_meta,
+            "trunk": (
+                {"format": "bf16"} if trunk == "bf16" else {
+                    "format": "mxfp8_block32", "group_size": MXFP8_GROUP,
+                    "code_type": "F8_E4M3", "scale_type": "UE8M0",
+                    "matrices": sum(1 for it in plan.gguf_items if it["kind"] == "mxfp8"),
+                    "source_tensors": 2 * sum(1 for it in plan.gguf_items if it["kind"] == "mxfp8"),
+                    "source_bytes": plan.mxfp8_source_bytes, "packed_bytes": plan.mxfp8_packed_bytes,
+                    "formula": "scaled = clamp(weight_bf16 / qscale_f32, -448, 448); code = float8_e4m3fn RNE; "
+                               "scale = exponent byte of qscale_f32 ((bits >> 23) & 0xff)",
+                    "reference": "Mistral5-NemoChonk-Preview quantize_weight_to_mxfp8 / mxfp8_scale_exponents",
+                    "activation": "unquantized (the engine dequantizes the weight and keeps fp32 activations)",
+                }
+            ),
             "layers": geom.weight_layer_map(),
-            "vision": {
-                "packed": False,
-                "reason": "text-only pack; Pixtral ViT and projector tensors are skipped (TODO: --vision)",
-                "prefixes": list(VISION_PREFIXES),
-                "skipped_tensors": len(plan.vision_tensors), "skipped_bytes": plan.vision_bytes,
-            },
+            "vision": vision_meta,
             "tokenizer": {
                 "mode": "tekken", "version": info["version"], "vocab_size": info["total"],
                 "n_special_tokens": info["n_special"],
@@ -1212,13 +1630,13 @@ def _compare_ranges(pool: FilePool, path_a: str, off_a: int, path_b: str, off_b:
     return equal, ha.hexdigest(), hb.hexdigest()
 
 
-def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, verbose: bool = True) -> list[str]:
+def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, verbose: bool = True,
+                trunk: str | None = None) -> list[str]:
     """Re-read a pack and its checkpoint; returns the list of mismatches (empty when the pack is good)."""
     pack = Path(pack_path)
     bad: list[str] = []
     try:
         ck = Checkpoint(checkpoint)
-        plan = Plan(ck)
         info = parse_tekken(ck)
     except ConvertError as e:
         return [str(e)]
@@ -1229,8 +1647,15 @@ def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, ve
         meta = json.loads(mf.read("meta"))
     except Exception as e:
         return [f"{pack}: bad meta: {e}"]
+    meta_trunk = (meta.get("trunk") or {}).get("format", "bf16")
+    if trunk is not None and not (trunk == meta_trunk or (trunk == "mxfp8" and meta_trunk == "mxfp8_block32")):
+        return [f"meta.trunk.format is {meta_trunk!r}, the command expects {trunk!r}"]
+    try:
+        plan = Plan(ck, trunk="mxfp8" if meta_trunk == "mxfp8_block32" else meta_trunk)
+    except ConvertError as e:
+        return [str(e)]
     # section hashes for the small sections
-    for sec in ("meta", "experts.layout", "tokenizer/tekken.json", "tokenizer/vocab.json",
+    for sec in ("meta", "experts.layout", "vision/mmproj", "tokenizer/tekken.json", "tokenizer/vocab.json",
                 "tokenizer/token_type.json", "tokenizer/tokenizer.json", "tokenizer/chat_template.jinja"):
         if sec in mf.sections and not mf.verify(sec):
             bad.append(f"section {sec}: its bytes do not match the SHA-256 in the pack header")
@@ -1278,13 +1703,15 @@ def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, ve
     if meta.get("layers") != geom.weight_layer_map():
         bad.append("meta.layers differs from the computed weight-layer map")
     vis = meta.get("vision") or {}
-    if (vis.get("packed"), vis.get("skipped_tensors"), vis.get("skipped_bytes")) != \
+    vision_packed = bool(vis.get("packed"))
+    if not vision_packed and (vis.get("packed"), vis.get("skipped_tensors"), vis.get("skipped_bytes")) != \
             (False, len(plan.vision_tensors), plan.vision_bytes):
         bad.append("meta.vision skipped count/bytes differ from the checkpoint")
     # gguf_kv, using the template bytes the pack carries so verify works without mistral_common
     pack_tpl = mf.read("tokenizer/chat_template.jinja") if "tokenizer/chat_template.jinja" in mf.sections else None
     tpl_text = pack_tpl.decode("utf-8") if pack_tpl is not None else None
-    want_kv = build_kv(ck, geom, name, info, tpl_text, geom.blob_bytes, geom.n_expert_layers)
+    want_kv = build_kv(ck, geom, name, info, tpl_text, geom.blob_bytes, geom.n_expert_layers,
+                       vision_packed=vision_packed, trunk=meta_trunk)
     got_kv = meta.get("gguf_kv") or {}
     for k in sorted(set(want_kv) | set(got_kv)):
         if want_kv.get(k) != got_kv.get(k):
@@ -1329,12 +1756,16 @@ def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, ve
     # gguf tensors against source
     base_off, gguf_size = mf.section("gguf")
     gmeta = meta.get("gguf") or {}
-    if (gmeta.get("section"), gmeta.get("tensor_count")) != ("gguf", len(plan.gguf_tensors)):
+    if (gmeta.get("section"), gmeta.get("tensor_count")) != ("gguf", plan.gguf_tensor_count):
         bad.append("meta.gguf section/tensor_count differs")
     if gmeta.get("bytes") != plan.total_gguf_bytes:
         bad.append(f"meta.gguf.bytes {gmeta.get('bytes')} != {plan.total_gguf_bytes}")
     tm = meta.get("tensors") or {}
-    want_names = {t.name for t in plan.gguf_tensors}
+    want_names = set()
+    for it in plan.gguf_items:
+        want_names.add(it["name"])
+        if it["kind"] == "mxfp8":
+            want_names.add(it["qscale_name"])
     if set(tm) != want_names:
         miss = sorted(want_names - set(tm))
         extra = sorted(set(tm) - want_names)
@@ -1342,32 +1773,161 @@ def verify_pack(pack_path, checkpoint: str, chat_template: str | None = None, ve
             bad.append(f"meta.tensors misses {len(miss)} tensors: {miss[:3]}")
         if extra:
             bad.append(f"meta.tensors has {len(extra)} unexpected tensors: {extra[:3]}")
+    tr = meta.get("trunk") or {}
+    exp_trunk = ({"format": "bf16"} if meta_trunk == "bf16" else {
+        "format": "mxfp8_block32", "group_size": MXFP8_GROUP, "code_type": "F8_E4M3", "scale_type": "UE8M0",
+        "matrices": sum(1 for it in plan.gguf_items if it["kind"] == "mxfp8"),
+        "source_tensors": 2 * sum(1 for it in plan.gguf_items if it["kind"] == "mxfp8"),
+        "source_bytes": plan.mxfp8_source_bytes, "packed_bytes": plan.mxfp8_packed_bytes,
+    })
+    if meta_trunk == "bf16":
+        if tr.get("format") != "bf16":
+            bad.append(f"meta.trunk.format is {tr.get('format')!r}, expected 'bf16'")
+    else:
+        for k, v in exp_trunk.items():
+            if tr.get(k) != v:
+                bad.append(f"meta.trunk[{k}] differs from the expected value")
     pool = FilePool()
     try:
         if verbose:
-            print(f"verify: {len(plan.gguf_tensors)} gguf tensors ...", flush=True)
-        for t in plan.gguf_tensors:
-            e = tm.get(t.name)
-            if e is None:
-                continue
-            type_name, type_id = GGUF_TRUNK_TYPES[t.dtype]
-            want_const = (type_name, type_id, t.shape_gguf(), t.size, t.shard, t.offset)
-            got_const = (e.get("type"), e.get("type_id"), e.get("shape"), e.get("bytes"),
-                         e.get("source"), e.get("source_offset"))
-            if want_const != got_const:
-                bad.append(f"{t.name}: meta record {got_const} != expected {want_const}")
-                continue
-            off = int(e["offset"])
-            if off % TENSOR_ALIGN or off + t.size > gguf_size:
-                bad.append(f"{t.name}: offset {off} misaligned or past the gguf section")
-                continue
-            equal, src_h, pack_h = _compare_ranges(pool, str(t.path), t.offset, str(pack), base_off + off, t.size)
-            if not equal:
-                bad.append(f"{t.name}: pack bytes differ from the source safetensors tensor")
-            elif src_h != e.get("source_sha256"):
-                bad.append(f"{t.name}: source_sha256 {e.get('source_sha256')} != {src_h}")
-            elif pack_h != src_h:
-                bad.append(f"{t.name}: pack SHA-256 differs from the source")
+            print(f"verify: {plan.gguf_tensor_count} gguf tensors ...", flush=True)
+        for it in plan.gguf_items:
+            if it["kind"] == "copy":
+                t = it["source"]
+                e = tm.get(t.name)
+                if e is None:
+                    continue
+                type_name, type_id = it["type"]
+                want_const = (type_name, type_id, it["shape"], it["bytes"], t.shard, t.offset)
+                got_const = (e.get("type"), e.get("type_id"), e.get("shape"), e.get("bytes"),
+                             e.get("source"), e.get("source_offset"))
+                if want_const != got_const:
+                    bad.append(f"{t.name}: meta record {got_const} != expected {want_const}")
+                    continue
+                off = int(e["offset"])
+                if off % TENSOR_ALIGN or off + t.size > gguf_size:
+                    bad.append(f"{t.name}: offset {off} misaligned or past the gguf section")
+                    continue
+                equal, src_h, pack_h = _compare_ranges(pool, str(t.path), t.offset, str(pack), base_off + off, t.size)
+                if not equal:
+                    bad.append(f"{t.name}: pack bytes differ from the source safetensors tensor")
+                elif src_h != e.get("source_sha256"):
+                    bad.append(f"{t.name}: source_sha256 {e.get('source_sha256')} != {src_h}")
+                elif pack_h != src_h:
+                    bad.append(f"{t.name}: pack SHA-256 differs from the source")
+            else:
+                w, q = it["source"], it["qscale_source"]
+                wb = pool.read(str(w.path), w.offset, w.size)
+                qb = pool.read(str(q.path), q.offset, q.size)
+                if len(wb) != w.size or len(qb) != q.size:
+                    bad.append(f"{w.name}: short read from the source shard")
+                    continue
+                try:
+                    codes, scales = quantize_mxfp8_block32(wb, qb, it["shape"])
+                except ConvertError as e:
+                    bad.append(f"{w.name}: MXFP8 quantization failed: {e}")
+                    continue
+                wha, qha = sha256_bytes(wb), sha256_bytes(qb)
+                for name, data, want_type, want_id, shape, src, src_h in (
+                        (w.name, codes, "F8_E4M3", 44, w.shape_gguf(), w, wha),
+                        (q.name, scales, "I8", 24, q.shape_gguf(), q, qha)):
+                    e = tm.get(name)
+                    if e is None:
+                        continue
+                    got = (e.get("type"), e.get("type_id"), e.get("shape"), e.get("bytes"),
+                           e.get("source"), e.get("source_offset"), e.get("source_sha256"))
+                    want = (want_type, want_id, shape, len(data), src.shard, src.offset, src_h)
+                    if got != want:
+                        bad.append(f"{name}: meta record {got[:4]} differs from expected {want[:4]}")
+                        continue
+                    off = int(e["offset"])
+                    if off % TENSOR_ALIGN or off + len(data) > gguf_size:
+                        bad.append(f"{name}: offset {off} misaligned or past the gguf section")
+                        continue
+                    got_bytes = pool.read(str(pack), base_off + off, len(data))
+                    if got_bytes != data:
+                        bad.append(f"{name}: pack bytes differ from the reference MXFP8 conversion")
+                    if name == w.name:
+                        if e.get("format") != "mxfp8_block32" or e.get("scale_tensor") != q.name:
+                            bad.append(f"{name}: mxfp8 metadata fields differ")
+                        if e.get("scale_source_sha256") != qha or e.get("source_type") != "BF16" \
+                                or e.get("source_bytes") != w.size or e.get("group_size") != MXFP8_GROUP:
+                            bad.append(f"{name}: mxfp8 source metadata differs")
+                    else:
+                        if e.get("format") != "mxfp8_block32_scales" or e.get("encoding") != "ue8m0_u8" \
+                                or e.get("weight_tensor") != w.name or e.get("source_type") != "F32" \
+                                or e.get("source_bytes") != q.size or e.get("group_size") != MXFP8_GROUP:
+                            bad.append(f"{name}: mxfp8 scale metadata differs")
+        # vision/mmproj section
+        if vision_packed:
+            if "vision/mmproj" not in mf.sections:
+                bad.append("meta.vision.packed is true but vision/mmproj is missing")
+            elif plan.vision_hparams is None:
+                bad.append("meta.vision.packed is true but params.json has no vision_encoder")
+            else:
+                voff, vsize = mf.section("vision/mmproj")
+                if vis.get("bytes") != vsize or vis.get("tensor_count") != len(plan.vision_tensors):
+                    bad.append("meta.vision bytes/tensor_count differ from the section")
+                try:
+                    head = pool.read(str(pack), voff, min(vsize, 4 << 20))
+                    vkv, vtens, data_off = parse_vision_gguf_head(head)
+                except (ConvertError, struct.error, IndexError) as e:
+                    bad.append(f"vision/mmproj header: {e}")
+                    vkv, vtens, data_off = None, None, 0
+                if vkv is not None:
+                    hp = plan.vision_hparams
+                    want_kv_v = {"general.architecture": "clip", "clip.projector_type": VISION_PROJECTOR,
+                                 "clip.vision.image_size": hp["image_size"], "clip.vision.patch_size": hp["patch_size"],
+                                 "clip.vision.embedding_length": hp["embedding_length"],
+                                 "clip.vision.feed_forward_length": hp["feed_forward_length"],
+                                 "clip.vision.block_count": hp["block_count"],
+                                 "clip.vision.attention.head_count": hp["attention_head_count"],
+                                 "clip.vision.spatial_merge_size": hp["spatial_merge_size"],
+                                 "clip.vision.projection_dim": hp["projection_dim"],
+                                 "clip.vision.rope_theta": hp["rope_theta"],
+                                 "clip.projector.gelu_tanh_approximate": hp["gelu_tanh_approximate"]}
+                    for k, v in want_kv_v.items():
+                        if vkv.get(k) != v:
+                            bad.append(f"vision/mmproj metadata {k} is {vkv.get(k)!r}, expected {v!r}")
+                    if abs(vkv.get("clip.vision.attention.layer_norm_epsilon", -1) - hp["layer_norm_epsilon"]) > 1e-9:
+                        bad.append("vision/mmproj layer_norm_epsilon differs")
+                    for key, want in (("clip.vision.image_mean", (0.48145466, 0.4578275, 0.40821073)),
+                                      ("clip.vision.image_std", (0.26862954, 0.26130258, 0.27577711))):
+                        got = vkv.get(key)
+                        if not isinstance(got, list) or len(got) != 3 or any(abs(got[i] - want[i]) > 1e-6 for i in range(3)):
+                            bad.append(f"vision/mmproj metadata {key} differs")
+                    vmeta = vis.get("tensors") or {}
+                    vt_map = {x["name"]: x for x in vtens}
+                    if len(vt_map) != len(vtens) or set(vt_map) != set(vmeta):
+                        bad.append("vision/mmproj tensor table names differ from meta.vision.tensors")
+                    for t in plan.vision_tensors:
+                        e = vmeta.get(t.name)
+                        vt = vt_map.get(t.name)
+                        if e is None or vt is None:
+                            continue
+                        shape = t.shape_gguf()
+                        if (vt.get("type_id"), vt.get("shape")) != (30, shape):
+                            bad.append(f"vision tensor {t.name}: header type/shape differs")
+                            continue
+                        off = vt.get("offset")
+                        abs_off = data_off + off
+                        if off % VISION_GGUF_ALIGN or abs_off + t.size > vsize:
+                            bad.append(f"vision tensor {t.name}: offset {off} misaligned or past the section")
+                            continue
+                        got_rec = (e.get("type"), e.get("type_id"), e.get("shape"), e.get("bytes"),
+                                   e.get("offset"), e.get("source"), e.get("source_offset"))
+                        want_rec = ("BF16", 30, shape, t.size, off, t.shard, t.offset)
+                        if got_rec != want_rec:
+                            bad.append(f"vision tensor {t.name}: meta record differs")
+                        equal, src_h, pack_h = _compare_ranges(pool, str(t.path), t.offset, str(pack), voff + abs_off,
+                                                               t.size)
+                        if not equal:
+                            bad.append(f"vision tensor {t.name}: pack bytes differ from the source safetensors tensor")
+                        elif src_h != e.get("source_sha256"):
+                            bad.append(f"vision tensor {t.name}: source_sha256 differs")
+        elif vis.get("packed"):
+            bad.append("meta.vision.packed has an unexpected value")
+
         # experts layout and blobs
         if "experts.layout" not in mf.sections or "experts" not in mf.sections:
             bad.append("missing experts or experts.layout section")
@@ -1470,14 +2030,18 @@ def main(argv=None) -> int:
                     "exit; with --out and no value, verify the pack just written")
     ap.add_argument("--name", default=DEFAULT_NAME, help=f"model name (default: {DEFAULT_NAME})")
     ap.add_argument("--chat-template", metavar="FILE", help="write this chat template as tokenizer/chat_template.jinja")
-    ap.add_argument("--vision", action="store_true", help="TODO placeholder: pack vision (not implemented; fails)")
+    ap.add_argument("--vision", action="store_true", help="pack the Pixtral vision encoder as the vision/mmproj "
+                    "section (a GGUF clip projector); off: text-only pack")
+    ap.add_argument("--trunk", choices=("bf16", "mxfp8"), default=None,
+                    help="trunk weight format: bf16 (default, bytes as stored) or mxfp8 (quantize the 112 "
+                         "qscale_weight matrices to reference E4M3 block-32 with UE8M0 scales)")
     ap.add_argument("--force", action="store_true", help="overwrite --out")
     a = ap.parse_args(argv)
     if a.verify and a.out:
         die("--verify PACK and --out PACK together are ambiguous; run convert and verify separately")
     try:
         if a.verify:
-            bad = verify_pack(a.verify, a.checkpoint, chat_template=a.chat_template)
+            bad = verify_pack(a.verify, a.checkpoint, chat_template=a.chat_template, trunk=a.trunk)
             for b in bad[:30]:
                 print("MISMATCH", b)
             if len(bad) > 30:
@@ -1487,7 +2051,7 @@ def main(argv=None) -> int:
         if not a.out:
             die("--out is required (or use --verify PACK)")
         build_pack(a.checkpoint, a.out, name=a.name, chat_template=a.chat_template, force=a.force,
-                   vision=a.vision, verify_after=(a.verify == ""))
+                   vision=a.vision, verify_after=(a.verify == ""), trunk=a.trunk or "bf16")
         return 0
     except ConvertError as e:
         die(str(e))

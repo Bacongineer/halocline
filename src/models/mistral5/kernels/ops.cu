@@ -38,6 +38,19 @@ __global__ void embed_kernel(const uint16_t* __restrict__ table, int32_t token, 
     out[i] = bf_to_f(table[(size_t) token * H + i]);
 }
 
+__global__ void embed_dev_kernel(const uint16_t* __restrict__ table, const int32_t* __restrict__ token, int H,
+                                 float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= H) return;
+    out[i] = bf_to_f(table[(size_t) (*token) * H + i]);
+}
+
+__global__ void residual_add_kernel(const float* __restrict__ a, const float* __restrict__ b, int n, float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    out[i] = a[i] + b[i];
+}
+
 __global__ void wide_init_kernel(const float* __restrict__ embed, int H, uint16_t* __restrict__ streams) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
     if (i >= H) return;
@@ -269,33 +282,6 @@ __global__ void layernorm_kernel(const float* __restrict__ x, const uint16_t* __
     for (int i = tid; i < n; i += nt) out[i] = (x[i] - mean) * rstd * bf_to_f(w[i]) + bf_to_f(b[i]);
 }
 
-// ---- indexer scores
-__global__ void indexer_scores_kernel(const float* __restrict__ q, const float* __restrict__ weights, float wscale,
-                                      const uint16_t* __restrict__ k_cache, int n, int heads, int head_dim,
-                                      float* __restrict__ scores) {
-    // One block per cached position, 128 threads (head_dim = 128).
-    const int s = (int) blockIdx.x;
-    if (s >= n) return;
-    const int tid = (int) threadIdx.x;
-    __shared__ float red[4];
-    const uint16_t* kk = k_cache + (size_t) s * head_dim;
-    const float kv = (tid < head_dim) ? bf_to_f(kk[tid]) : 0.f;
-    float total = 0.f;
-    for (int h = 0; h < heads; ++h) {
-        const float prod = (tid < head_dim) ? q[h * head_dim + tid] * kv : 0.f;
-        const float wsum = warp_sum(prod);
-        if ((tid & 31) == 0) red[tid >> 5] = wsum;
-        __syncthreads();
-        if (tid == 0) {
-            float dot = 0.f;
-            for (int w = 0; w < 4; ++w) dot += red[w];
-            total += fmaxf(dot, 0.f) * weights[h];
-        }
-        __syncthreads();
-    }
-    if (tid == 0) scores[s] = total * wscale;
-}
-
 // ---- sparse cache stores
 __global__ void store_kv_kernel(uint16_t* __restrict__ kc, uint16_t* __restrict__ vc, int pos, const float* __restrict__ k,
                                 const float* __restrict__ v, int head_dim) {
@@ -383,6 +369,18 @@ void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, voi
     check("embed_row");
 }
 
+void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, float* out, void* stream) {
+    const int threads = 256, blocks = (n_embd + threads - 1) / threads;
+    embed_dev_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(table, token, n_embd, out);
+    check("embed_row_dev");
+}
+
+void residual_add(const float* a, const float* b, int n, float* out, void* stream) {
+    const int threads = 256, blocks = (n + threads - 1) / threads;
+    residual_add_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(a, b, n, out);
+    check("residual_add");
+}
+
 void wide_init(const float* embed, int H, uint16_t* streams, void* stream) {
     const int threads = 256, blocks = (H + threads - 1) / threads;
     wide_init_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(embed, H, streams);
@@ -446,16 +444,6 @@ void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* wei
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream) {
     layernorm_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(x, w, b, n, eps, out);
     check("layernorm_vec");
-}
-
-void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
-                    int head_dim, float* scores, void* stream) {
-    if (head_dim != 128) {
-        std::fprintf(stderr, "mistral5 indexer_scores: head_dim must be 128\n");
-        std::abort();
-    }
-    indexer_scores_kernel<<<n, 128, 0, (cudaStream_t) stream>>>(q, weights, weights_scale, k_cache, n, heads, head_dim, scores);
-    check("indexer_scores");
 }
 
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream) {

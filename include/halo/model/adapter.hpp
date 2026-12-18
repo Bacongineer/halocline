@@ -80,6 +80,7 @@ struct LoadRequest {
     int64_t max_context = 0;          ///< --max-context, or the default every model shares
     int sessions = 1;                 ///< sessions the model will be asked for (--batch)
     bool vision = false;              ///< --vision: requests may carry images (each slot keeps buffers for one)
+    bool vision_in_engine = false;    ///< --vision (not --vision-external): the image encoder runs in this process
     std::string expert_profile;       ///< the routing order of the experts (empty: the file's own order)
     int expert_cache = 0;             ///< VRAM expert slots over all layers (0 or -1: from the free memory)
     uint64_t resident_budget = 0;     ///< bytes the RAM tier may take (0: from the free memory)
@@ -237,6 +238,9 @@ public:
         return {Status::NotImplemented, "this model reads no video"};
     }
     virtual bool reads_patches() const { return false; }
+    /// An image's embedding rows may sit on pad tokens separated by break/end tokens (Pixtral); false: one contiguous
+    /// pad run per picture (the original layout).
+    virtual bool images_spread() const { return false; }
     /// A request's pictures are encoded: the encoder gives its memory back.
     virtual void images_done() {}
     /// Feeds `n_rows` embedding rows (from encode_image) at positions pos.. instead of token embeddings; `grid` as
@@ -245,6 +249,8 @@ public:
         (void) rows; (void) n_rows; (void) pos; (void) grid;
         return {Status::NotImplemented, "this model takes no images"};
     }
+    /// INFO start-line media ceiling words for this model's in-engine encoder (empty: the shared preprocessor's).
+    virtual std::string vision_media_words() const { return {}; }
 };
 
 /// A loaded model: weights resolved, ready to make sessions.

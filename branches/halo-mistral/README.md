@@ -142,3 +142,130 @@ The live server started with the page cache warm.
   Mistral's tool-call format.
 - **Quality:** no external BF16 KLD base exists for this model on this engine. Checks cover tensor verification,
   coherent outputs, layer math review and greedy identity before and after the expert cache.
+
+## Speed runtime changes (2026-12-17, `halo-mistral-speed`)
+
+Worktree `/home/tcrypt/wt-halo-mistral-speed`, branch `halo-mistral-speed`. Build/test done on omarchy; GPU
+validation on the 4090 is left to the main agent.
+
+- **MTP drafter wired:** `--spec 2..4` (default planned 4 when the pack carries `mtp_linear.weight`; pass `--spec 0` for the
+  old path). The session loads the `mtp_layers.0.*` non-expert tensors from the `gguf` section, uses expert ordinal 28
+  from the `experts` section, keeps its own BF16 sparse-MQA K/V and indexer K caches, fills them from the target's
+  normed hidden rows during prefill and accepted windows, and drafts 1..3 tokens through the MTP trunk, sparse MQA,
+  indexer, shortcut latent MoE and shared/untied head. Drafts are verified by the target window through the shared
+  `ModelSession::draft_begin`/`draft_end`/`decode_window` path; greedy output is checked against `--spec 0` on the
+  card.
+- **Draft head subset:** by default the drafter scores the leading 32,768 rows of `output.weight` (all special tokens
+  0..999 plus the low Tekken ranks, contiguous so row index is token id). `--draft-vocab FILE` selects another
+  ascending int32 token subset and gathers those head rows at load with `gather_rows`/`map_ids`. The target head is
+  always full for verification, so the subset changes speed and acceptance only.
+- **Batched rows:** `prefill_chunk` runs chunks of up to 8 tokens and `decode_window` runs 1..4-row verify windows
+  through one `forward_rows` loop. BF16 projections batch over rows (weight read once per chunk/window, bit-identical
+  per column), sparse indexer top-k and MoE routing sync once per layer per chunk/window instead of once per token,
+  and GDP conv/recurrence, sparse attention and expert FFNs stay per-row in stream order. Running state now also
+  saves the drafter's waiting tail row and tail cell; checkpoints and restart paths otherwise keep the old shape.
+- **Checks run:** `ninja halocline` (Release, sm_89, CUDA 13.5), `mistral5_draft_vocab_test` (CPU, pass),
+  `tools/check_model_layering.py` and `tools/check_cu_includes.sh` pass. GPU validation pending: greedy identity
+  `--spec 0` old vs new, `--spec 4` vs `--spec 0`, acceptance and speed at 8K/64K/262K, MTP memory fit.
+
+## Vision and MXFP8 trunk (2026-12-17)
+
+Added on `halo-mistral-vision` (build `/var/tmp/halo-mistral-vision-build`, no GPU validation yet):
+
+- **Vision pack:** `tools/convert/mistral5.py --vision` writes the 3.31 GiB Pixtral encoder as the `vision/mmproj`
+  section: a GGUF v3 `clip` projector (projector type `pixtral`) with the 276 BF16 tensors in checkpoint names,
+  the Pixtral hyper-parameters (patch 14, merge 2, 30 layers, hidden 2048, FFN 6144, 16 heads, max side 1540,
+  projection 3072, RoPE theta 10000) and the CLIP mean/std. Without `--vision` the converter still writes the
+  text-only pack (unchanged layout). `verify_pack` re-reads the section and compares every tensor to its source.
+- **Vision runtime:** `src/models/mistral5/vision.{hpp,cpp}` and `vision_cuda.cu` implement mistral-common's
+  `_image_to_num_tokens` grid, area resize, CLIP normalization, raster patchify, the 30-layer Pixtral ViT (2D RoPE,
+  RMSNorm 1e-5, SwiGLU), `pre_mm_projector_norm`, `patch_merger` 8192->2048, and `vision_language_adapter`
+  2048->3072 with GELU tanh. Weights are read from the pack's mmap and uploaded one layer at a time into a ~110 MiB
+  device buffer; the ~420 MiB workspace is allocated for an image and freed by `images_done`. The prompt expands one
+  `[IMG]` marker into `nx*ny` `[IMG]` pads with `[IMG_BREAK]` per row and `[IMG_END]` on the last row
+  (`serve/service.py::_expand_images`, `serve/engine/vision.py::encode_detailed`); the engine feeds embedding rows at
+  the pad token positions and runs the break/end tokens through the text path (`session_engine.cpp` Block positions).
+  `--vision dynamic` is the only accepted mode (`in_engine_vision = True`; `--vision-external` is refused by the
+  adapter). Text-only default is unchanged. Known-answer images and a client:
+  `branches/halo-mistral/examples/vision/{red_square,three_bars}.png`,
+  `python3 branches/halo-mistral/examples/mistral5_vision_check.py http://127.0.0.1:8100`.
+- **MXFP8 trunk:** `--trunk mxfp8` quantizes the 112 `qscale_weight` pairs (attention q/k/v/o of the 8 sparse layers,
+  indexer `wq_b`, dense FFN w1/w2, shared experts w1/w2, and the MTP pairs) with the reference formula
+  `scaled = clamp(weight_bf16 / qscale_f32, -448, 448)`, E4M3 RNE code, UE8M0 exponent byte from the F32 scale
+  ((bits >> 23) & 0xff). The pack stores the codes as GGUF type 44 (`F8_E4M3`) under the original `.weight` name and
+  the scale bytes as type 24 (`I8`, encoding `ue8m0_u8`) under `.qscale_weight`; `meta.trunk` records the format and
+  sizes. The default `--trunk bf16` keeps the original pack format; use a separate output file for the MXFP8 pack.
+  The engine keeps the E4M3 codes and UE8M0 bytes in VRAM and multiplies them in `kernels/mxfp8.cu::mxfp8_proj`
+  (fp32 activations; no activation quantization). `verify_pack` re-quantizes every pair from the checkpoint and
+  compares both tensors.
+  - Real checkpoint check: all 112 `qscale_weight` tensors are positive powers of two (0 invalid); the first 4 rows
+    of `layers.12.attention.wk.weight` + its qscale matched an independent scalar reference byte for byte.
+  - Pack commands (run on omarchy; keep the existing text-only pack untouched):
+    ```sh
+    python3 tools/convert/mistral5.py --checkpoint /mnt/models/hf/mistral-5-nano-preview \
+        --out Mistral-5-Nano-MXFP4-mtp-vision.halo --vision
+    python3 tools/convert/mistral5.py --checkpoint /mnt/models/hf/mistral-5-nano-preview \
+        --out Mistral-5-Nano-MXFP4-mtp-mxfp8.halo --trunk mxfp8
+    python3 tools/convert/mistral5.py --checkpoint /mnt/models/hf/mistral-5-nano-preview \
+        --verify Mistral-5-Nano-MXFP4-mtp-mxfp8.halo
+    ```
+  - Quality: no accuracy is claimed. No external BF16 KLD base exists for this model (llama.cpp has no Mistral 5
+    support). The official gate command, once a llama.cpp `_logits_` base exists, is:
+    ```sh
+    build/bin/halocline-bench --model Mistral-5-Nano-MXFP4-mtp-mxfp8.halo --quality 100 \
+        --kld-base mistral5-bf16-base.kld -- --max-context 4096
+    ```
+    Until then the diagnostic compares the two packs' greedy logits on one prompt (row 0 is the strict same-input
+    distribution distance; later rows follow each pack's own continuation):
+    ```sh
+    build/bin/halocline generate --model Mistral-5-Nano-MXFP4-mtp.halo --tokens-file PROMPT.ids \
+        --max-new 16 --max-context 8192 --greedy --diag-logits bf16.logits
+    build/bin/halocline generate --model Mistral-5-Nano-MXFP4-mtp-mxfp8.halo --tokens-file PROMPT.ids \
+        --max-new 16 --max-context 8192 --greedy --diag-logits mxfp8.logits
+    python3 branches/halo-mistral/examples/mxfp8_logit_diff.py bf16.logits mxfp8.logits 262144
+    ```
+    Keep every eval output under `branches/halo-mistral/evals/<date>/`; do not delete eval artifacts or bases.
+- **Checks run here:** converter tests 17 pass; `serve.tests.test_mistral5_dialect`, `test_vision_cache`,
+  `test_modelfile`, `test_lazy_vision`, `test_tool_result_images`, `test_mistral5_parser` pass; `halocline`,
+  `halocline-bench`, `halocline-probe`, `halocline-vision` build on omarchy with `HALO_MODELS=mistral5` (Release,
+  sm_89, CUDA 13.5); `tools/check_model_layering.py` and `tools/check_cu_includes.sh` pass. GPU validation (encoder
+  parity, vision answers, MXFP8 logits/KLD, VRAM peak, text speed) is still required on aphotic.
+
+## Research follow-up (2026-12-17, after RESEARCH-speed-quality-attention-vision.md)
+
+- **Vision preprocessing parity:** the Pixtral preprocessor now composites RGBA on white and resamples the float32
+  RGB image with a separable area (box) filter before CLIP normalization, matching mistral-common's
+  `transform_image` data path (`cv2.resize(..., INTER_AREA)` on float32). OpenCV is not installed in
+  `/home/tcrypt/.venvs/mistral5` (no `cv2`; Pillow 13.0.0 is present), so a parity run needs a separate reference venv
+  with opencv; `cv2.INTER_AREA`'s upscale branch is the main remaining difference to check. The `fit_size` grid was
+  checked against mistral-common `_image_to_num_tokens` on 1x1, 14x14, 28x28, 1540x1540, 1540x28, 28x1540, 333x777,
+  168x168, 336x168 and 500x3000 (all match: e.g. 333x777 -> 12x28 canvas 336x784; 1540x1540 -> 55x55).
+- **Pack projector string:** the section is `vision/mmproj` GGUF v3 `clip` with `clip.projector_type="pixtral"`
+  (the research note proposed `pixtral_patch_merge`; the in-engine Pixtral encoder matches `"pixtral"`).
+- **Isolation from mainline:** the shared Pixtral layout path is gated by `ModelSession::images_spread()` (default
+  false; true only for Mistral5), so Qwen3-VL/Qwen35 keep the contiguous pad-run `prepare_image` error and expansion.
+  The shared `encode_detailed`/`_expand_images` grid path only runs when a dialect defines `image_break` and
+  `image_end` (Mistral5 only). `--vision dynamic` is selected by `Mistral5.in_engine_vision = True`.
+- **KLD gate against the frozen 46cb91a self-reference base:** the main agent freezes the base at
+  `/mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld` (section 3.2 of the research note).
+  Score the control BF16 pack and the MXFP8 pack with the same base, T=1, flags `--spec 0 --kv bf16`, pinning the
+  power limit and expert placement, and keep every row/log/report:
+  ```sh
+  python3 tools/ppl_gate.py --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp.halo \
+      --base /mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld \
+      --out branches/halo-mistral/evals/2026-12-17/quality-mxfp8-control \
+      --chunks 100 --t 1 --engine-bin build/bin/halocline -- --spec 0 --kv bf16
+  python3 tools/ppl_gate.py --model /mnt/models/halocline/packs/Mistral-5-Nano-MXFP4-mtp-mxfp8.halo \
+      --base /mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld \
+      --out branches/halo-mistral/evals/2026-12-17/quality-mxfp8-weight-only \
+      --chunks 100 --t 1 --engine-bin build/bin/halocline -- --spec 0 --kv bf16
+  python3 tools/ppl_gate.py --diff \
+      branches/halo-mistral/evals/2026-12-17/quality-mxfp8-control/rows.tsv \
+      branches/halo-mistral/evals/2026-12-17/quality-mxfp8-weight-only/rows.tsv
+  ```
+  or the same runs through `build/bin/halocline-bench --quality 100 --kld-base BASE --quality-t 1 -- --spec 0 --kv bf16`.
+  Notes: `tools/ppl_gate.py`/`greedy_identity.pinned_flags` must stop adding `--adapt-swaps 0` for `mistral5`
+  (research section 7.1), and a Mistral5 KLD base exists only as the frozen BF16-trunk + MXFP4-expert self-reference,
+  not a true BF16 model. The current MXFP8 engine path is arm W (weight-only: E4M3 codes dequantized with per-32
+  E8M0 scales against fp32 activations); arm WA (dynamic block-32 E4M3 activation quantization) is not implemented.
+  Do not delete bases, rows.tsv, logs, or eval artifacts.

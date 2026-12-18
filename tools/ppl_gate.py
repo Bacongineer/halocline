@@ -154,9 +154,17 @@ def set_args(args: list[str], extra: list[str]) -> list[str]:
     return out
 
 
+def default_spec(model: str) -> str:
+    """The gate's verify-window default. mistral5 has no adaptive swaps and no batched ppl gate base yet: one row."""
+    try:
+        return "0" if greedy_identity.arch_of(model) == "mistral5" else "5"
+    except (OSError, ValueError, KeyError):
+        return "5"
+
+
 def run(a) -> int:
     n_ctx, n_vocab, n_chunk, first, chunks = read_base(a.base)
-    args = ["--model", str(Path(a.model).resolve()), "--spec", "5", *placement_flags(a.model),
+    args = ["--model", str(Path(a.model).resolve()), "--spec", default_spec(a.model), *placement_flags(a.model),
             "--max-context", str(context_for(n_ctx))]
     if gpu_count() > 1:
         args += ["--gpu", "0,1"]
@@ -239,6 +247,8 @@ def main() -> int:
     ap.add_argument("--report", help="print the summary of an existing rows.tsv and exit")
     ap.add_argument("--diff", nargs=2, metavar=("A", "B"), help="compare two rows.tsv files row by row and exit")
     a, extra = ap.parse_known_args()
+    if extra and extra[0] == "--":
+        extra = extra[1:]
     a.engine_args = extra
     if a.diff:
         print(diff(*a.diff))
