@@ -22,6 +22,7 @@
 #include "expert_group.hpp"
 #include "state_slots.hpp"
 
+#include <cublas_v2.h>
 #include <cuda_runtime.h>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -93,7 +94,7 @@ constexpr uint64_t kBlobBytes = 3342336;
 constexpr const char* kPattern = "M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-";
 
 // Exact VRAM cost of one prefill row's working buffers (the per-row terms in Session::init).
-size_t prefill_row_vram_bytes(bool kv_fp8) {
+size_t prefill_row_vram_bytes(bool kv_fp8, bool tc) {
     return (size_t) 3 * kH * 2
          + (size_t) 9 * kH * 4
          + (size_t) 2 * kDenseHidden * 4
@@ -112,11 +113,12 @@ size_t prefill_row_vram_bytes(bool kv_fp8) {
          + (size_t) kTopK * 4      // group_rows_dev_
          + (size_t) kTopK * 4      // group_entries_dev_
          + (size_t) kTopK * 8      // group_blob_dev_
-         + (kv_fp8 ? (size_t) 512 + (size_t) 4 * 4 : 0);  // idx_q8_, idx_w8_
+         + (kv_fp8 ? (size_t) 512 + (size_t) 4 * 4 : 0)  // idx_q8_, idx_w8_
+         + (tc ? (size_t) kDenseHidden * 2 : 0);          // tc_x16_
 }
 
-size_t prefill_scratch_vram_bytes(int rows, int64_t max_ctx, bool kv_fp8) {
-    return (size_t) rows * prefill_row_vram_bytes(kv_fp8)
+size_t prefill_scratch_vram_bytes(int rows, int64_t max_ctx, bool kv_fp8, bool tc) {
+    return (size_t) rows * prefill_row_vram_bytes(kv_fp8, tc)
          + (size_t) kGroupEntries * kMoeHidden * 4
          + (size_t) kTopK * kMoeHidden * 4
          + (size_t) kScoreRows * (size_t) max_ctx * 4
@@ -125,7 +127,7 @@ size_t prefill_scratch_vram_bytes(int rows, int64_t max_ctx, bool kv_fp8) {
 
 // Fixed session VRAM (everything except the per-row prefill block): KV/indexer caches, running state,
 // logits, scores, MTP buffers and the permanent expert scratch blobs.
-size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_fp8) {
+size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_fp8, bool tc) {
     size_t n = (size_t) kH * 4                                         // tail_
              + (size_t) kTopK * kMoeHidden * 4                         // expert_h_
              + (size_t) kMaxRows * kVocab * 4                          // logits_
@@ -143,6 +145,7 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
         n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) kSparseHeadDim * 2 * 2 + (size_t) kIdxDim * 2);
     n += (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;    // expert_blobs_/scratch
     n += (size_t) kGroupEntries * kMoeHidden * 4;                     // group_h_
+    if (tc) n += (size_t) kDenseHidden * kH * 2;                      // tc_weight16_
     if (draft) {
         n += (size_t) max_ctx * kSparseHeadDim * 2 * 2;               // mtp_kv_cache_
         n += kv_fp8 ? (size_t) max_ctx * (size_t) f8::kIndexerRowBytes : (size_t) max_ctx * kIdxDim * 2;
@@ -159,6 +162,188 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
     }
     return n;
 }
+
+// Opt-in (?HALO_MISTRAL_PROFILE=1) phase profiler.  Every phase instance records a CUDA event pair
+// around its kernels and a host steady_clock span around the enqueueing code; finish_block syncs once
+// (profiling only) and accumulates GPU and host-wall milliseconds per phase and layer bucket.
+enum ProfPhase : int {
+    kProfIndexer = 0,
+    kProfSparseAttn,
+    kProfGdp,
+    kProfWide,
+    kProfProj,
+    kProfMoe,
+    kProfHead,
+    kProfHost,
+    kProfPhaseCount
+};
+enum ProfBucket : int {
+    kProfBucketCommon = 0,
+    kProfBucketGdp,
+    kProfBucketSparse,
+    kProfBucketDense,
+    kProfBucketMoe,
+    kProfBucketHead,
+    kProfBucketCount
+};
+
+const char* prof_phase_name(int p) {
+    static const char* names[kProfPhaseCount] = {"a_indexer", "b_attn", "c_gdp", "d_wide",
+                                                 "e_proj",    "f_moe",  "g_head", "h_host"};
+    return p >= 0 && p < kProfPhaseCount ? names[p] : "?";
+}
+const char* prof_bucket_name(int b) {
+    static const char* names[kProfBucketCount] = {"common", "gdp", "sparse", "dense", "moe", "head"};
+    return b >= 0 && b < kProfBucketCount ? names[b] : "?";
+}
+
+struct MistralProfiler {
+    struct Slot {
+        cudaEvent_t start = nullptr;
+        cudaEvent_t end = nullptr;
+        int phase = 0;
+        int bucket = 0;
+        double wall_ms = 0.0;
+    };
+    std::vector<Slot> slots;
+    int block_n = 0;
+    int active = -1;
+    std::chrono::steady_clock::time_point wall_start;
+    double gpu_ms[kProfPhaseCount][kProfBucketCount]{};
+    double wall_ms[kProfPhaseCount][kProfBucketCount]{};
+    uint64_t count[kProfPhaseCount][kProfBucketCount]{};
+    double block_gpu_ms[kProfPhaseCount]{};
+    double block_wall_ms[kProfPhaseCount]{};
+    double total_wall_ms = 0.0, total_gpu_ms = 0.0, total_host_gap_ms = 0.0;
+    double total_sync_ms = 0.0, total_router_wait_ms = 0.0, block_router_wait_ms = 0.0;
+    uint64_t blocks = 0, rows = 0;
+
+    void begin_block() {
+        block_n = 0;
+        active = -1;
+        block_router_wait_ms = 0.0;
+        for (int p = 0; p < kProfPhaseCount; ++p) {
+            block_gpu_ms[p] = 0.0;
+            block_wall_ms[p] = 0.0;
+        }
+    }
+    void begin_phase(cudaStream_t stream, int phase, int bucket) {
+        if (active >= 0) return;
+        if ((int) slots.size() <= block_n) {
+            Slot ns;
+            if (cudaEventCreate(&ns.start) != cudaSuccess || cudaEventCreate(&ns.end) != cudaSuccess) {
+                (void) cudaGetLastError();
+                return;
+            }
+            slots.push_back(ns);
+        }
+        Slot& sl = slots[(size_t) block_n];
+        sl.phase = phase;
+        sl.bucket = bucket;
+        sl.wall_ms = 0.0;
+        if (cudaEventRecord(sl.start, stream) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return;
+        }
+        active = block_n;
+        wall_start = std::chrono::steady_clock::now();
+    }
+    void end_phase(cudaStream_t stream) {
+        if (active < 0) return;
+        Slot& sl = slots[(size_t) active];
+        const auto now = std::chrono::steady_clock::now();
+        sl.wall_ms = std::chrono::duration<double, std::milli>(now - wall_start).count();
+        if (cudaEventRecord(sl.end, stream) != cudaSuccess) {
+            (void) cudaGetLastError();
+            active = -1;
+            return;
+        }
+        active = -1;
+        ++block_n;
+    }
+    void add_router_wait(double ms) { block_router_wait_ms += ms; }
+    void finish_block(cudaStream_t stream, int T, double wall_total_ms, bool log_block) {
+        active = -1;
+        const auto sync0 = std::chrono::steady_clock::now();
+        const bool sync_ok = cudaStreamSynchronize(stream) == cudaSuccess;
+        if (!sync_ok) (void) cudaGetLastError();
+        const double sync_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sync0).count();
+        double block_gpu = 0.0;
+        for (int i = 0; i < block_n; ++i) {
+            Slot& sl = slots[(size_t) i];
+            float ev_ms = 0.0f;
+            if (cudaEventElapsedTime(&ev_ms, sl.start, sl.end) != cudaSuccess) {
+                (void) cudaGetLastError();
+                ev_ms = 0.0f;
+            }
+            const double ms = (double) ev_ms;
+            gpu_ms[sl.phase][sl.bucket] += ms;
+            wall_ms[sl.phase][sl.bucket] += sl.wall_ms;
+            ++count[sl.phase][sl.bucket];
+            block_gpu_ms[sl.phase] += ms;
+            block_wall_ms[sl.phase] += sl.wall_ms;
+            block_gpu += ms;
+        }
+        const double host_gap = std::max(0.0, wall_total_ms - block_gpu);
+        total_wall_ms += wall_total_ms;
+        total_gpu_ms += block_gpu;
+        total_host_gap_ms += host_gap;
+        total_sync_ms += sync_ms;
+        total_router_wait_ms += block_router_wait_ms;
+        ++blocks;
+        rows += (uint64_t) T;
+        if (log_block) {
+            std::fprintf(stderr,
+                         "mistral5 profile block: rows=%d wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f router_wait=%.1f\n",
+                         T, wall_total_ms, block_gpu, host_gap, sync_ms, block_router_wait_ms);
+            for (int p = 0; p < kProfHead + 1; ++p) {
+                std::fprintf(stderr, "  %-10s gpu=%.2f wall=%.2f\n", prof_phase_name(p), block_gpu_ms[p],
+                             block_wall_ms[p]);
+            }
+        }
+    }
+    void print_summary() const {
+        if (blocks == 0) return;
+        double phase_gpu[kProfPhaseCount]{}, phase_wall[kProfPhaseCount]{};
+        double bucket_gpu[kProfBucketCount]{}, bucket_wall[kProfBucketCount]{};
+        for (int p = 0; p < kProfPhaseCount; ++p)
+            for (int b = 0; b < kProfBucketCount; ++b) {
+                phase_gpu[p] += gpu_ms[p][b];
+                phase_wall[p] += wall_ms[p][b];
+                bucket_gpu[b] += gpu_ms[p][b];
+                bucket_wall[b] += wall_ms[p][b];
+            }
+        std::fprintf(stderr,
+                     "mistral5 profile total: blocks=%llu rows=%llu wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f "
+                     "router_wait=%.1f\n",
+                     (unsigned long long) blocks, (unsigned long long) rows, total_wall_ms, total_gpu_ms,
+                     total_host_gap_ms, total_sync_ms, total_router_wait_ms);
+        std::fprintf(stderr, "  phase gpu ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_gpu[p]);
+        std::fprintf(stderr, " h_host=%.1f\n", total_host_gap_ms);
+        std::fprintf(stderr, "  phase wall ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_wall[p]);
+        std::fprintf(stderr, "\n");
+        std::fprintf(stderr, "  bucket gpu ms:");
+        for (int b = 0; b < kProfBucketCount; ++b)
+            std::fprintf(stderr, " %s=%.1f(%.1f wall)", prof_bucket_name(b), bucket_gpu[b], bucket_wall[b]);
+        std::fprintf(stderr, "\n");
+        std::fprintf(stderr, "  cells gpu ms:");
+        for (int p = 0; p < kProfHead + 1; ++p)
+            for (int b = 0; b < kProfBucketCount; ++b)
+                if (count[p][b] > 0)
+                    std::fprintf(stderr, " %s/%s=%.1f[%llu, %.1f wall]", prof_phase_name(p), prof_bucket_name(b),
+                                 gpu_ms[p][b], (unsigned long long) count[p][b], wall_ms[p][b]);
+        std::fprintf(stderr, "\n");
+    }
+    void shutdown() {
+        for (Slot& sl : slots) {
+            if (sl.start) cudaEventDestroy(sl.start);
+            if (sl.end) cudaEventDestroy(sl.end);
+        }
+        slots.clear();
+    }
+};
 
 struct LayerW {
     int mixer_kind = 0;  // 0 GDP, 1 sparse MQA
@@ -691,8 +876,17 @@ public:
     Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
         : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
         draft_ = draft && m_->mtp_present;
+        const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
+        profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
+        const char* prof_all = std::getenv("HALO_MISTRAL_PROFILE_ALL");
+        profile_all_blocks_ = profile_ && prof_all != nullptr && *prof_all != '\0' && std::strcmp(prof_all, "0") != 0;
+        if (profile_) halo::log::info("halo mistral5", "profiling enabled (HALO_MISTRAL_PROFILE); each block syncs for event timing");
     }
     ~Session() override {
+        if (profile_) {
+            profiler_.print_summary();
+            profiler_.shutdown();
+        }
         if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && timing_tokens_ > 0) {
             const double n = (double) timing_tokens_;
             std::fprintf(stderr,
@@ -700,6 +894,14 @@ public:
                          "launch/other=%.1f\n",
                          n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
                          (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
+        }
+        if (tc_handle_) {
+            cublasDestroy(tc_handle_);
+            tc_handle_ = nullptr;
+        }
+        if (tc_bf16_flag_set_) {
+            hk::bf16_tc_set(false);
+            tc_bf16_flag_set_ = false;
         }
         if (router_event_) cudaEventDestroy(router_event_);
         if (stream_) cudaStreamDestroy(stream_);
@@ -717,6 +919,30 @@ public:
             return false;
         }
         cache_layers_ = draft_ ? kExpertLayers : kMoeLayers;
+        {
+            const char* tc_env = std::getenv("HALO_MISTRAL_TC");
+            tc_enabled_ = tc_env != nullptr && *tc_env != '\0' && std::strcmp(tc_env, "0") != 0;
+            if (tc_enabled_) {
+                if (cublasCreate(&tc_handle_) != CUBLAS_STATUS_SUCCESS) {
+                    err = "mistral5: cublasCreate failed for HALO_MISTRAL_TC";
+                    return false;
+                }
+                (void) cublasSetStream(tc_handle_, (cudaStream_t) stream_);
+                const size_t ws_bytes = 32ull << 20;
+                if (cudaMalloc(&tc_workspace_, ws_bytes) != cudaSuccess) {
+                    (void) cudaGetLastError();
+                    err = "mistral5: out of device memory for the cuBLAS workspace";
+                    return false;
+                }
+                owned_.push_back(tc_workspace_);
+                (void) cublasSetWorkspace(tc_handle_, tc_workspace_, ws_bytes);
+                hk::bf16_tc_set(true);
+                tc_bf16_flag_set_ = true;
+                halo::log::info("halo mistral5",
+                                "HALO_MISTRAL_TC=1: prefill projections n_tok>8 on cuBLAS BF16 tensor cores; "
+                                "n_tok<=8 BF16 weights via bf16_tc_mm (lossy activation rounding)");
+            }
+        }
         std::string rows_source = "auto";
         prefill_rows_ = kMinPrefillRows;
         {
@@ -738,8 +964,8 @@ public:
                 }
             }
             if (rows_source == "auto") {
-                const size_t row_bytes = prefill_row_vram_bytes(kv_fp8_);
-                const size_t fixed_bytes = session_fixed_vram_bytes(max_ctx_, spec_, draft_, kv_fp8_);
+                const size_t row_bytes = prefill_row_vram_bytes(kv_fp8_, tc_enabled_);
+                const size_t fixed_bytes = session_fixed_vram_bytes(max_ctx_, spec_, draft_, kv_fp8_, tc_enabled_);
                 const size_t reserve = 700ull << 20;
                 const size_t min_cache = (size_t) std::min(kExperts, 96) * (size_t) cache_layers_ * kBlobBytes;
                 const int candidates[] = {kMaxPrefillRows, 1024, 512, kMinPrefillRows};
@@ -844,6 +1070,10 @@ public:
                  A((size_t) kMaxWindow * hk::kLogprobStride, 4, mtp_lp_) &&
                  A(hk::row_logprobs_scratch_floats(1, kVocab), 4, mtp_lp_scratch_);
         }
+        if (ok && tc_enabled_) {
+            ok = ok && A((size_t) prefill_rows_ * kDenseHidden, 2, tc_x16_) &&
+                 A((size_t) kDenseHidden * kH, 2, tc_weight16_);
+        }
         if (ok) {
             size_t free_b = 0, total_b = 0;
             cudaMemGetInfo(&free_b, &total_b);
@@ -872,8 +1102,12 @@ public:
             }
         }
         if (ok) {
-            const size_t prefill_scratch = prefill_scratch_vram_bytes(prefill_rows_, max_ctx_, kv_fp8_);
+            const size_t prefill_scratch = prefill_scratch_vram_bytes(prefill_rows_, max_ctx_, kv_fp8_, tc_enabled_);
             const size_t expert_scratch = (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;
+            if (tc_enabled_)
+                halo::log::info("halo mistral5", "tensor-core scratch: x16 %.1f MiB, weight16 %.1f MiB",
+                                (double) ((size_t) prefill_rows_ * kDenseHidden * 2) / 1048576.0,
+                                (double) ((size_t) kDenseHidden * kH * 2) / 1048576.0);
             halo::log::info("halo mistral5",
                             "prefill block: %d rows (%s), group chunk %d entries, group scratch %d blobs, "
                             "prefill scratch %.1f MiB, expert scratch %.1f MiB",
@@ -1152,12 +1386,23 @@ public:
     }
     std::string info_words() const override {
         return std::string("kv=") + (kv_fp8_ ? "fp8" : "bf16") + " gpu_weight_bytes=" + std::to_string(m_->weights_bytes) +
-               " host_weight_bytes=0 host_embedding_bytes=0" + (draft_ ? " drafter=mtp" : "");
+               " host_weight_bytes=0 host_embedding_bytes=0" + (draft_ ? " drafter=mtp" : "") +
+               (tc_enabled_ ? " proj=bf16-tc" : "");
     }
     int64_t disk_min_tokens() const override { return 8192; }
 
 private:
     static Result fail(const std::string& s) { return {model::Status::Error, s}; }
+
+    static double wall_ms_since(std::chrono::steady_clock::time_point t0) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+    void pbegin(ProfPhase phase, ProfBucket bucket) {
+        if (profile_) profiler_.begin_phase((cudaStream_t) stream_, (int) phase, (int) bucket);
+    }
+    void pend() {
+        if (profile_) profiler_.end_phase((cudaStream_t) stream_);
+    }
 
     bool clear_state_gpu() {
         const size_t kv_elems = (size_t) kSparseLayers * (size_t) max_ctx_ * kSparseHeadDim * 2;
@@ -1290,8 +1535,36 @@ private:
         return true;
     }
 
+    // Tensor-core prefill projection (HALO_MISTRAL_TC=1): activations round to BF16, MXFP8 weights dequantize
+    // exactly to BF16 in the scratch, then cuBLAS multiplies W^T * X with FP32 accumulation.  Lossy in the
+    // activation rounding, so it stays opt-in and identity/KLD checks compare it against the default path.
+    bool tc_proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
+        if (!tc_enabled_ || tc_handle_ == nullptr || tc_x16_ == nullptr || tc_weight16_ == nullptr) return false;
+        const size_t x_elems = (size_t) n_tok * (size_t) n_in;
+        const size_t w_elems = (size_t) n_in * (size_t) n_out;
+        if (x_elems > (size_t) prefill_rows_ * kDenseHidden || w_elems > (size_t) kDenseHidden * kH) return false;
+        kernels::f32_to_bf16(x, tc_x16_, (int64_t) x_elems, stream_);
+        const void* a = (const void*) w;
+        const auto it = m_->mx_scales.find(w);
+        if (it != m_->mx_scales.end()) {
+            kernels::mxfp8_to_bf16(reinterpret_cast<const uint8_t*>(w), it->second, tc_weight16_, n_in, n_out, stream_);
+            a = (const void*) tc_weight16_;
+        }
+        const float alpha = 1.0f, beta = 0.0f;
+        const cublasStatus_t st = cublasGemmEx(
+            tc_handle_, CUBLAS_OP_T, CUBLAS_OP_N, n_out, n_tok, n_in, &alpha, a, CUDA_R_16BF, n_in, tc_x16_, CUDA_R_16BF,
+            n_in, &beta, y, CUDA_R_32F, n_out, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
+        if (st != CUBLAS_STATUS_SUCCESS) {
+            halo::log::warn("halo mistral5", "tc_proj %d x %d x %d: cuBLAS status %d, using scalar", n_tok, n_in, n_out,
+                            (int) st);
+            return false;
+        }
+        return true;
+    }
+
     // One trunk projection over n_tok rows: BF16 as stored, or MXFP8 block-32 dequantized in the matvec kernel.
     void proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
+        if (tc_enabled_ && n_tok > 8 && tc_proj(w, x, y, n_in, n_out, n_tok)) return;
         const auto it = m_->mx_scales.find(w);
         if (it != m_->mx_scales.end())
             kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), it->second, x, y, n_in, n_out, n_tok, stream_);
@@ -1583,6 +1856,9 @@ private:
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
+        const auto prof_wall0 = std::chrono::steady_clock::now();
+        if (profile_) profiler_.begin_block();
+        pbegin(kProfWide, kProfBucketCommon);
         for (int t = 0; t < T; ++t) {
             if (embed_override != nullptr) {
                 if (cudaMemcpyAsync(emb_ + (size_t) t * kH, embed_override + (size_t) t * kH, (size_t) kH * sizeof(float),
@@ -1593,24 +1869,35 @@ private:
             }
             wide_init(emb_ + (size_t) t * kH, kH, streams_ + (size_t) t * 3 * kH, stream_);
         }
+        pend();
         for (const LayerW& b : m.layers) {
+            const ProfBucket attn_bucket = b.mixer_kind == 0 ? kProfBucketGdp : kProfBucketSparse;
+            const ProfBucket ffn_bucket = b.ffn_kind == 1 ? kProfBucketDense : kProfBucketMoe;
+            pbegin(kProfWide, attn_bucket);
             for (int t = 0; t < T; ++t)
                 wide_read_rms(streams_ + (size_t) t * 3 * kH, b.attn_read, b.attn_norm, kH, kEps, norm_ + (size_t) t * kH,
                               stream_);
+            pend();
             const bool moe = b.ffn_kind == 2;
             if (moe) {
+                pbegin(kProfWide, kProfBucketMoe);
                 for (int t = 0; t < T; ++t)
                     wide_read_rms(streams_ + (size_t) t * 3 * kH, b.shortcut_read, b.shortcut_norm, kH, kEps,
                                   shortcut_ + (size_t) t * kH, stream_);
+                pend();
                 // The routed branch depends only on the block-input shortcut: run its projections, router top-k
                 // and ids copy before the attention kernels, so the host wait lands while the GPU is in attention.
+                pbegin(kProfProj, kProfBucketMoe);
                 proj(b.moe_down, shortcut_, moe_latent_in_, kH, kMoeLatent, T);
                 proj(b.moe_gate, shortcut_, router_logits_, kH, kExperts, T);
+                pend();
+                pbegin(kProfMoe, kProfBucketMoe);
                 router_topk(router_logits_, b.router_bias, T, kExperts, kTopK, router_ids_dev_, expert_w_dev_, stream_);
                 if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) T * kTopK * sizeof(int32_t),
                                     cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
                     cudaEventRecord(router_event_, stream_) != cudaSuccess)
                     return false;
+                pend();
             }
             if (b.mixer_kind == 0) {
                 const size_t state_off = ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
@@ -1619,12 +1906,15 @@ private:
                 float* qhist = hist_base;
                 float* khist = hist_base + 3 * 3072;
                 float* vhist = hist_base + 3 * 3072 + 3 * 9216;
+                pbegin(kProfProj, kProfBucketGdp);
                 proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
                 proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
                 proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
                 proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
                 proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
                 proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
+                pend();
+                pbegin(kProfGdp, kProfBucketGdp);
                 for (int t = 0; t < T; ++t) {
                     conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
                     conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
@@ -1648,7 +1938,10 @@ private:
                             return false;
                     }
                 }
+                pend();
+                pbegin(kProfProj, kProfBucketGdp);
                 proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
+                pend();
             } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
@@ -1664,9 +1957,12 @@ private:
                     vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
                     ikc = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
                 }
+                pbegin(kProfProj, kProfBucketSparse);
                 proj(b.sa_wq, norm_, sa_q_, kH, 4096, T);
                 proj(b.sa_wk, norm_, sa_k_, kH, 256, T);
                 proj(b.sa_wv, norm_, sa_v_, kH, 256, T);
+                pend();
+                pbegin(kProfSparseAttn, kProfBucketSparse);
                 for (int t = 0; t < T; ++t) {
                     if (kv_fp8_)
                         store_sparse_kv_fp8(kv8, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
@@ -1677,9 +1973,13 @@ private:
                     layernorm_vec(norm_ + (size_t) t * kH, b.idx_qin_w, b.idx_qin_b, kH, kIdxEps,
                                   idx_qin_ + (size_t) t * kH, stream_);
                 }
+                pend();
+                pbegin(kProfProj, kProfBucketSparse);
                 proj(b.idx_wqb, idx_qin_, idx_q_, kH, 512, T);
                 proj(b.idx_wk, norm_, idx_kraw_, kH, 128, T);
                 proj(b.idx_wproj, norm_, idx_w_, kH, 4, T);
+                pend();
+                pbegin(kProfIndexer, kProfBucketSparse);
                 for (int t = 0; t < T; ++t) {
                     if (kv_fp8_) {
                         store_indexer_k_norm_fp8(idx_kraw_ + (size_t) t * 128, b.idx_kn_w, b.idx_kn_b, kIdxEps,
@@ -1694,9 +1994,11 @@ private:
                         store_indexer_k(ikc, (int) (pos + t), idx_k_ + (size_t) t * 128, kIdxDim, stream_);
                     }
                 }
+                pend();
                 // Score/top-k in chunks of kScoreRows against the row's own causal cache length; attention is per row.
                 for (int r0 = 0; r0 < T; r0 += kScoreRows) {
                     const int C = std::min(kScoreRows, T - r0);
+                    pbegin(kProfIndexer, kProfBucketSparse);
                     for (int c = 0; c < C; ++c) {
                         const int t = r0 + c;
                         if (kv_fp8_)
@@ -1709,6 +2011,8 @@ private:
                                            scores_ + (size_t) c * max_ctx_, stream_);
                     }
                     indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
+                    pend();
+                    pbegin(kProfSparseAttn, kProfBucketSparse);
                     for (int c = 0; c < C; ++c) {
                         const int t = r0 + c;
                         const int nk = std::min(kSparseTopK, (int) pos + t + 1);
@@ -1719,32 +2023,47 @@ private:
                             sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) c * kSparseTopK, nk,
                                         kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
                     }
+                    pend();
                 }
+                pbegin(kProfProj, kProfBucketSparse);
                 proj(b.sa_wo, sa_attn_, update_, 4096, kH, T);
+                pend();
             }
+            pbegin(kProfWide, attn_bucket);
             for (int t = 0; t < T; ++t)
                 wide_write(streams_ + (size_t) t * 3 * kH, update_ + (size_t) t * kH, b.attn_write, b.attn_ret, kH,
                            kMaxForget, stream_);
+            pend();
             if (b.ffn_kind != 0) {
+                pbegin(kProfWide, ffn_bucket);
                 for (int t = 0; t < T; ++t)
                     wide_read_rms(streams_ + (size_t) t * 3 * kH, b.ffn_read, b.ffn_norm, kH, kEps,
                                   ffn_in_ + (size_t) t * kH, stream_);
+                pend();
                 if (b.ffn_kind == 1) {
+                    pbegin(kProfProj, kProfBucketDense);
                     proj(b.dense_w1, ffn_in_, a_, kH, kDenseHidden, T);
                     clamped_relu2(a_, T * kDenseHidden, b_, stream_);
                     proj(b.dense_w2, b_, ffn_out_, kDenseHidden, kH, T);
+                    pend();
+                    pbegin(kProfWide, kProfBucketDense);
                     for (int t = 0; t < T; ++t)
                         wide_write(streams_ + (size_t) t * 3 * kH, ffn_out_ + (size_t) t * kH, b.ffn_write, b.ffn_ret, kH,
                                    kMaxForget, stream_);
+                    pend();
                 } else {
+                    pbegin(kProfProj, kProfBucketMoe);
                     proj(b.moe_shared_w1, ffn_in_, a_, kH, kMoeHidden, T);
                     clamped_relu2(a_, T * kMoeHidden, b_, stream_);
                     proj(b.moe_shared_w2, b_, shared_out_, kMoeHidden, kH, T);
+                    pend();
                     const auto tr = std::chrono::steady_clock::now();
                     if (cudaEventSynchronize(router_event_) != cudaSuccess) return false;
-                    timing_router_sync_ms_ +=
-                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
+                    const double rwait = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
+                    timing_router_sync_ms_ += rwait;
+                    if (profile_) profiler_.add_router_wait(rwait);
                     const int layer = b.moe_index;
+                    pbegin(kProfMoe, kProfBucketMoe);
                     if (use_grouped_moe(slots_per_layer_, T)) {
                         if (!run_grouped_moe(layer, T)) return false;
                     } else {
@@ -1755,22 +2074,36 @@ private:
                                 return false;
                         }
                     }
+                    pend();
+                    pbegin(kProfProj, kProfBucketMoe);
                     for (int t = 0; t < T; ++t)
                         rmsnorm_vec(moe_latent_out_ + (size_t) t * kMoeLatent, b.moe_rnorm, kMoeLatent, kEps,
                                     latent_ + (size_t) t * kMoeLatent, stream_);
                     proj(b.moe_up, latent_, routed_up_, kMoeLatent, kH, T);
+                    pend();
+                    pbegin(kProfWide, kProfBucketMoe);
                     hk::add_inplace(shared_out_, routed_up_, (int64_t) T * kH, stream_);
                     for (int t = 0; t < T; ++t)
                         wide_write(streams_ + (size_t) t * 3 * kH, shared_out_ + (size_t) t * kH, b.ffn_write, b.ffn_ret,
                                    kH, kMaxForget, stream_);
+                    pend();
                 }
             }
         }
         if (need_logits || need_hidden) {
+            pbegin(kProfWide, kProfBucketHead);
             for (int t = 0; t < T; ++t)
                 wide_readout_rms(streams_ + (size_t) t * 3 * kH, m.final_read, m.final_norm, kH, kEps,
                                  hid_ + (size_t) t * kH, stream_);
+            pend();
+            pbegin(kProfHead, kProfBucketHead);
             if (need_logits) hk::bf16_proj(m.out_head, hid_, logits_, kH, kVocab, T, stream_);
+            pend();
+        }
+        if (profile_) {
+            const double wall_total =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prof_wall0).count();
+            profiler_.finish_block((cudaStream_t) stream_, T, wall_total, T > kMaxRows || profile_all_blocks_);
         }
         timing_total_ms_ += 0.0;
         ++timing_tokens_;
@@ -1822,6 +2155,12 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    bool tc_enabled_ = false;
+    bool tc_bf16_flag_set_ = false;
+    cublasHandle_t tc_handle_ = nullptr;
+    void* tc_workspace_ = nullptr;
+    uint16_t* tc_x16_ = nullptr;
+    uint16_t* tc_weight16_ = nullptr;
     uint8_t* expert_blobs_ = nullptr;
     float* expert_w_dev_ = nullptr;
     float* d_bias_ = nullptr;
@@ -1843,6 +2182,8 @@ private:
     std::vector<uint64_t> expert_heat_;
     uint64_t use_clock_ = 0;
     int64_t hits_ = 0, lookups_ = 0;
+    bool profile_ = false, profile_all_blocks_ = false;
+    MistralProfiler profiler_;
     int32_t* h_picks_ = nullptr;
     // MTP drafter state
     uint16_t* mtp_kv_cache_ = nullptr;

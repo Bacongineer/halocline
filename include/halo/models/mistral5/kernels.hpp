@@ -80,6 +80,11 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
 
+// BF16 tensor-core prefill helpers (HALO_MISTRAL_TC=1): round fp32 activations to BF16 (RNE), and dequantize
+// MXFP8 block-32 weights to BF16 exactly (E4M3 values have 4 significand bits, so scale * code fits BF16).
+void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream);
+void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
+
 // Reference FP8 cache paths (selectable --kv fp8):
 // 528-byte sparse MQA KV row: [K e4m3(256) | V e4m3(256) | 4 fp32 power-of-two scales]; 132-byte
 // indexer K row: [k e4m3(128) | fp32 power-of-two scale]. Inputs to the KV writer and the indexer

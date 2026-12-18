@@ -1,5 +1,6 @@
 // src/models/mistral5/kernels/mxfp8.cu - MXFP8 block-32 trunk projection (E4M3 codes, UE8M0 scales).
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
 
 #include <cuda_fp8.h>
@@ -79,6 +80,23 @@ __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const 
     }
 }
 
+__global__ void mxfp8_to_bf16_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
+                                     uint16_t* __restrict__ out, int n_in, int n_out) {
+    const int lane = (int) (threadIdx.x & 31);
+    const int warp_id = (int) (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5));
+    const int blocks_per_row = n_in >> 5;
+    const int total = n_out * blocks_per_row;
+    if (warp_id >= total) return;
+    const int row = warp_id / blocks_per_row;
+    const int blk = warp_id - row * blocks_per_row;
+    float scale = 0.0f;
+    if (lane == 0) scale = ldexpf(1.0f, (int) scales[warp_id] - 127);
+    scale = __shfl_sync(0xFFFFFFFFu, scale, 0);
+    const size_t k = (size_t) row * (size_t) n_in + (size_t) blk * 32 + (size_t) lane;
+    const float v = scale * e4m3_to_f32(codes[k]);
+    out[k] = ::halo::kernels::bf16_from_f32(v);
+}
+
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -88,6 +106,18 @@ inline void check(const char* what) {
 }
 
 }  // namespace
+
+void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream) {
+    if (n_in <= 0 || (n_in & 31) != 0 || n_out <= 0) {
+        halo::log::error("halo mistral5", "mxfp8_to_bf16: bad shape %d x %d", n_out, n_in);
+        std::abort();
+    }
+    const int warps = 8, threads = warps * 32;
+    const int64_t total = (int64_t) n_out * (n_in >> 5);
+    const unsigned grid = (unsigned) ((total + warps - 1) / warps);
+    mxfp8_to_bf16_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(codes, scales, out, n_in, n_out);
+    check("mxfp8_to_bf16");
+}
 
 void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
                 void* stream) {
