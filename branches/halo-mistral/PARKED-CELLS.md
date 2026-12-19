@@ -8,7 +8,7 @@ Park conversation A. Process B on the same slot. Resume A. Require a successful 
 
 ### State at this branch
 
-`parks_cells`, `cells_bytes`, `save_cells` and `restore_cells` are implemented (`4f5e28e`) for the BF16 layout with no draft layer. `--kv fp8` and a draft layer report no image, so those conversations are read again. The engine and the host test read the layout rules from `src/models/mistral5/parked_cells.hpp`, so neither carries its own copy of the numbers. The Mistral path never sets `ConversationKvReuse::unchanged_tokens`, so no image is trimmed to an unchanged prefix here; that is the Qwen4exp snapshot path (`src/models/qwen4exp/conversation/conversation_snapshot.cpp:154-176`). The card gates in Completion criteria are pending.
+`parks_cells`, `cells_bytes`, `save_cells` and `restore_cells` are implemented (`4a737e2`) for the BF16 layout with no draft layer. `--kv fp8` and a draft layer report no image, so those conversations are read again. The engine and the host test read the layout rules from `src/models/mistral5/parked_cells.hpp`, so neither carries its own copy of the numbers. The Mistral path never sets `ConversationKvReuse::unchanged_tokens`, so no image is trimmed to an unchanged prefix here; that is the Qwen4exp snapshot path (`src/models/qwen4exp/conversation/conversation_snapshot.cpp:154-176`). The card gates in Completion criteria are pending, including the greedy-identity comparison of a parked resume against fresh prefill.
 
 ### Implementation plan
 
