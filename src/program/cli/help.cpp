@@ -192,7 +192,7 @@ void usage() {
                  "  --prefetch-experts   mistral5 only: read the expert section's file bytes into the page\n"
                  "                       cache in the background while the weights upload (default off). This can\n"
                  "                       reduce demand reads but uses disk bandwidth and page cache space.\n"
-                 "                       Refused with expert pinning
+                 "                       Refused with expert pinning\n"
                  "  --vram-reserve-mib N  VRAM left free on the primary GPU for graphs, scratch and the head when\n"
                  "                       --expert-cache auto sizes the tier (default 700; at least 256)\n"
                  "  --adapt-every N      adaptive expert tier: a round every N decode windows (default 1 for a\n"
