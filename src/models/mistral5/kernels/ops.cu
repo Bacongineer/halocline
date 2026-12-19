@@ -334,8 +334,9 @@ __global__ void embed_rmsnorm2_kernel(const uint16_t* __restrict__ table, const 
     __syncthreads();
     const float ie = red_e[0], ih = red_h[0];
     for (int i = tid; i < H; i += nt) {
-        cat_e[i] *= ie * bf_to_f(w_e[i]);
-        cat_h[i] *= ih * bf_to_f(w_h[i]);
+        // (x * inv) * w, the association rmsnorm_vec uses, so the rows are bitwise its per-row result
+        cat_e[i] = cat_e[i] * ie * bf_to_f(w_e[i]);
+        cat_h[i] = cat_h[i] * ih * bf_to_f(w_h[i]);
     }
 }
 
