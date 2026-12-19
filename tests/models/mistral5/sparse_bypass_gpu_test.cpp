@@ -24,9 +24,9 @@
 #include <string>
 #include <vector>
 
-namespace halo::models::mistral5 {
 // as builtin.cpp declares it: the model's own headers stay out of the shared registration file
-std::unique_ptr<model::ModelAdapter> make_adapter();
+namespace halo::models::mistral5 {
+std::unique_ptr<halo::model::ModelAdapter> make_adapter();
 }  // namespace halo::models::mistral5
 
 namespace {
@@ -127,30 +127,30 @@ void kernel_section() {
 // Section 2: one fixed 12-token prompt through the real engine in one forced mode.
 std::vector<int32_t> engine_section(const std::string& pack, const char* force) {
     ::setenv("HALO_MISTRAL5_FORCE", force, 1);
-    const std::unique_ptr<model::ModelAdapter> a = halo::models::mistral5::make_adapter();
-    model::LoadRequest req;
+    const std::unique_ptr<halo::model::ModelAdapter> a = halo::models::mistral5::make_adapter();
+    halo::model::LoadRequest req;
     req.paths = {pack};
     req.max_context = 4096;
     req.draft = false;
     req.spec = 0;
-    std::unique_ptr<model::LoadedModel> loaded;
-    if (const model::Result e = a->load(req, loaded); !e.ok()) {
+    std::unique_ptr<halo::model::LoadedModel> loaded;
+    if (const halo::model::Result e = a->load(req, loaded); !e.ok()) {
         std::fprintf(stderr, "load (%s): %s\n", force, e.message.c_str());
         ++failures;
         return {};
     }
-    std::unique_ptr<model::ModelSession> s;
-    if (const model::Result e = loaded->make_session(s); !e.ok() || !s->prepare().ok()) {
+    std::unique_ptr<halo::model::ModelSession> s;
+    if (const halo::model::Result e = loaded->make_session(s); !e.ok() || !s->prepare().ok()) {
         std::fprintf(stderr, "session (%s): %s\n", force, e.message.c_str());
         ++failures;
         return {};
     }
     const int32_t prompt[12] = {451, 8923, 17, 3401, 905, 12, 88, 2, 4501, 66, 931, 7};
-    model::PrefillRequest p;
+    halo::model::PrefillRequest p;
     p.tokens = prompt;
     p.n_tokens = 11;
     p.total_tokens = 11;
-    if (const model::Result e = s->prefill_chunk(p); !e.ok()) {
+    if (const halo::model::Result e = s->prefill_chunk(p); !e.ok()) {
         std::fprintf(stderr, "prefill (%s): %s\n", force, e.message.c_str());
         ++failures;
         return {};
@@ -159,12 +159,12 @@ std::vector<int32_t> engine_section(const std::string& pack, const char* force) 
     int32_t tok = prompt[11];
     for (int64_t pos = 11; pos < 19; ++pos) {
         int32_t next = -1;
-        model::DecodeRequest r;
+        halo::model::DecodeRequest r;
         r.tokens = &tok;
         r.n_tokens = 1;
         r.pos = pos;
         r.next_token = &next;
-        if (const model::Result e = s->decode_window(r); !e.ok()) {
+        if (const halo::model::Result e = s->decode_window(r); !e.ok()) {
             std::fprintf(stderr, "decode (%s): %s\n", force, e.message.c_str());
             ++failures;
             break;
