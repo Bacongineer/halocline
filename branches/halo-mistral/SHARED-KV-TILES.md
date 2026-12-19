@@ -2,8 +2,9 @@
 
 Base commit: `20d1888afd9c0c69c34e468a9e3f4bffd538ec54`, branch `halo-mistral`. The design and the
 implementation live in this PR: the tile kernel, the single-path launcher, the gpu parity test and the header
-constants are in the tree. The gpu measurement gates (parity run, microbench line, SASS hashes, ABBA decode
-arms, greedy runs) run in the exclusive GPU window and land under `gates/` and `evals/` there.
+constants are in the tree. The remaining gpu measurement gates (parity run, microbench line, ABBA decode
+arms, greedy runs) run in the exclusive GPU window and land under `evals/`. The SASS per-function record
+is under `gates/m5-shared-kv-tiles/`.
 
 Subject kernel: `sparse_attn_kernel` (`src/models/mistral5/kernels/ops.cu:301`), launched by
 `sparse_attn` (`src/models/mistral5/kernels/ops.cu:461`).
@@ -365,7 +366,10 @@ observed to fail in this pass, because nothing ran.
 
 - Implemented: the tile kernel, the launcher with the single fast path, the test-only reference entry, the gpu
   parity test, and the header constants. `SHARED-KV-TILES.md` arithmetic follows the constants in the tree.
-- Not yet run: the gpu parity test, microbench lines, SASS hashes, ABBA decode arms and the greedy runs. They
+- SASS record: `gates/m5-shared-kv-tiles/sass-compare.txt` line 2 reports `50 identical, 0 differ, 0 gone,
+  1 new`; the one new function is `sparse_attn_tile_kernel` in `ops.cu.o` (line 1), and `sass-new.funcs.txt`
+  was refreshed at `ade026c`.
+- Not yet run: the gpu parity test, microbench lines, ABBA decode arms and the greedy runs. They
   need the exclusive GPU window. `kProfSparseAttn` is the isolated hook; `greedy_identity.py` needs the added
   `-- --spec 4` run to reach the MTP call site.
 - New engine log lines go through `halo::log`, not `std::fprintf(stderr)`.
