@@ -91,25 +91,31 @@ or `LDL` appears in either build and `LOCAL` stays 0, so nothing spilled: the de
 Register use moves by at most two, which does not change occupancy at these counts on sm_89. Kernel time is not
 measured here; it needs the card.
 
-`gates/mxfp4-unpack/` holds the record: `sass-old.funcs.txt` and `sass-new.funcs.txt` (the per-function hashes
-`tools/halocline/sass_gate.py funcs` writes, for the two changed objects) and `sass-compare.txt`, which is that tool's
-own `compare-funcs` output:
+`gates/mxfp4-unpack/` holds the full record: `sass-old.txt` and `sass-new.txt` are the per-object hashes from
+`tools/halocline/sass_gate.py hash`, `sass-old.funcs.txt` and `sass-new.funcs.txt` are its `funcs` output,
+`sass-object-compare.txt` is its `compare` output and `sass-compare.txt` is its `compare-funcs` output.
 
-    DIFFERS: src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w1_kernelEPKPKhPKfPfiii
-    DIFFERS: src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w2_kernelEPKPKhPKfS9_Pfii
-    DIFFERS: src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w1_group_kernelEPKmPKiiiPKfPfii
-    DIFFERS: src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w2_group_kernelEPKmPKiiiPKfPfii
-    1 identical, 4 differ, 0 gone, 0 new
+The record covers seven objects: `mxfp4.cu.o` and `mxfp4_group.cu.o`, the two objects the change edits, and five more
+that the changed header `include/halo/kernels/narrow_bf16.cuh` reaches: `window_gemm.cu.o`, `window_gemm_f8.cu.o`,
+`window_gemm_nvfp4.cu.o`, `fp4_dense.cu.o` and `narrow_bf16_parity.cu.o`. The five extra objects and their 36
+functions are identical on both sides. At object level the record reports `5 identical, 2 differ, 0 gone, 0 new`. At
+function level it reports `37 identical, 4 differ, 0 gone, 0 new` over 41 rows:
 
-Only the four decode functions differ. `combine_kernel` sits in one of the changed objects and was not touched: it
-hashes the same on both sides, `8746514e43780605`.
+    DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w1_kernelEPKPKhPKfPfiii
+    DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w2_kernelEPKPKhPKfS9_Pfii
+    DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w1_group_kernelEPKmPKiiiPKfPfii
+    DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w2_group_kernelEPKmPKiiiPKfPfii
+    37 identical, 4 differ, 0 gone, 0 new
 
-`sass_gate.py funcs` walks every `.cu.o` a build directory knows, so it cannot be pointed at just the parent's two
-objects. The parent side was hashed with that file's own `func_hashes()`, over the parent's sources (`git show
-20d1888:src/models/mistral5/kernels/mxfp4.cu`, and the same for `mxfp4_group.cu`; both are byte-identical to the branch
-base) compiled outside the checkout with that build's own command line, taken from `ninja -C build -t commands <object>`.
-The object column is the checkout-relative path on both sides, so `compare-funcs` pairs the rows, and the anonymous
-namespace tag the two compile directories would otherwise disagree on is normalised by the tool itself.
+The four differing functions are unchanged in identity from the previous record: `w1_kernel` and `w2_kernel` in
+`mxfp4.cu.o`, and `w1_group_kernel` and `w2_group_kernel` in `mxfp4_group.cu.o`. `combine_kernel` sits in one of the
+changed objects and was not touched: it hashes the same on both sides, `8746514e43780605`.
+
+Base is `20d1888` (the branch base) and head is `1b3768b`. Both sides were built with CUDA 13.5 (V13.5.79) for `sm_89`
+in Release, with `WERROR` at its default (OFF). The rows use the ninja object target names
+(`CMakeFiles/<target>.dir/<path>.cu.o`) on both sides, as `tools/halocline/sass_gate.py` prints them. The parent (base
+`20d1888`) objects were built in their own build directory this time. The anonymous namespace tag the two build
+directories would otherwise disagree on is normalised by the tool itself.
 
 ## Checks that ran (host CPU)
 
