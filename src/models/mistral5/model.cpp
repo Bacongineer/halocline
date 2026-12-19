@@ -874,8 +874,9 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8, bool diag_mistral_timing)
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8),
+          diag_mistral_timing_(diag_mistral_timing) {
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -888,7 +889,7 @@ public:
             profiler_.print_summary();
             profiler_.shutdown();
         }
-        if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && timing_tokens_ > 0) {
+        if (diag_mistral_timing_ && timing_tokens_ > 0) {
             const double n = (double) timing_tokens_;
             std::fprintf(stderr,
                          "mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f "
@@ -896,7 +897,7 @@ public:
                          n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
                          (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
-        if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && scratch_uploads_ > 0) {
+        if (diag_mistral_timing_ && scratch_uploads_ > 0) {
             halo::log::info("halo mistral5", "scratch reuse: uploads=%.0f bytes=%.1f MiB rebinds=%.0f",
                             (double) scratch_uploads_, (double) scratch_bytes_ / 1048576.0,
                             (double) scratch_rebinds_);
@@ -2164,6 +2165,7 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    bool diag_mistral_timing_ = false;
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
     cublasHandle_t tc_handle_ = nullptr;
@@ -2316,9 +2318,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, bool diag_mistral_timing, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, diag_mistral_timing);
     if (!s->init(err)) return nullptr;
     return s;
 }

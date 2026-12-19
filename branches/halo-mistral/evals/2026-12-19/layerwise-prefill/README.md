@@ -26,7 +26,7 @@ Configurations, each exercising a different cross-chunk expert pattern:
 
 1. Greedy token equality against the control build, same prompt, same placement. Any divergence stops the
    evaluation.
-2. The teardown counters (`HALO_MISTRAL_TIMING`): "halo mistral5: scratch reuse: uploads=... bytes=... rebinds=..." (a `halo::log::info` line)
+2. The teardown counters (`--diag-mistral-timing`): "halo mistral5: scratch reuse: uploads=... bytes=... rebinds=..." (a `halo::log::info` line)
    per session, against the per-chunk upload count of the control build. Uploads, not routing selections, per
    the design doc.
 3. Rebind traffic: the reuse build prints the rebind count; the plain path has no event wait, so the rebind
