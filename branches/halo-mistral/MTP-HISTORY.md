@@ -24,11 +24,13 @@ The tile calls the bf16 row kernels directly for `d.linear`, `d.wk`, `d.wv` and 
 
 ### Checks
 
-Not written yet; they need the GPU window (the repo rule: a parity test for every new kernel, random inputs plus the real geometry, against the kernel it replaces and the plain CPU reference, CONTRIBUTING "What every change must include" 1):
+The kernel parity test is written and ran on the card (`ca76bb7`): `tests/models/mistral5/mtp_history_rows_parity_test.cpp`, registered as `mistral5_mtp_history_rows_parity_test` under the gpu label. It runs `rmsnorm_rows`, `layernorm_rows`, `embed_rmsnorm2_rows`, `store_sparse_kv_rows` and `store_indexer_k_rows` at the real geometry, random inputs:
 
-- A GPU parity test for `embed_rmsnorm2_rows`, `rmsnorm_rows`, `layernorm_rows`, `store_sparse_kv_rows` and `store_indexer_k_rows`: compare each against the per-row kernel it replaces and a double-precision CPU reference, and report max absolute and relative error. Include a single-row tile, an uneven last tile and a continuation, so the tile width and the row's position in it cannot change a value.
+- Result on the card: each rows kernel is bitwise equal to the per-row kernel it replaces (`rmsnorm_vec`, `layernorm_vec`, `embed_row` + `rmsnorm_vec` on both halves, `store_sparse_kv`, `store_indexer_k`). Against a double-precision CPU reference: max abs 9.722e-07, max rel 6.187e-06. `rmsnorm_rows` run on row 3 alone gives the same bits as row 3 of the eight-row tile. The store case writes a tile at `p0 = 3`, continues with two more rows at `3 + 8`, and checks the stored cells are the bf16 rounding of k and v.
+- Row counts in the fixture: the rows kernels run a full eight-row tile, and `rmsnorm_rows` also runs a single-row tile, which serves as the position check. No tile of two to seven rows runs. The store kernels run full eight-row tiles, and `store_sparse_kv_rows` also runs a two-row continuation at `p0 = 3 + 8`.
+
+Still pending, each listed for the card window:
+
 - Cache bytes, tail position and subsequent draft IDs against the per-row history path.
 - A profile line per kernel, an end-to-end prefill number from `halocline-bench`, draft acceptance and expert cache capacity measured separately, and the power limit for every number.
 - Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1581-1590`). Two kernels, so the tile is not bitwise equal to the per-row history: the KLD gate against the frozen BF16 base is part of the acceptance, next to greedy identity with the expert tiers pinned.
-
-No test covers this path yet: the tile calls CUDA kernels, and the card is serving. Keep the original behavior if workspace costs outweigh projection reuse.
