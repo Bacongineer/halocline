@@ -148,6 +148,10 @@ __device__ __forceinline__ void step_norm_head(int head, int col, int rg, float*
         if (!need_out) {
 #pragma unroll
             for (int r = 0; r < RPG; ++r) s[r] = fmaf(g, s[r], sk[rg * RPG + r] * delta);
+            if constexpr (SAVE_DELTA) {
+                __syncthreads();   // every row group read V for its delta
+                if (rg == 0) hbuf[(size_t) t * C + 2 * qk + head * S + col] = delta;
+            }
             continue;
         }
         float o = 0.0f;
