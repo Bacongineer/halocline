@@ -22,20 +22,25 @@ This experiment does not require either read-ahead draft. Keep placement fixed w
 `prefill_embeddings` run one row with the flag false, so single-row alone never gates the graph (review point 1).
 `src/models/mistral5/graph_plan.hpp` holds the decision: single-row, decode-window, logits-producing calls with
 profiling, hidden-state export and row checkpoints excluded; the first such call per key captures, later calls
-replay. The key (`graph_plan_key`) packs the GDP layer index, `kv_fp8_` and `tc_enabled_`: HALO_MISTRAL_TC
-switches the projection path for small `n_tok` (`model.cpp:1574-1578`; `include/halo/kernels/bf16_proj.hpp:5-7`
-documents it as the lossy BF16 `mma.sync` path), so it changes the baked kernels and belongs in the key (review
-point 2). The capture wraps the existing launch sequence in one
-lambda, so capture records exactly what the direct path runs. One failed capture or launch poisons graphs for the
-session; a failed graph launch is never re-run as a direct sequence. Capture counts log once per capture via
-`halo::log::info`.
+replay. The key (`graph_plan_key`) packs the GDP layer index, `kv_fp8_` and `tc_enabled_`: `HALO_MISTRAL_TC`
+switches the projection path (`proj()` at `model.cpp:1572-1581`: cuBLAS `tc_proj` for `n_tok > 8`; for small
+`n_tok` the `hk::bf16_proj` call at line 1580 takes the lossy BF16 `mma.sync` path documented at
+`include/halo/kernels/bf16_proj.hpp:5-7`), so it changes the baked kernels and belongs in the key (review
+point 2). Capture is eager: the first eligible decode call captures every GDP layer graph in a pre-pass before
+any kernel of that call runs, with each layer's sequence in `gdp_sequence()` so capture records exactly what the
+direct path runs. A capture failure destroys the execs captured so far, clears the sticky CUDA error and
+disables graphs for the session (`disable_graphs()`): no state-advancing kernel of the call has run, so the row
+continues direct with no state changed. A failed graph launch is never re-run as a direct sequence: it fails
+the row and disables graphs. Capture counts log once per capture via `halo::log::info`. `--diag-no-gdp-graphs`
+selects the direct arm for the eval: it poisons the session at construction, so the session never captures or
+replays for its whole life.
 
 Per-row-argument audit (single-row decode-window call; evidence lines at 2942769): every argument baked into the
 capture is fixed for the session.
 
 | Argument | Varies per row? | Evidence |
 |---|---|---|
-| `b.gdp_*` weight pointers | no | mapped model weights (`model.cpp:517-529`), never reallocated |
+| `b.gdp_*` weight pointers | no | mapped model weights (`model.cpp:518-530`), never reallocated |
 | `norm_`, `qraw_`, `kraw_`, `vraw_`, `gdp_gate_`, `decay_`, `beta_`, `qconv_`, `kconv_`, `vconv_`, `gdp_raw_`, `gdp_gated_`, `update_` | no | fixed session buffers, allocated once in `ensure_capacity`, freed only in the destructor |
 | `state`, `qhist`, `khist`, `vhist` | no | `gdp_state_`/`conv_state_` plus the layer's fixed offset; contents change, addresses do not |
 | `t` (the row loop) | no | `T == 1` forces `t = 0` |
@@ -46,8 +51,10 @@ capture is fixed for the session.
 Destruction order (review point 3): the destructor destroys the graph execs first, then frees the owned buffers,
 then destroys the stream, because each capture bakes pointers into every owned buffer.
 
-Host tests: `mistral5_graph_plan_test` covers the state machine, the exclusions, poisoning and the key; its
-control shows that a key omitting the layer collapses two layers onto one graph, which the real key keeps apart.
+Host tests: `mistral5_graph_plan_test` covers the state machine, the exclusions, poisoning and the key; it sweeps
+all 48 layers and both values of the KV and TC flags (192 keys) and fails on any repeated key, so a key that
+dropped the layer index or either flag, or whose bits overlapped, would collide in the loop; it also checks the
+bit layout through the public constants.
 The comparison table for the GPU window records `HALO_MISTRAL_TC` and `kv_fp8` state per run
 (`branches/halo-mistral/evals/2026-12-19/gdp-graph/README.md`): direct versus replay, consecutive tokens, state
 reset and a fresh session, with greedy-token equality, capture cost, graph memory and steady-state latency as

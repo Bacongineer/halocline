@@ -10,6 +10,9 @@ and `nvidia-smi -pl <W>` to restore the standing limit; record the limit value i
 
 ## Arms and order
 
+Direct arm D is the recorded command plus `--diag-no-gdp-graphs`; graph arm G is the same command without the
+flag (the default, graphs on). The flag is the only difference between the arms.
+
 ABBA order per pair (direct D, graph G): D G G D, one fresh session per pair, three pairs per configuration.
 
 1. Greedy-token equality: 256 consecutive decoded tokens, identical prompt, `HALO_MISTRAL_TC` off and on. The
@@ -28,4 +31,4 @@ ABBA order per pair (direct D, graph G): D G G D, one fresh session per pair, th
 | pending | | | | | | | | |
 
 Decision criteria per the design doc: reject if graph launches, or expert-cache capacity lost to graph memory,
-offset the savings.
+offset the savings. No speed claim.

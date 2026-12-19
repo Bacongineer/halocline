@@ -48,15 +48,31 @@ int main() {
     check(graph_plan_key(3, false, false) != graph_plan_key(3, false, true), "HALO_MISTRAL_TC changes the key");
     check(graph_plan_key(41, true, true) == graph_plan_key(41, true, true), "equal dimensions give equal keys");
 
-    // The required control: a key that omits the layer collapses two layers
-    // into one graph. With the layer bits dropped, layers 0 and 1 share a key,
-    // and the second layer would replay the first layer's capture.
+    // Exhaustive key distinctness: a key that dropped the layer index or either flag, or whose bit fields
+    // overlapped, would collide somewhere in this loop over every layer and both flags.
     {
-        const auto collapse = [](int, bool kv, bool tc) { return graph_plan_key(0, kv, tc); };
-        check(collapse(0, false, false) == collapse(1, false, false),
-              "control: dropping the layer bits collapses two layers onto one key");
-        check(graph_plan_key(0, false, false) != graph_plan_key(1, false, false),
-              "control: the real key keeps those layers distinct");
+        uint64_t keys[192];
+        int n = 0;
+        for (int layer = 0; layer < 48; ++layer)
+            for (int kv = 0; kv < 2; ++kv)
+                for (int tc = 0; tc < 2; ++tc) keys[n++] = graph_plan_key(layer, kv != 0, tc != 0);
+        bool distinct = true;
+        for (int i = 0; i < n; ++i)
+            for (int j = i + 1; j < n; ++j)
+                if (keys[i] == keys[j]) distinct = false;
+        check(n == 192, "the key sweep covers 48 layers and both flags");
+        check(distinct, "all 192 layer and flag keys are distinct");
+    }
+
+    // The bit layout through the public constants: each flag owns one bit and the layer bits stay below
+    // the first flag bit.
+    {
+        check(graph_plan_key(0, true, false) == (uint64_t(1) << kGraphKvFp8Bit),
+              "graph_plan_key(0, true, false) sets exactly the KV bit");
+        check(graph_plan_key(0, false, true) == (uint64_t(1) << kGraphTcBit),
+              "graph_plan_key(0, false, true) sets exactly the TC bit");
+        check((graph_plan_key((1 << kGraphKvFp8Bit) - 1, false, false) >> kGraphKvFp8Bit) == 0,
+              "layer bits stay below the KV bit");
     }
 
     // The decision state machine: only a single-row decode-window call with logits capture or replay.
