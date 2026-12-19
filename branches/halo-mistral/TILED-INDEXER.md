@@ -1,6 +1,6 @@
 # Share index keys across verification rows
 
-Implemented at `src/models/mistral5/kernels/indexer.cu` (`indexer_scores_rows_kernel` and `indexer_scores_rows`) and wired into `Session::forward_rows`; the GPU parity gate is pending. [llama.cpp #33993](https://github.com/ggml-org/llama.cpp/pull/33993) proposes a small-batch tile for the four-head lightning indexer. Halocline groups top-k selection but used to launch one score kernel per query row in `Session::forward_rows`.
+Implemented at `src/models/mistral5/kernels/indexer.cu` (`indexer_scores_rows_kernel` and `indexer_scores_rows`) and wired into `Session::forward_rows`; the card gates passed (results below). [llama.cpp #33993](https://github.com/ggml-org/llama.cpp/pull/33993) proposes a small-batch tile for the four-head lightning indexer. Halocline groups top-k selection but used to launch one score kernel per query row in `Session::forward_rows`.
 
 ### Implementation plan
 
@@ -11,7 +11,7 @@ Implemented at `src/models/mistral5/kernels/indexer.cu` (`indexer_scores_rows_ke
 
 ### Acceptance checks
 
-Compare every valid score and ordered index against the current kernel. Include partial tiles, cutoff ties and large finite keys. Check long-prefix verification time and register pressure. Reject a tile that slows single-row decode. No performance claim.
+Compare every valid score and ordered index against the current kernel. Include partial tiles, cutoff ties and large finite keys. Check long-prefix verification time and register pressure. Reject a tile that slows single-row decode. The recorded card rows are below.
 
 ### Implementation (branch m5-tiled-indexer on 20d1888)
 
@@ -30,13 +30,22 @@ Shipped:
   each row's causal length (sentinel check), and duplicated keys plus bf16-max-finite keys reaching the unchanged
   top-k with identical ordered indices.
 
-Pending the GPU window (no card ran in this change's build):
+Recorded on the card (2026-12-19, RTX 4090 450 W; rows and README under
+`branches/halo-mistral/results/tiled-indexer/`):
 
-- the parity test run above; long-prefix verification time and register pressure (`ptxas -v` for the new kernel);
-  the single-row-decode timing control that decides whether the tile stays on by default. No performance claim is
-  made anywhere in this branch until those numbers exist.
-- The review's measurement set, armed as commands, tiers pinned, the box's power limit recorded at run time, ABBA of
-  the previous build against this one, output under `branches/halo-mistral/results/tiled-indexer/`:
+- Parity: `mistral5_indexer_rows_gpu_test` exits 0 with `OK: 0 failures` (bitwise against the per-row kernel and
+  the CPU double reference).
+- Microbench: `indexer_scores_rows` at `C = 8` against eight per-row `indexer_scores` calls: n=4096 97.28 us/call
+  against 15.63 us per single-row call (1.29x group); n=256 19.04 us/call against 4.90 us (2.06x). A maintainer
+  card pass recorded 1.49x at n=4096 and 2.30x at n=256.
+- Greedy identity old against new: `GREEDY IDENTICAL`, 900/900 at `--spec 0` and at `--spec 4` (both arms 3640
+  slots at spec 0; 3596 slots at spec 4).
+- ABBA decode: REF mean 51.58 tok/s (spread 1.48, A1 cold) vs NEW mean 52.23 tok/s (spread 0.08); the difference
+  is below the REF spread, so no difference beyond spread. Single-row decode keeps the unchanged single-row
+  kernel, so this is also the single-row-decode control. Prefill means 132.35 vs 132.51, below spreads.
+- Still not recorded: register pressure (`ptxas -v`) and a long-prefix verification timing row.
+- The review's measurement set, run with tiers pinned and the box's power limit recorded at run time, ABBA of
+  the previous build against this one, rows under `branches/halo-mistral/results/tiled-indexer/`:
   1. microbench line: us per call and achieved GB/s for `indexer_scores_rows` at `C = 8` against eight per-row
      `indexer_scores` calls, at `n = 4096` (verification window) and `n = 256` (late decode chunk);
   2. `halocline-bench` rows for long-prefix verification decode and for prefill - the scorer loop also runs in
