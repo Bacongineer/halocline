@@ -4,7 +4,8 @@ Protocol for branches/halo-mistral/GDP-GRAPH.md. Not run yet: the GPU is occupie
 row below records the `HALO_MISTRAL_TC` state and the `kv_fp8` state of the run, because both change the kernels
 baked into the capture (the projection path switches with `HALO_MISTRAL_TC`).
 
-Card: NVIDIA RTX 6000 Ada. Power limit before each measured arm: `nvidia-smi -q -d POWER | grep -E 'Power Limit|Draw'`
+Card: NVIDIA GeForce RTX 4090, 24564 MiB. The serving engine holds about 23.4 GiB of it, so the window must free
+the slot first. Power limit before each measured arm: `nvidia-smi -q -d POWER | grep -E 'Power Limit|Draw'`
 and `nvidia-smi -pl <W>` to restore the standing limit; record the limit value in every result row.
 
 ## Arms and order

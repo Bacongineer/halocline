@@ -2008,6 +2008,7 @@ private:
                     }
                     }
                 }
+            } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
                 uint16_t* vc = nullptr;
