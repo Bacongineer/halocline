@@ -1,7 +1,9 @@
-# Shared K/V tiles for Mistral 5 sparse MQA (design PR)
+# Shared K/V tiles for Mistral 5 sparse MQA
 
-Base commit: `20d1888afd9c0c69c34e468a9e3f4bffd538ec54`, branch `halo-mistral`. Design only. No code changed
-by this file. This pass used file reads only. No git command ran.
+Base commit: `20d1888afd9c0c69c34e468a9e3f4bffd538ec54`, branch `halo-mistral`. The design and the
+implementation live in this PR: the tile kernel, the single-path launcher, the gpu parity test and the header
+constants are in the tree. The gpu measurement gates (parity run, microbench line, SASS hashes, ABBA decode
+arms, greedy runs) run in the exclusive GPU window and land under `gates/` and `evals/` there.
 
 Subject kernel: `sparse_attn_kernel` (`src/models/mistral5/kernels/ops.cu:301`), launched by
 `sparse_attn` (`src/models/mistral5/kernels/ops.cu:461`).
