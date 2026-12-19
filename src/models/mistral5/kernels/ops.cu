@@ -601,4 +601,18 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
     check("sparse_attn");
 }
 
+// Test-only entry for the frozen per-head kernel: the gpu parity test's bitwise reference (SHARED-KV-TILES.md
+// Control 0 names the current GPU kernel as the reference; a CPU transcription cannot be bitwise-equal to
+// CUDA output). It bypasses the launcher guard, so the test keeps the guard's bounds. The engine never calls
+// it; it exists so the reference's SASS stays the frozen kernel's.
+void sparse_attn_ref_for_test(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
+                              int k, int heads, int head_dim, float scale, float* out, void* stream) {
+    if (head_dim != 256 || k <= 0 || k > 2048) {
+        std::fprintf(stderr, "mistral5 sparse_attn_ref_for_test: bad geometry k=%d\n", k);
+        std::abort();
+    }
+    sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);
+    check("sparse_attn_ref_for_test");
+}
+
 }  // namespace halo::models::mistral5::kernels
