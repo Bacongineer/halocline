@@ -122,9 +122,13 @@ void report(int k, const std::vector<float>& self_a, const std::vector<float>& s
 }  // namespace
 
 int main() {
+    // CPU arm only: this TU holds no GPU calls. The GPU parity suite (shared_kv_test.cpp) runs on the
+    // card and prints the measured tile-versus-transcription drift (comment 7862204577 posts the
+    // numbers). Here the unmarked run skips, and HALO_MISTRAL_TIMING=1 runs the transcription
+    // self-comparison as a code control: identical inputs, identical order, a floor of 0 ULP that no
+    // GPU number is ever inferred from.
     if (std::getenv("HALO_MISTRAL_TIMING") == nullptr) {
-        std::printf("PASSED: 0 checks, 0 failures\n");
-        std::printf("shared_kv cpu arm: skipped; the drift report needs HALO_MISTRAL_TIMING\n");
+        std::printf("shared_kv cpu arm: skipped; run the gpu suite for the drift and set HALO_MISTRAL_TIMING=1 for the host control\n");
         return 0;
     }
 
@@ -136,9 +140,6 @@ int main() {
     for (auto& x : kc) x = to_bf(frand());
     for (auto& x : vc) x = to_bf(frand());
 
-    // One round per fixture shape. The GPU is absent here, so both sides of the comparison are the
-    // transcription: the report shows the bound status of the CPU side and the shape sweep, and the
-    // self-check worst must be 0 ULP (the code control: same inputs, same order, same result).
     const int ks[] = {1, 2, 63, 64, 127, 128, 129, 255, 256, 257, 511, 513, 1023, 1024, 1025, 2047, 2048};
     std::vector<int> idx(static_cast<size_t>(kMaxK));
     for (const int k : ks) {
@@ -150,7 +151,8 @@ int main() {
         report(k, a, b, 0);
     }
 
-    std::printf("shared_kv cpu arm: worst self-check drift %.0f ULP over %d checks\n", worst_overall, checks);
+    std::printf("shared_kv cpu arm: worst self-check drift %.0f ULP over %d checks (code control)\n", worst_overall, checks);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;
 }
+

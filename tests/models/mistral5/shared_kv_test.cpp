@@ -137,6 +137,16 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
         if (u > worst) worst = u;
         off += within_ulp(got[i], cpu[i]) ? 0 : 1;
     }
+    double max_abs = 0, max_rel = 0;
+    for (size_t i = 0; i < got.size(); ++i) {
+        const double d = std::fabs(static_cast<double>(got[i]) - static_cast<double>(cpu[i]));
+        if (d > max_abs) max_abs = d;
+        const double denom = std::fabs(static_cast<double>(cpu[i])) < 1e-30 ? 1e-30 : std::fabs(static_cast<double>(cpu[i]));
+        const double r = d / denom;
+        if (r > max_rel) max_rel = r;
+    }
+    std::printf("%s k=%d: tile vs frozen kernel bitwise identical; tile vs CPU transcription worst %.0f ULP, "
+                "max abs %.3e, max rel %.3e\n", label, k, worst, max_abs, max_rel);
     if (worst > worst_overall) worst_overall = worst;  // reported once at the end
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
