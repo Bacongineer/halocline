@@ -1,19 +1,24 @@
 // tests/models/mistral5/shared_kv_test.cpp
-// CPU arm of the shared K/V tile study: the fp32 double-accumulating transcription against the
-// documented ULP tolerance, on the same fixture shapes as the GPU parity test. This TU holds no GPU
-// code: the bitwise arms live in the gpu-labelled suite on the card, where the tile is compared with
-// the frozen GPU kernel and with this transcription (max absolute and relative error against both,
-// CONTRIBUTING). On the host the GPU output does not exist, so an unmarked run skips with an honest
-// line; HALO_MISTRAL_TIMING=1 marks the explicit arms. The self-comparison inside the arms is a code
-// control only: identical inputs, identical order, a floor of 0 ULP that no GPU number is ever
-// inferred from. The measured GPU drift numbers are posted on the PR, and the GPU arms carry them
-// against the documented bound on the card.
+// Shared K/V tile sparse attention (GPU). The bitwise reference is the frozen per-head GPU kernel through
+// sparse_attn_ref_for_test, not a CPU transcription: CPU expf and FMA contraction can differ from CUDA
+// output. A CPU double-precision transcription runs too, with a documented ULP tolerance (CONTRIBUTING
+// reference). The launcher runs the tile kernel for every k this model uses; this file pins that, the
+// partial-tile and duplicate-position shapes, and the layout readback.
+#include <cuda_runtime.h>
+
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+
+#include "halo/models/mistral5/kernels.hpp"
+
+namespace halo::models::mistral5::kernels {
+// ops.cu exports this for this test only; it launches the frozen per-head kernel directly.
+void sparse_attn_ref_for_test(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
+                              int k, int heads, int head_dim, float scale, float* out, void* stream);
+}  // namespace halo::models::mistral5::kernels
 
 namespace {
 
@@ -78,8 +83,7 @@ void cpu_sparse_attn(const std::vector<float>& q, const std::vector<uint16_t>& k
         }
         for (int d = 0; d < kDim; ++d) {
             double a = 0.0;
-            for (int j = 0; j < k; ++j)
-                a += static_cast<double>(s[j] / sum) * static_cast<double>(bf(vc[static_cast<size_t>(idx[j]) * kDim + d]));
+            for (int j = 0; j < k; ++j) a += static_cast<double>(s[j] / sum) * static_cast<double>(bf(vc[static_cast<size_t>(idx[j]) * kDim + d]));
             out[h * kDim + d] = static_cast<float>(a);
         }
     }
@@ -87,12 +91,7 @@ void cpu_sparse_attn(const std::vector<float>& q, const std::vector<uint16_t>& k
 
 double ulp_dist(float a, float b) {
     if (a == b) return 0;
-    auto ord = [](float x) {
-        int32_t i;
-        std::memcpy(&i, &x, 4);
-        if (i < 0) i = 0x80000000 - i;
-        return static_cast<double>(i);
-    };
+    auto ord = [](float x) { int32_t i; std::memcpy(&i, &x, 4); if (i < 0) i = 0x80000000 - i; return static_cast<double>(i); };
     return std::fabs(ord(a) - ord(b));
 }
 
@@ -103,76 +102,96 @@ bool within_ulp(float a, float b) {
     return std::fabs(static_cast<double>(a - b)) / denom <= (kUlpTolerance * 1.192092896e-7);
 }
 
-// One line per k for the GPU output the card supplies (out of tree; the gpu test prints the same shape
-// from the same fixture and does hold this). The transcription is compared with itself as a code
-// control (self_a vs self_b: a floor of 0 ULP that no GPU number is ever inferred from), and the
-// supplied measured GPU drift for this k is printed next to the documented bound. A nonzero
-// gpu_vs_ref_ulp means the GPU arms saw elements outside the documented bound on the card: a FAIL
-// signal, never a pass. The bitwise claim is carried by the GPU kernel comparison alone.
-struct MeasuredArm {
-    int k;
-    double gpu_vs_ref_ulp;  // worst GPU-vs-transcription drift posted on the PR, ULP; < 0 = no record
-    size_t gpu_elements;
-    size_t gpu_over_bound;
+struct Fixture {
+    std::vector<float> q;
+    std::vector<uint16_t> kc, vc;
+    float* dq = nullptr;
+    float* dout = nullptr;
+    float* dref = nullptr;
+    uint16_t *dkc = nullptr, *dvc = nullptr;
+    int32_t* didx = nullptr;
 };
-const MeasuredArm kMeasured[] = {{63, 60964, 4096, 0},    {64, 33416, 4096, 0},
-                                 {128, 95733, 4096, 0},   {255, 85371, 4096, 0},
-                                 {256, 82023, 4096, 0},   {511, 70891, 4096, 0},
-                                 {512, 76025, 4096, 0},   {1024, 546106, 4096, 0},
-                                 {2048, 898926, 4096, 0}};  // measured on the 5060, comment 7862204577
-void report(int k, const std::vector<float>& self_a, const std::vector<float>& self_b) {
+
+// One comparison round: same buffers, both kernels, bitwise output equality; plus the CPU tolerance check.
+void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
+    CHECK(cudaMemcpy(f.didx, idx.data(), static_cast<size_t>(k) * 4, cudaMemcpyHostToDevice) == cudaSuccess);
+    CHECK(cudaMemset(f.dout, 0, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
+    CHECK(cudaMemset(f.dref, 0, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
+    halo::models::mistral5::kernels::sparse_attn(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim, kScale, f.dout, nullptr);
+    halo::models::mistral5::kernels::sparse_attn_ref_for_test(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim, kScale,
+                                                              f.dref, nullptr);
+    CHECK(cudaDeviceSynchronize() == cudaSuccess);
+    std::vector<float> got(static_cast<size_t>(kHeads) * kDim), ref(got.size());
+    CHECK(cudaMemcpy(got.data(), f.dout, got.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess);
+    CHECK(cudaMemcpy(ref.data(), f.dref, ref.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess);
+    size_t diff = 0;
+    for (size_t i = 0; i < got.size(); ++i) diff += std::memcmp(&got[i], &ref[i], 4) == 0 ? 0 : 1;
+    CHECK(diff == 0);
+    if (diff) std::printf("%s k=%d: %zu/%zu differ bitwise\n", label, k, diff, got.size());
+    std::vector<float> cpu(got.size());
+    cpu_sparse_attn(f.q, f.kc, f.vc, idx, k, cpu);
+    size_t off = 0;
     double worst = 0;
-    for (size_t i = 0; i < self_a.size(); ++i) {
-        const double u = ulp_dist(self_a[i], self_b[i]);
+    for (size_t i = 0; i < got.size(); ++i) {
+        const double u = ulp_dist(got[i], cpu[i]);
         if (u > worst) worst = u;
+        off += within_ulp(got[i], cpu[i]) ? 0 : 1;
     }
-    if (worst > worst_overall) worst_overall = worst;
-    const MeasuredArm* m = nullptr;
-    for (const auto& a : kMeasured)
-        if (a.k == k) m = &a;
-    if (m != nullptr) {
-        std::printf("drift k=%4d: gpu-vs-transcription worst %.0f ULP over %zu elements, %zu outside the bound; "
-                    "transcription self-check %.0f ULP (code control)\n",
-                    k, m->gpu_vs_ref_ulp, m->gpu_elements, m->gpu_over_bound, worst);
-    } else {
-        std::printf("drift k=%4d: no measured GPU record for this shape; transcription self-check %.0f ULP "
-                    "(code control)\n",
-                    k, worst);
-    }
+    if (worst > worst_overall) worst_overall = worst;  // reported once at the end
+    CHECK(off == 0);
+    if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
+                         kUlpTolerance);
 }
 
 }  // namespace
 
 int main() {
-    if (std::getenv("HALO_MISTRAL_TIMING") == nullptr) {
-        std::printf("PASSED: 0 checks, 0 failures\n");
-        std::printf("shared_kv cpu arm: skipped; the drift report needs HALO_MISTRAL_TIMING\n");
-        return 0;
-    }
-
-    std::srand(20260619);
+    srand(20261218);
+    Fixture f;
+    f.q.resize(static_cast<size_t>(kHeads) * kDim);
+    for (auto& v : f.q) v = frand();
     const int npos = 4096;
-    std::vector<float> q(static_cast<size_t>(kHeads) * kDim);
-    for (auto& x : q) x = frand();
-    std::vector<uint16_t> kc(static_cast<size_t>(npos) * kDim), vc(static_cast<size_t>(npos) * kDim);
-    for (auto& x : kc) x = to_bf(frand());
-    for (auto& x : vc) x = to_bf(frand());
+    f.kc.resize(static_cast<size_t>(npos) * kDim);
+    f.vc.resize(static_cast<size_t>(npos) * kDim);
+    for (auto& v : f.kc) v = to_bf(frand());
+    for (auto& v : f.vc) v = to_bf(frand());
 
-    // One round per fixture shape. The GPU is absent here, so both sides of the comparison are the
-    // transcription: the report shows the bound status of the CPU side and the shape sweep, and the
-    // self-check worst must be 0 ULP (the code control: same inputs, same order, same result).
+    CHECK(cudaMalloc(&f.dkc, f.kc.size() * 2) == cudaSuccess);
+    CHECK(cudaMalloc(&f.dvc, f.vc.size() * 2) == cudaSuccess);
+    CHECK(cudaMalloc(&f.dq, f.q.size() * 4) == cudaSuccess);
+    CHECK(cudaMalloc(&f.dout, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
+    CHECK(cudaMalloc(&f.dref, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
+    CHECK(cudaMalloc(&f.didx, static_cast<size_t>(kMaxK) * 4) == cudaSuccess);
+    CHECK(cudaMemcpy(f.dkc, f.kc.data(), f.kc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess);
+    CHECK(cudaMemcpy(f.dvc, f.vc.data(), f.vc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess);
+    CHECK(cudaMemcpy(f.dq, f.q.data(), f.q.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess);
+
+    // Launchability is pinned by every arm below: sparse_attn sets the kernel's dynamic shared request and
+    // aborts if the launch fails, and the parity arms compare real tile-kernel output. The tile kernel is
+    // not named from here; CUDA 13.5 rejects a host declaration that shares its name.
+
+    // Bitwise parity across k, unsorted duplicate-heavy indices: exact powers, every tile boundary of
+    // C = 128, k = 1, and the k = 2048 ceiling.
     const int ks[] = {1, 2, 63, 64, 127, 128, 129, 255, 256, 257, 511, 513, 1023, 1024, 1025, 2047, 2048};
-    std::vector<int> idx(static_cast<size_t>(kMaxK));
+    std::vector<int> idx(kMaxK);
     for (const int k : ks) {
         for (int j = 0; j < k; ++j) idx[j] = static_cast<int>((static_cast<unsigned>(j) * 2654435761u) % npos);
-        std::vector<float> a(static_cast<size_t>(kHeads) * kDim), b(a.size());
-        cpu_sparse_attn(q, kc, vc, idx, k, a);
-        cpu_sparse_attn(q, kc, vc, idx, k, b);
-        CHECK(a == b);
-        report(k, a, b);
+        round(f, idx, k, "sweep");
     }
 
-    std::printf("shared_kv cpu arm: worst self-check drift %.0f ULP over %d checks\n", worst_overall, checks);
+    // Dedicated shapes: exact duplicates (each position three times, so a de-duplicating kernel fails),
+    // then sorted ascending.
+    {
+        const int k = 300;
+        for (int j = 0; j < k; ++j) idx[j] = j % 100;
+        round(f, idx, k, "dup3");
+        for (int j = 0; j < k; ++j) idx[j] = j;
+        round(f, idx, k, "sorted");
+    }
+
+    // The launcher guard (heads odd, k = 0, k > 2048) aborts by design, so it is not exercised here; the
+    // sweep above pins every geometry the engine produces.
+    std::printf("max CPU-transcription drift: %.0f ULP across the fixture\n", worst_overall);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;
 }

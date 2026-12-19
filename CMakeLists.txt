@@ -216,7 +216,7 @@ if(BUILD_TESTING)
   halo_gpu_test(NAME mistral5_shared_kv_test COMMAND mistral5_shared_kv_test)
   set_tests_properties(mistral5_shared_kv_test PROPERTIES TIMEOUT 120)
   # the same file as a CPU arm: the drift report against the documented tolerance, no GPU needed
-  add_executable(mistral5_shared_kv_cpu_test tests/models/mistral5/shared_kv_test.cpp)
+  add_executable(mistral5_shared_kv_cpu_test tests/models/mistral5/shared_kv_cpu_test.cpp)
   target_include_directories(mistral5_shared_kv_cpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(mistral5_shared_kv_cpu_test PRIVATE warnings)
   halo_cpu_test(NAME mistral5_shared_kv_cpu_test COMMAND mistral5_shared_kv_cpu_test)
