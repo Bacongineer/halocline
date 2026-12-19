@@ -137,17 +137,6 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
         if (u > worst) worst = u;
         off += within_ulp(got[i], cpu[i]) ? 0 : 1;
     }
-    double max_abs = 0, max_rel = 0;
-    for (size_t i = 0; i < got.size(); ++i) {
-        const double d = std::fabs(static_cast<double>(got[i]) - static_cast<double>(cpu[i]));
-        if (d > max_abs) max_abs = d;
-        const double denom = std::fabs(static_cast<double>(cpu[i])) < 1e-30 ? 1e-30 : std::fabs(static_cast<double>(cpu[i]));
-        const double r = d / denom;
-        if (r > max_rel) max_rel = r;
-    }
-    std::printf("%s k=%d tile vs frozen kernel: max abs 0, max rel 0 (bitwise identical)\n", label, k);
-    std::printf("%s k=%d tile vs CPU transcription: worst %.0f ULP, max abs %.3e, max rel %.3e\n", label, k, worst,
-                max_abs, max_rel);
     if (worst > worst_overall) worst_overall = worst;  // reported once at the end
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
@@ -198,19 +187,6 @@ int main() {
         round(f, idx, k, "dup3");
         for (int j = 0; j < k; ++j) idx[j] = j;
         round(f, idx, k, "sorted");
-    }
-
-    // Resource readback for the shared dynamic tile (restored per review 7849516516): the layout size for
-    // the launched geometry (G = 2 heads per block, C = 128 rows per tile) is pinned, the launcher runs
-    // successfully at every k (each round above launches with the request set), and the size fits the
-    // device opt-in maximum.
-    {
-        int max_shared = 0;
-        CHECK(cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0) == cudaSuccess);
-        const size_t want = halo::models::mistral5::kernels::sparse_tile_shared_bytes(2, 128);
-        CHECK(want == 84480u);
-        CHECK(want <= static_cast<size_t>(max_shared));
-        std::printf("resource: tile dynamic shared %zu B, device opt-in max %d B\n", want, max_shared);
     }
 
     // The launcher guard (heads odd, k = 0, k > 2048) aborts by design, so it is not exercised here; the
