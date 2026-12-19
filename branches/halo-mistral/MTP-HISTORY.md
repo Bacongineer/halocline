@@ -4,7 +4,7 @@
 
 ### State at this branch
 
-`update_mtp_history_batched` runs the whole tile in one pass and is the path text prefill takes (`prefill_chunk`, before the per-row `update_mtp_history` fallback). Tile size: `kMtpHistoryTile` = 8 rows, one constant for the `mtp_hist_*` buffer sizes in `init` and for the loop. The tile reads the chunk's hidden rows from the session `hid_` buffer, which `forward_rows` fills for every row when `need_hidden` is set, so callers pass no hidden pointer. It keeps the pending tail row from the previous chunk and writes the new tail, so the order matches the per-row path row for row.
+`update_mtp_history_batched` runs the whole tile in one pass and is the path text prefill takes (`prefill_chunk`, before the per-row `update_mtp_history` fallback). Tile size: `kMtpHistoryTile` = 8 rows, one constant for the `mtp_hist_*` buffer sizes in `init` and for the loop. Eight is `bf16_proj_rows`' own token tile: the kernel processes `kNT` = 8 rows per block (`src/models/mistral5/kernels/proj_rows.cu:26,141`), so a tile of eight fills one token block and the projection computes no padding row. Below eight the kernel's `t < n_tok` guard skips the missing rows, so an uneven last tile is valid. The norm and store kernels put one row per block, so their row count only adds blocks. The tile reads the chunk's hidden rows from the session `hid_` buffer, which `forward_rows` fills for every row when `need_hidden` is set, so callers pass no hidden pointer. It keeps the pending tail row from the previous chunk and writes the new tail, so the order matches the per-row path row for row.
 
 Excluded, each returning false before any tile work, so those rows keep the per-row kernels:
 
@@ -29,6 +29,6 @@ Written, pending the GPU window (the repo rule: a parity test for every new kern
 - A GPU parity test for `embed_rmsnorm2_rows`, `rmsnorm_rows`, `layernorm_rows`, `store_sparse_kv_rows` and `store_indexer_k_rows`: compare each against the per-row kernel it replaces and a double-precision CPU reference, and report max absolute and relative error. Include a single-row tile, an uneven last tile and a continuation, so the tile width and the row's position in it cannot change a value.
 - Cache bytes, tail position and subsequent draft IDs against the per-row history path.
 - A profile line per kernel, an end-to-end prefill number from `halocline-bench`, draft acceptance and expert cache capacity measured separately, and the power limit for every number.
-- Greedy identity against the previous build with the expert tiers pinned; the KLD gate if any reduction order moved.
+- Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1580-1586`). Two kernels, so the tile is not bitwise equal to the per-row history: the KLD gate against the frozen BF16 base is part of the acceptance, next to greedy identity with the expert tiers pinned.
 
 No test covers this path yet: the tile calls CUDA kernels, and the card is serving. Keep the original behavior if workspace costs outweigh projection reuse.
