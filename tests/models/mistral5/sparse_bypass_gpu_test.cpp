@@ -24,9 +24,9 @@
 #include <string>
 #include <vector>
 
-namespace halo::models::mistral5 {
 // as builtin.cpp declares it: the model's own headers stay out of the shared registration file
-std::unique_ptr<model::ModelAdapter> make_adapter();
+namespace halo::models::mistral5 {
+std::unique_ptr<halo::model::ModelAdapter> make_adapter();
 }  // namespace halo::models::mistral5
 
 namespace {
