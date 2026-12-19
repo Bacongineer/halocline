@@ -246,6 +246,10 @@ if(BUILD_TESTING)
   add_executable(stage_rates_test tests/models/qwen4exp/stage_rates_test.cpp)
   target_include_directories(stage_rates_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   halo_cpu_test(NAME stage_rates_test COMMAND stage_rates_test)
+  # the host step table: segmented scoring reads every query when any step's cache is wider than its selection
+  add_executable(qsa_needs_index_query_test tests/models/qwen4exp/qsa_needs_index_query_test.cpp)
+  target_include_directories(qsa_needs_index_query_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME qsa_needs_index_query_test COMMAND qsa_needs_index_query_test)
   # shared code must not include a model; models must not include each other
   # a check of the tree's text, in bash and python3: Linux's run covers it for every platform
     add_test(NAME model_layering COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_layering.sh)
