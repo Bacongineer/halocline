@@ -56,12 +56,22 @@ computes or claims a speedup.
 
 ## Results
 
-Status: pending the GPU window. The script writes the completed table to `OUT/README.md` and the raw data to
-`OUT/summary.json`; paste the completed rows here.
+Status: ran on the card at head `649b006` (RTX 4090, 450 W, bf16 KV, Mistral-5-Nano-MXFP4-mtp, 256 tokens, 3 pairs). Full table and per-run detail: `run/README.md`; raw data `run/summary.json`; logs `run/*.engine.log` and `run/*.protocol.log`.
 
 | Arm | TC | kv_fp8 | power limit (W) | tokens equal | ms/tok D | ms/tok G | capture cost (ms) | graph memory (MiB) |
 |---|---|---|---|---|---|---|---|---|
-| pending | | | | | | | | |
+| 1 greedy | 0 | 0 | 450.00 | yes (256 tokens, length) | | | | |
+| 2 reset | 0 | 0 | 450.00 | yes (mid-stream STOP reset + fresh process) | | | | |
+| 3 steady | 0 | 0 | 450.00 | | 25.503 | 25.242 | | |
+| 4 capture | 0 | 0 | 450.00 | | | | -1.736 | |
+| 5 memory | 0 | 0 | 450.00 | | | | | 4.0 |
+| 1 greedy | 1 | 0 | 450.00 | yes (256 tokens, length) | | | | |
+| 2 reset | 1 | 0 | 450.00 | yes (mid-stream STOP reset + fresh process) | | | | |
+| 3 steady | 1 | 0 | 450.00 | | 38.432 | 38.270 | | |
+| 4 capture | 1 | 0 | 450.00 | | | | -2.359 | |
+| 5 memory | 1 | 0 | 450.00 | | | | | 4.0 |
+
+Steady-state numbers are the median of per-pair medians over tokens 64..256; capture cost is the G first-decode median minus the G steady median (negative means the capture row was faster than the steady median); graph memory is G minus D after captures. Capture lines: 32 in G (layers 0..31), 0 in D, every run. Raw values only; no speed claim.
 
 Decision criteria per the design doc: reject if graph launches, or expert-cache capacity lost to graph memory,
 offset the savings. No speed claim.
