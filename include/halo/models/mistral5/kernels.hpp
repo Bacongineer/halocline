@@ -55,8 +55,8 @@ void gdp_recurrence(const float* q, const float* k, const float* v, const float*
                     const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
                     float* out, void* stream);
 
-// The same recurrence for a window of T rows (T in [1, 4]): one block per head, the state row advanced in
-// place by one thread across the rows, and the row terms recomputed per row. q, k and v carry their rows at the
+// The same recurrence for a window of T rows (T in [1, 4]): one block per head, the state row staged in
+// shared memory across the rows, and the row terms recomputed per row. q, k and v carry their rows at the
 // given strides (the model passes 3072, 9216 and 4608), decay_logits T x heads and beta_logits T x heads x house.
 // After row t (t < T-1) the post-row state lands at gdp_slot + (t+1) * slot_stride + gdp_index * 24 * 64 * 128;
 // slot 0 is never written and the live state keeps the post-row-T-1 values. out is [T][heads][vdim].

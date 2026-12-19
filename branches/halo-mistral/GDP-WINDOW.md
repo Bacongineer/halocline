@@ -156,7 +156,14 @@ Call `conv4_silu_window` three times per window. Call it for q, for k and for v.
 
 Kernel `gdp_window_kernel`. It uses the same launch as `gdp_kernel`: one block per head, 128 threads
 (`ops.cu:596`, `ops.cu:154-218`). Reuse the existing `warp_sum` and `block_sum` code. Keep the same shared
-arrays `qn`, `kn`, `red`, `gsh`, `betash`.
+arrays `qn`, `kn`, `red`, `gsh`, `betash`, and stage the head's state in a padded shared array
+`s_state[128][65]` (`[kdim][vdim + 1]`): the padding keeps both the per-row compute accesses and the
+coalesced row copies bank-conflict-free. The state moves between `state`, `gdp_slot` and shared only at the
+window boundaries and the intermediate slot copies below, never inside the per-row arithmetic.
+
+Before the row loop, all 128 threads load `state` into shared in row order (`s_state[tid][k] =
+state[(h*vdim + k)*kdim + tid]`, `k < vdim`) and sync. After the loop, the same cooperative copy writes the
+post-row-`T-1` shared state back to `state`.
 
 Per row `t`, in the same order as the single-row kernel:
 
@@ -177,33 +184,35 @@ Per row `t`, in the same order as the single-row kernel:
             betash[j] = silence_sigmoid(beta_logits[t*heads*house + h*house + j])
     __syncthreads()                          # publish gsh/betash before tid < vdim reads them
     if tid < vdim:
-        vi = tid, S = state + ((h*vdim + vi)*kdim)
+        vi = tid
         decay = expf(gsh)
-        for d: S[d] *= decay
+        for d: s_state[d][vi] *= decay
         for j in 0..house-1:
-            pred = sum_d S[d] * kn[j][d]
+            pred = sum_d s_state[d][vi] * kn[j][d]
             vj   = v[t*v_stride + (h*house + j)*vdim + vi]
             delta = betash[j] * (vj - pred)
-            for d: S[d] += delta * kn[j][d]
-        if gdp_slot != nullptr and t < T-1:  # the state after row t
-            slot_dst = gdp_slot + (t+1)*slot_stride + layer_base + (h*vdim + vi)*kdim
-            for d: slot_dst[d] = S[d]
+            for d: s_state[d][vi] += delta * kn[j][d]
         o = 0
-        for d: o += S[d] * qn[d]
+        for d: o += s_state[d][vi] * qn[d]
         out[t*out_stride + h*vdim + vi] = o
-    __syncthreads()                          # before the next row overwrites qn and kn
+    __syncthreads()                          # state row done; before qn/kn are overwritten
+    if gdp_slot != nullptr and t < T-1:      # the state after row t, coalesced over all 128 threads
+        slot_base = gdp_slot + (t+1)*slot_stride + layer_base + h*vdim*kdim
+        for k in 0..vdim-1:
+            if tid < kdim: slot_base[k*kdim + tid] = s_state[tid][k]
 ```
 
 - Recompute `qscale`, `kn`, `gsh` and `betash` inside the row loop. They depend on the row. Do not hoist.
 - `a_log[h]` and `dt_bias[h]` are constant across rows. Read them per row anyway. Same expression, same result.
-- Thread `tid` owns state row `(h, vi)` for the whole window and reads and writes it in place, in the same
-  order as the per-row kernel.
-- Slot writes happen after the last update of row `t` and before the output dot. Row `T-1` is the exception.
-  Row `T-1` writes nothing. The live `state` keeps its post-row value.
+- Thread `tid` owns state row `(h, vi)` for the whole window and reads and writes it in shared, in the same
+  operation order as the per-row kernel. The state values and results are bitwise identical.
+- Slot writes happen after the row's update and output dot. Row `T-1` is the exception. Row `T-1` writes
+  nothing. The cooperative copy after the row writes `gdp_slot` rows contiguously: thread `tid` stores
+  column `tid` of every row, so each warp's store is coalesced.
 - Slot write guard: only `gdp_slot != nullptr` and `t < T-1`. Slot `0` is never touched. A stateful window
   always passes a slot buffer.
-- Slot target for row `t`, for the thread that owns `(h, vi)`:
-  `gdp_slot + (t+1)*slot_stride + layer_base + (h*vdim + vi)*kdim`, with
+- Slot target for row `t` is row `k` at
+  `gdp_slot + (t+1)*slot_stride + layer_base + (h*vdim + k)*kdim`, with
   `layer_base = gdp_index * 24*64*128`.
   The `layer_base` term is `model.cpp:1951-1952`'s `gi * gdp_layer` in the old copy.
 - Row pointers use the strides the caller passes: `q_stride = 3072`, `k_stride = 9216`, `v_stride = 4608`,
@@ -211,7 +220,9 @@ Per row `t`, in the same order as the single-row kernel:
   `beta_` and `gdp_raw_`. This matches the per-row call at `model.cpp:1941-1943`.
 - All `__syncthreads()` calls stay inside the row loop, outside the `tid < vdim` branch: inside `block_sum`,
   after the `tid == 0` block and at the end of each row. Every thread must reach them the same number of
-  times. Check this first if you get a hang.
+  times. Check this first if you get a hang. The end-of-row barrier publishes the shared state before the
+  cooperative slot copy, and the next row's `block_sum` barrier holds the copy complete before the next
+  state update.
 
 The wrapper `gdp_recurrence_window` takes these arguments. First `q`, `k`, `v`, `decay_logits` and
 `beta_logits`. Then `a_log`, `dt_bias` and `heads`. Then `kdim`, `vdim`, `house`, `T` and `gdp_index`. Then the

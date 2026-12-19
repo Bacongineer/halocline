@@ -481,10 +481,12 @@ void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, in
 }
 
 // The same recurrence as gdp_kernel for a window of T rows: one block per head, thread tid owning state row
-// (h, tid) in place across every row. The row terms (qscale, kn, gsh, betash) are recomputed per row,
-// never hoisted. After row t (t < T-1) the thread's state row is stored into gdp slot t+1; the live state keeps
-// the post-row-T-1 values. Shared reductions stay inside the row loop so every thread reaches them the same
-// number of times.
+// (h, tid) in place across every row. The head's state is staged once in padded shared memory ([kdim][vdim+1]),
+// so the row terms (qscale, kn, gsh, betash) are recomputed per row while the state stays in shared between
+// rows. The padded layout is bank-conflict-free for both the per-row compute accesses and the coalesced row
+// copies. After row t (t < T-1) all 128 threads copy the post-row state into gdp slot t+1 in contiguous row
+// order; the live state receives the post-row-T-1 values the same way. Shared reductions stay inside the row
+// loop so every thread reaches them the same number of times.
 __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
                                   const float* __restrict__ decay_logits, const float* __restrict__ beta_logits,
                                   const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias, int heads,
@@ -498,6 +500,7 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
     __shared__ float red[4];
     __shared__ float gsh;
     __shared__ float betash[3];
+    __shared__ float s_state[128][65];
     const int warp = tid >> 5, lane = tid & 31;
 
     auto block_sum = [&](float val) {
@@ -514,6 +517,11 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
         __syncthreads();
         return r;
     };
+
+    for (int k = 0; k < vdim; ++k) {
+        if (tid < kdim) s_state[tid][k] = state[((size_t) h * vdim + k) * kdim + tid];
+    }
+    __syncthreads();
 
     for (int t = 0; t < T; ++t) {
         const float qv = (tid < kdim) ? q[(size_t) t * q_stride + (size_t) h * kdim + tid] : 0.f;
@@ -538,25 +546,30 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
 
         if (tid < vdim) {
             const int vi = tid;
-            float* S = state + ((size_t) h * vdim + vi) * kdim;
             const float decay = expf(gsh);
-            for (int d = 0; d < kdim; ++d) S[d] *= decay;
+            for (int d = 0; d < kdim; ++d) s_state[d][vi] *= decay;
             for (int j = 0; j < house; ++j) {
                 float pred = 0.f;
-                for (int d = 0; d < kdim; ++d) pred += S[d] * kn[j][d];
+                for (int d = 0; d < kdim; ++d) pred += s_state[d][vi] * kn[j][d];
                 const float vj = v[(size_t) t * v_stride + (size_t) (h * house + j) * vdim + vi];
                 const float delta = betash[j] * (vj - pred);
-                for (int d = 0; d < kdim; ++d) S[d] += delta * kn[j][d];
-            }
-            if (gdp_slot != nullptr && t < T - 1) {
-                float* dst = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + ((size_t) h * vdim + vi) * kdim;
-                for (int d = 0; d < kdim; ++d) dst[d] = S[d];
+                for (int d = 0; d < kdim; ++d) s_state[d][vi] += delta * kn[j][d];
             }
             float o = 0.f;
-            for (int d = 0; d < kdim; ++d) o += S[d] * qn[d];
+            for (int d = 0; d < kdim; ++d) o += s_state[d][vi] * qn[d];
             out[(size_t) t * out_stride + (size_t) h * vdim + vi] = o;
         }
         __syncthreads();
+        if (gdp_slot != nullptr && t < T - 1) {
+            float* base = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + (size_t) h * vdim * kdim;
+            for (int k = 0; k < vdim; ++k) {
+                if (tid < kdim) base[(size_t) k * kdim + tid] = s_state[tid][k];
+            }
+        }
+    }
+
+    for (int k = 0; k < vdim; ++k) {
+        if (tid < kdim) state[((size_t) h * vdim + k) * kdim + tid] = s_state[tid][k];
     }
 }
 
