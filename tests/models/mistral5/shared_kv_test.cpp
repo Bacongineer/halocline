@@ -6,6 +6,7 @@
 // that, the partial-tile and duplicate-position shapes, and the layout readback.
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -166,6 +167,84 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
                          got.size(), kAbsTolerance, kRelTolerance);
 }
 
+// Timing-only microbench (CONTRIBUTING item 2): prints mean/median us per call and achieved GB/s for the shipped
+// shared-KV tile path and the frozen per-head reference; it never adds a check or a failure.
+//
+// Bytes per call from the geometry (heads = 16, head_dim = 256; q/out fp32, K/V cache BF16):
+//   q_bytes   = heads * head_dim * 4
+//   out_bytes = heads * head_dim * 4
+//   K+V bytes = blocks * k * head_dim * 2 * 2
+//     Each block stages every selected row once for K and once for V (head_dim * 2 bytes per row, each pass).
+//     blocks = heads / kSparseTileG for the tile kernel (8 blocks), blocks = heads for the per-head reference (16).
+//   bytes = q_bytes + K+V bytes + out_bytes. The idx reads are address metadata and are not counted.
+// GB/s = bytes / (mean_us * 1e3). One CUDA event pair measures each call; event overhead is included in the sample.
+unsigned long long bench_bytes(int k, bool tile) {
+    const unsigned long long blocks =
+        static_cast<unsigned long long>(tile ? kHeads / halo::models::mistral5::kernels::kSparseTileG : kHeads);
+    const unsigned long long q_out = 2ull * kHeads * kDim * 4;
+    const unsigned long long kv = blocks * static_cast<unsigned long long>(k) * kDim * 2 * 2;
+    return q_out + kv;
+}
+
+void bench_one(Fixture& f, int k, const std::vector<int>& idx, bool tile, const char* label) {
+    constexpr int kWarmup = 10;
+    constexpr int kReps = 50;
+    const unsigned long long bytes = bench_bytes(k, tile);
+    if (cudaMemcpy(f.didx, idx.data(), static_cast<size_t>(k) * 4, cudaMemcpyHostToDevice) != cudaSuccess) {
+        std::printf("bench k=%d %s: skipped (idx upload failed)\n", k, label);
+        return;
+    }
+    const auto run = [&] {
+        if (tile) {
+            halo::models::mistral5::kernels::sparse_attn(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim, kScale, f.dout,
+                                                          nullptr);
+        } else {
+            halo::models::mistral5::kernels::sparse_attn_ref_for_test(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim,
+                                                                       kScale, f.dref, nullptr);
+        }
+    };
+    cudaEvent_t e0, e1;
+    if (cudaEventCreate(&e0) != cudaSuccess || cudaEventCreate(&e1) != cudaSuccess) {
+        std::printf("bench k=%d %s: skipped (event create failed)\n", k, label);
+        return;
+    }
+    for (int i = 0; i < kWarmup; ++i) run();
+    if (cudaDeviceSynchronize() != cudaSuccess) {
+        std::printf("bench k=%d %s: skipped (warmup failed)\n", k, label);
+        cudaEventDestroy(e0);
+        cudaEventDestroy(e1);
+        return;
+    }
+    std::vector<double> us;
+    us.reserve(kReps);
+    for (int i = 0; i < kReps; ++i) {
+        bool ok = cudaEventRecord(e0) == cudaSuccess;
+        if (ok) {
+            run();
+            ok = cudaEventRecord(e1) == cudaSuccess;
+        }
+        float ms = 0.f;
+        if (ok) ok = cudaEventSynchronize(e1) == cudaSuccess;
+        if (ok) ok = cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess;
+        if (!ok) {
+            std::printf("bench k=%d %s: skipped (event timing failed)\n", k, label);
+            cudaEventDestroy(e0);
+            cudaEventDestroy(e1);
+            return;
+        }
+        us.push_back(1e3 * static_cast<double>(ms));
+    }
+    cudaEventDestroy(e0);
+    cudaEventDestroy(e1);
+    std::sort(us.begin(), us.end());
+    double sum = 0.0;
+    for (const double v : us) sum += v;
+    const double mean = sum / kReps;
+    const double median = kReps % 2 ? us[kReps / 2] : 0.5 * (us[kReps / 2 - 1] + us[kReps / 2]);
+    std::printf("bench k=%d %-4s: mean %.2f us (%.2f GB/s), median %.2f us, %d reps after %d warmup, %llu B/call\n",
+                k, label, mean, static_cast<double>(bytes) / (mean * 1e3), median, kReps, kWarmup, bytes);
+}
+
 }  // namespace
 
 int main() {
@@ -214,6 +293,17 @@ int main() {
 
     // The launcher guard (heads odd, k = 0, k > 2048) aborts by design, so it is not exercised here; the
     // sweep above pins every geometry the engine produces.
+    // Timing-only microbench at representative decode/verify k; no failure on timing.
+    {
+        const int bench_ks[] = {1, 256, 2048};
+        std::vector<int> bidx(kMaxK);
+        for (const int k : bench_ks) {
+            for (int j = 0; j < k; ++j)
+                bidx[j] = static_cast<int>((static_cast<unsigned>(j) * 2654435761u) % npos);
+            bench_one(f, k, bidx, true, "tile");
+            bench_one(f, k, bidx, false, "ref");
+        }
+    }
     std::printf("max CPU-transcription drift across the fixture: abs %.3e, rel %.3e (tolerance abs %g, rel %g, floor %g)\n",
                 worst_abs, worst_rel, kAbsTolerance, kRelTolerance, kRelFloor);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
