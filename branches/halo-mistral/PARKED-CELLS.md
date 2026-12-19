@@ -1,6 +1,6 @@
 # Restore Mistral sparse cells when a conversation returns
 
-`halo-mistral` at `20d1888`. Target alternating conversations that otherwise repeat prefill. Start with text, BF16 KV and `--spec 0`. `--spec 0` sets `lreq.draft = false` (`src/program/generate/adapter.cpp:363`), so the first version expects no draft layer. Do not change cache defaults or introduce a new persistence format implicitly.
+`halo-mistral` at `20d1888`. Target alternating conversations that otherwise repeat prefill. Start with text, BF16 KV and `--spec 0`. `lreq.draft` requires `o.spec >= 2` (`src/program/generate/adapter.cpp:363`), so `--spec 0` and `--spec 1` both run with `lreq.draft = false`. The first version therefore expects no draft layer. Do not change cache defaults or introduce a new persistence format implicitly.
 
 ### First failing control
 
