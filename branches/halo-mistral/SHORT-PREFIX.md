@@ -107,20 +107,10 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
    `halocline-bench`, expert tier pinned to the same placement in both arms, short-prompt prefill and
    decode timed separately, the GPU power limit recorded from `nvidia-smi`, and the raw logs and command
    lines kept in `evals/<date>/m5-short-prefix/`. No speed claim exists until that directory does.
-5. SASS record (`sparse_attn_kernel` changed, so per-function hashes, not the whole object):
-
-   ```sh
-   cuobjdump -sass build/CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/ops.cu.o | python3 -c '
-import hashlib, re, sys
-fn, h = None, {}
-for line in sys.stdin:
-    m = re.search(r"Function : (\S+)", line)
-    if m: fn = m.group(1); h[fn] = hashlib.sha256()
-    elif fn: h[fn].update(line.encode())
-for fn, d in sorted(h.items()): print(fn, d.hexdigest())
-'
-   ```
-
-   Run it on the previous build and this one under the same nvcc, keep the outputs in `gates/`, and check
-   that only `sparse_attn_kernel`'s line changes. `cuobjdump` ships with the CUDA toolkit
-   (`/opt/cuda/bin/cuobjdump` on this host); verified against this tree's `ops.cu.o`.
+5. SASS record (CPU only, recorded in `gates/m5-short-prefix/`): per-object and per-function hashes from
+   `tools/halocline/sass_gate.py` over the nine `model_mistral5` CUDA objects, base 20d1888 (`buildbase`)
+   against head 4dd4b9b (`build132`), CUDA 13.5, sm_89, Release. `sass-object-compare.txt` reports
+   `8 identical, 1 differ, 0 gone, 0 new`: only `ops.cu.o` changes (`04a551c1bd95ef59 -> 5831f453d6748af5`).
+   `sass-compare.txt` reports `49 identical, 1 differ, 0 gone, 0 new`: only `sparse_attn_kernel` in
+   `ops.cu.o` changes (`59d880219aff21d2 -> 06292100bfc12dda`). The other eight objects hash the same as
+   at the base, so the header comment change reached no other object.
