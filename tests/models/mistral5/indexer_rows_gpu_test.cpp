@@ -1,12 +1,15 @@
 // tests/models/mistral5/indexer_rows_gpu_test.cpp - GPU parity of the multi-row indexer scorer against the shipped
 // single-row kernel: every valid score bit for bit, untouched space beyond each row's causal length, identical
-// top-k output through tie duplicates, and partial tiles. Run on the card: mistral5_indexer_rows_gpu_test.
+// top-k output through tie duplicates, and partial tiles. Prints an informational microbench line (us/call, GB/s)
+// for the tiled scorer at C = 8 rows against eight single-row calls at n = 4096 and n = 256.
+// Run on the card: mistral5_indexer_rows_gpu_test.
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -29,6 +32,44 @@ bool same_bits(float a, float b) {
 }
 constexpr float kSentinel = 12345.678f;
 constexpr int kStride = 1024;  // the scores_ row pitch the engine uses (max_ctx_)
+constexpr int kBenchRows = 8;
+constexpr int kBenchHeads = 4;
+constexpr int kBenchHeadDim = 128;
+constexpr float kIdxScale = 0.044194173824159216f;
+constexpr int kBenchWarmup = 20;
+constexpr int kBenchRounds = 7;
+constexpr int kBenchReps = 100;
+
+// Median per-call time in microseconds over kBenchRounds event-timed rounds of kBenchReps calls each, after
+// kBenchWarmup untimed calls. A failed CUDA event call records a failure and yields 0.
+template <typename F>
+double bench_us(F&& call) {
+    for (int i = 0; i < kBenchWarmup; ++i) call();
+    cudaEvent_t e0 = nullptr, e1 = nullptr;
+    if (cudaEventCreate(&e0) != cudaSuccess || cudaEventCreate(&e1) != cudaSuccess) {
+        check(false, "bench event create");
+        if (e0) cudaEventDestroy(e0);
+        if (e1) cudaEventDestroy(e1);
+        return 0.0;
+    }
+    std::vector<double> samples;
+    for (int round = 0; round < kBenchRounds; ++round) {
+        bool ok = cudaEventRecord(e0) == cudaSuccess;
+        for (int i = 0; i < kBenchReps && ok; ++i) call();
+        ok = ok && cudaEventRecord(e1) == cudaSuccess;
+        ok = ok && cudaEventSynchronize(e1) == cudaSuccess;
+        float ms = 0.f;
+        ok = ok && cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess;
+        check(ok, "bench event timing");
+        if (!ok) break;
+        samples.push_back((double) ms * 1000.0 / kBenchReps);
+    }
+    cudaEventDestroy(e0);
+    cudaEventDestroy(e1);
+    if (samples.empty()) return 0.0;
+    std::sort(samples.begin(), samples.end());
+    return samples[samples.size() / 2];
+}
 }  // namespace
 
 int main() {
@@ -138,6 +179,66 @@ int main() {
         check(ref_idx == rows_idx, "tie and extreme keys: identical ordered indices through the unchanged top-k");
         cudaFree(dq); cudaFree(dw); cudaFree(dref); cudaFree(drows); cudaFree(dk); cudaFree(dref_idx);
         cudaFree(drows_idx);
+    }
+
+    // Informational microbench of the tiled scorer: one indexer_scores_rows call at C = 8 rows against eight
+    // per-row indexer_scores calls on the same inputs. Geometry matches the engine: heads = 4, head_dim = 128,
+    // q row stride 512, weight row stride 4, row r's causal length n + r (n_inc = 1), scores row stride n_max.
+    // Bytes moved per call (key row = head_dim * 2 = 256 B BF16, q row = 512 * 4 B, weight row = 4 * 4 B,
+    // score = 4 B; positions = sum_{r=0..C-1} (n + r)):
+    //   rows call:        n_max * 256 + C * 512 * 4 + C * 4 * 4 + positions * 4
+    //   single row r:     (n + r) * 256 + 512 * 4 + 4 * 4 + (n + r) * 4
+    //   single-row x8:    positions * 256 + C * 512 * 4 + C * 4 * 4 + positions * 4
+    // The rows call reads each key once; the eight single calls each read their row's keys. GB/s uses 1e9 bytes.
+    // Buffers stay warm (same allocations every call, no L2 flush). Timing never fails the test; CUDA errors do.
+    std::printf("microbench: warm buffers, median of %d rounds x %d event-timed calls after %d warmup calls\n",
+                kBenchRounds, kBenchReps, kBenchWarmup);
+    for (int n : {4096, 256}) {
+        const int n_max = n + (kBenchRows - 1);
+        const int stride = n_max;
+        double positions = 0.0;
+        for (int r = 0; r < kBenchRows; ++r) positions += (double) (n + r);
+        std::vector<float> q((size_t) kBenchRows * kBenchHeads * kBenchHeadDim);
+        std::vector<float> w((size_t) kBenchRows * kBenchHeads);
+        std::vector<uint16_t> kc((size_t) n_max * kBenchHeadDim);
+        for (float& v : q) v = dist(rng);
+        for (float& v : w) v = dist(rng);
+        for (uint16_t& v : kc) v = halo::kernels::bf16_from_f32(dist(rng));
+        float *dq = nullptr, *dw = nullptr, *ds_rows = nullptr, *ds_single = nullptr;
+        uint16_t* dk = nullptr;
+        const size_t score_bytes = (size_t) kBenchRows * (size_t) stride * 4;
+        check(cudaMalloc((void**) &dq, q.size() * 4) == cudaSuccess, "bench malloc q");
+        check(cudaMalloc((void**) &dw, w.size() * 4) == cudaSuccess, "bench malloc w");
+        check(cudaMalloc((void**) &dk, kc.size() * 2) == cudaSuccess, "bench malloc kc");
+        check(cudaMalloc((void**) &ds_rows, score_bytes) == cudaSuccess, "bench malloc rows scores");
+        check(cudaMalloc((void**) &ds_single, score_bytes) == cudaSuccess, "bench malloc single scores");
+        check(cudaMemcpy(dq, q.data(), q.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "bench copy q");
+        check(cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "bench copy w");
+        check(cudaMemcpy(dk, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess, "bench copy kc");
+        const double rows_us = bench_us([&] {
+            indexer_scores_rows(dq, dw, kBenchHeads * kBenchHeadDim, kBenchHeads, kIdxScale, dk, n, 1, kBenchRows,
+                                kBenchHeads, kBenchHeadDim, ds_rows, stride, nullptr);
+        });
+        const double single_group_us = bench_us([&] {
+            for (int r = 0; r < kBenchRows; ++r)
+                indexer_scores(dq + (size_t) r * (kBenchHeads * kBenchHeadDim),
+                               dw + (size_t) r * kBenchHeads, kIdxScale, dk, n + r, kBenchHeads, kBenchHeadDim,
+                               ds_single + (size_t) r * stride, nullptr);
+        });
+        const double key_bytes = (double) kBenchHeadDim * 2.0;
+        const double q_bytes = (double) kBenchRows * (double) (kBenchHeads * kBenchHeadDim) * 4.0;
+        const double w_bytes = (double) kBenchRows * (double) kBenchHeads * 4.0;
+        const double score_out_bytes = positions * 4.0;
+        const double bytes_rows = (double) n_max * key_bytes + q_bytes + w_bytes + score_out_bytes;
+        const double bytes_single = positions * key_bytes + q_bytes + w_bytes + score_out_bytes;
+        const double rows_gbps = rows_us > 0.0 ? bytes_rows / (rows_us * 1e3) : 0.0;
+        const double single_us = single_group_us / kBenchRows;
+        const double single_gbps = single_group_us > 0.0 ? bytes_single / (single_group_us * 1e3) : 0.0;
+        const double speedup = rows_us > 0.0 ? single_group_us / rows_us : 0.0;
+        std::printf("microbench n=%d rows C=%d: %.2f us/call, %.1f GB/s; single-row x8: %.2f us/call, %.1f GB/s; "
+                    "speedup %.2fx\n",
+                    n, kBenchRows, rows_us, rows_gbps, single_us, single_gbps, speedup);
+        cudaFree(dq); cudaFree(dw); cudaFree(dk); cudaFree(ds_rows); cudaFree(ds_single);
     }
 
     std::printf("%s: %d failures\n", failures ? "FAIL" : "OK", failures);
