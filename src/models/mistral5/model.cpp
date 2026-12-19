@@ -65,6 +65,7 @@ constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
 constexpr int kMaxPrefillRows = 2048;  // largest automatic prefill block the 24 GB card can fit
 constexpr int kMaxPrefillRowsEnv = 4096;  // cap for HALO_MISTRAL_PREFILL_ROWS overrides
 constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
+constexpr int kMtpHistoryTile = 8;  // rows per batched MTP-history pass; the tile buffers below are sized to this
 constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
 constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
@@ -1061,10 +1062,13 @@ public:
                  A(4096, 4, mtp_attn_) && A(kH, 4, mtp_attn_out_) && A(kH, 4, mtp_res_) && A(kH, 4, mtp_routed_in_) &&
                  A(kH, 4, mtp_shared_) && A(kH, 4, mtp_routed_up_) && A(kH, 4, mtp_chain0_) && A(kH, 4, mtp_chain1_) &&
                  A(kH, 4, mtp_hid_out_) && A(kH, 4, mtp_final_pre_);
-            ok = ok && A(8, sizeof(int32_t), mtp_hist_tokens_) &&
-                 A((size_t) 8 * 2 * kH, 4, mtp_hist_cat_) && A((size_t) 8 * kH, 4, mtp_hist_x_) &&
-                 A((size_t) 8 * kH, 4, mtp_hist_normed_) && A(8 * 256, 4, mtp_hist_k_) && A(8 * 256, 4, mtp_hist_v_) &&
-                 A((size_t) 8 * kIdxDim, 4, mtp_hist_ikraw_) && A((size_t) 8 * kIdxDim, 4, mtp_hist_ik_);
+            ok = ok && A(kMtpHistoryTile, sizeof(int32_t), mtp_hist_tokens_) &&
+                 A((size_t) kMtpHistoryTile * 2 * kH, 4, mtp_hist_cat_) &&
+                 A((size_t) kMtpHistoryTile * kH, 4, mtp_hist_x_) &&
+                 A((size_t) kMtpHistoryTile * kH, 4, mtp_hist_normed_) &&
+                 A(kMtpHistoryTile * 256, 4, mtp_hist_k_) && A(kMtpHistoryTile * 256, 4, mtp_hist_v_) &&
+                 A((size_t) kMtpHistoryTile * kIdxDim, 4, mtp_hist_ikraw_) &&
+                 A((size_t) kMtpHistoryTile * kIdxDim, 4, mtp_hist_ik_);
             ok = ok && A(kH, 4, mtp_idx_qin_) && A(512, 4, mtp_idx_q_) && A(128, 4, mtp_idx_kraw_) &&
                  A(128, 4, mtp_idx_k_) && A(4, 4, mtp_idx_w_);
             ok = ok && A(4096, 4, mtp_a_) && A(4096, 4, mtp_b_) && A(kMoeLatent, 4, mtp_latent_in_) &&
@@ -1799,8 +1803,7 @@ private:
         const MtpW& d = m.mtp;
         if (kv_fp8_) return false;
         if (!mtp_weights_are_bf16()) return false;
-        const int max_rows = prefill_rows_ < 8 ? prefill_rows_ : 8;  // the tile buffers are sized to one prefill
-        constexpr int kTile = 8;
+        constexpr int kTile = kMtpHistoryTile;  // the tile buffers are sized to it, and prefill_rows_ is at least 8
         const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
         if (tail_pending && !mtp_history_row(tokens[0], tail_, pos - 1)) return false;
         const int32_t* tok = tokens + 1;  // row t records the history row of token t + 1 (the existing order)
