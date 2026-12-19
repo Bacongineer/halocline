@@ -1,7 +1,8 @@
 // tests/models/mistral5/mtp_history_rows_parity_test.cpp - the batched MTP history row kernels against the per-row
 // kernels they replace and a double CPU reference (branches/halo-mistral/MTP-HISTORY.md, CONTRIBUTING item 1).
 // Covers a single-row tile, an uneven last tile and a continuation, and checks that a row's value does not depend
-// on its position in the tile. GPU only; exits 77 without a card.
+// on its position in the tile. Then prints a microbench line per rows kernel (us/call, GB/s over the bytes moved) and
+// the per-row path over the same rows. GPU only; exits 77 without a card.
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/models/mistral5/kernels.hpp"
 
@@ -268,6 +269,162 @@ void store_case(std::mt19937& rng) {
     }
 }
 
+// Microbench: time each rows kernel on a tile against the per-row kernels over the same rows. Bytes moved per call
+// (GB/s = bytes / us / 1e3):
+//   rmsnorm_rows:         2 * rows * n * 4 + n * 2             (x read, out written, w BF16 read)
+//   layernorm_rows:       2 * rows * n * 4 + 2 * n * 2         (x read, out written, w and b BF16 read)
+//   embed_rmsnorm2_rows:  rows * H * 2 + rows * H * 4 + 2 * H * 2 + rows * 2 * H * 4
+//                         (table row BF16 read, hidden read, w_e and w_h BF16 read, cat written)
+//   store_sparse_kv_rows: rows * hd * (4 + 4 + 2 + 2)          (k and v read, kc and vc BF16 written)
+//   store_indexer_k_rows: rows * hd * (4 + 2)                  (k read, kc BF16 written)
+// The per-row path runs the replaced per-row kernel once per row, so its time covers the same rows as one tile call.
+constexpr int kBenchWarm = 20;
+constexpr int kBenchReps = 500;
+
+template <typename F>
+double time_us(F&& fn) {
+    for (int i = 0; i < kBenchWarm; ++i) fn();
+    cudaEvent_t e0 = nullptr, e1 = nullptr;
+    ck(cudaEventCreate(&e0), "bench event create");
+    ck(cudaEventCreate(&e1), "bench event create");
+    ck(cudaEventRecord(e0), "bench event record");
+    for (int i = 0; i < kBenchReps; ++i) fn();
+    ck(cudaEventRecord(e1), "bench event record");
+    ck(cudaEventSynchronize(e1), "bench event sync");
+    float ms = 0.f;
+    ck(cudaEventElapsedTime(&ms, e0, e1), "bench elapsed");
+    cudaEventDestroy(e0);
+    cudaEventDestroy(e1);
+    return (double) ms * 1000.0 / kBenchReps;
+}
+
+void report(const char* name, double tile_us, double bytes, double per_row_us) {
+    std::printf("microbench %s: %.2f us/call, %.1f GB/s; per-row path: %.2f us/call\n", name, tile_us,
+                bytes / tile_us / 1e3, per_row_us);
+}
+
+void microbench() {
+    std::printf("microbench: mean of %d calls after %d warmup launches, CUDA events\n", kBenchReps, kBenchWarm);
+    // rmsnorm_rows at kH = 3072, kRows = 8 (rmsnorm_case geometry).
+    {
+        std::vector<float> x((size_t) kRows * kH, 0.5f);
+        std::vector<uint16_t> w(kH, 0x3f80);
+        float *dx = nullptr, *dout = nullptr, *dper = nullptr;
+        uint16_t* dw = nullptr;
+        ck(cudaMalloc(&dx, x.size() * 4), "mb rms x");
+        ck(cudaMalloc(&dw, w.size() * 2), "mb rms w");
+        ck(cudaMalloc(&dout, x.size() * 4), "mb rms out");
+        ck(cudaMalloc(&dper, x.size() * 4), "mb rms per");
+        ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "mb rms c x");
+        ck(cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice), "mb rms c w");
+        const double tile_us = time_us([&] { rmsnorm_rows(dx, dw, kH, kRows, kEps, dout, nullptr); });
+        const double per_us = time_us([&] {
+            for (int r = 0; r < kRows; ++r)
+                rmsnorm_vec(dx + (size_t) r * kH, dw, kH, kEps, dper + (size_t) r * kH, nullptr);
+        });
+        report("rmsnorm_rows", tile_us, 2.0 * kRows * kH * 4 + (double) kH * 2, per_us);
+        cudaFree(dx); cudaFree(dw); cudaFree(dout); cudaFree(dper);
+    }
+    // layernorm_rows at n = 128, kRows = 8 (layernorm_case geometry).
+    {
+        const int n = 128;
+        std::vector<float> x((size_t) kRows * n, 0.5f);
+        std::vector<uint16_t> w(n, 0x3f80), b(n, 0x0000);
+        float *dx = nullptr, *dout = nullptr, *dper = nullptr;
+        uint16_t *dw = nullptr, *db = nullptr;
+        ck(cudaMalloc(&dx, x.size() * 4), "mb ln x");
+        ck(cudaMalloc(&dw, w.size() * 2), "mb ln w");
+        ck(cudaMalloc(&db, b.size() * 2), "mb ln b");
+        ck(cudaMalloc(&dout, x.size() * 4), "mb ln out");
+        ck(cudaMalloc(&dper, x.size() * 4), "mb ln per");
+        ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "mb ln c x");
+        ck(cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice), "mb ln c w");
+        ck(cudaMemcpy(db, b.data(), b.size() * 2, cudaMemcpyHostToDevice), "mb ln c b");
+        const double tile_us = time_us([&] { layernorm_rows(dx, dw, db, n, kRows, kEps, dout, nullptr); });
+        const double per_us = time_us([&] {
+            for (int r = 0; r < kRows; ++r)
+                layernorm_vec(dx + (size_t) r * n, dw, db, n, kEps, dper + (size_t) r * n, nullptr);
+        });
+        report("layernorm_rows", tile_us, 2.0 * kRows * n * 4 + 2.0 * n * 2, per_us);
+        cudaFree(dx); cudaFree(dw); cudaFree(db); cudaFree(dout); cudaFree(dper);
+    }
+    // embed_rmsnorm2_rows at kH = 3072, kRows = 8, vocab 16 (embed_case geometry).
+    {
+        const int vocab = 16;
+        std::vector<uint16_t> table((size_t) vocab * kH, 0x3f80), w_e(kH, 0x3f80), w_h(kH, 0x3f80);
+        std::vector<int32_t> tok(kRows);
+        for (int r = 0; r < kRows; ++r) tok[(size_t) r] = r % vocab;
+        std::vector<float> hid((size_t) kRows * kH, 0.5f);
+        uint16_t *dtable = nullptr, *dwe = nullptr, *dwh = nullptr;
+        int32_t* dtok = nullptr;
+        float *dhid = nullptr, *dcat = nullptr, *dper = nullptr, *dtmp = nullptr;
+        ck(cudaMalloc(&dtable, table.size() * 2), "mb e table");
+        ck(cudaMalloc(&dwe, w_e.size() * 2), "mb e we");
+        ck(cudaMalloc(&dwh, w_h.size() * 2), "mb e wh");
+        ck(cudaMalloc(&dtok, tok.size() * 4), "mb e tok");
+        ck(cudaMalloc(&dhid, hid.size() * 4), "mb e hid");
+        ck(cudaMalloc(&dcat, (size_t) kRows * 2 * kH * 4), "mb e cat");
+        ck(cudaMalloc(&dper, (size_t) kRows * 2 * kH * 4), "mb e per");
+        ck(cudaMalloc(&dtmp, (size_t) kH * 4), "mb e tmp");
+        ck(cudaMemcpy(dtable, table.data(), table.size() * 2, cudaMemcpyHostToDevice), "mb e c table");
+        ck(cudaMemcpy(dwe, w_e.data(), w_e.size() * 2, cudaMemcpyHostToDevice), "mb e c we");
+        ck(cudaMemcpy(dwh, w_h.data(), w_h.size() * 2, cudaMemcpyHostToDevice), "mb e c wh");
+        ck(cudaMemcpy(dtok, tok.data(), tok.size() * 4, cudaMemcpyHostToDevice), "mb e c tok");
+        ck(cudaMemcpy(dhid, hid.data(), hid.size() * 4, cudaMemcpyHostToDevice), "mb e c hid");
+        const double tile_us =
+            time_us([&] { embed_rmsnorm2_rows(dtable, dtok, dhid, kH, kRows, kEps, dwe, dwh, dcat, nullptr); });
+        const double per_us = time_us([&] {
+            for (int r = 0; r < kRows; ++r) {
+                embed_row(dtable, tok[(size_t) r], kH, dtmp, nullptr);
+                rmsnorm_vec(dtmp, dwe, kH, kEps, dper + (size_t) r * 2 * kH, nullptr);
+                rmsnorm_vec(dhid + (size_t) r * kH, dwh, kH, kEps, dper + (size_t) r * 2 * kH + kH, nullptr);
+            }
+        });
+        const double bytes = (double) kRows * kH * 2 + (double) kRows * kH * 4 + 2.0 * kH * 2 +
+                             (double) kRows * 2 * kH * 4;
+        report("embed_rmsnorm2_rows", tile_us, bytes, per_us);
+        cudaFree(dtable); cudaFree(dwe); cudaFree(dwh); cudaFree(dtok);
+        cudaFree(dhid); cudaFree(dcat); cudaFree(dper); cudaFree(dtmp);
+    }
+    // store_sparse_kv_rows at hd = 256, kRows = 8, p0 = 3, max_ctx 32 (store_case geometry).
+    {
+        const int hd = 256, max_ctx = 32;
+        std::vector<float> k((size_t) kRows * hd, 0.5f), v((size_t) kRows * hd, 0.5f);
+        float *dk = nullptr, *dv = nullptr;
+        uint16_t *dkc = nullptr, *dvc = nullptr;
+        ck(cudaMalloc(&dk, k.size() * 4), "mb sk k");
+        ck(cudaMalloc(&dv, v.size() * 4), "mb sk v");
+        ck(cudaMalloc(&dkc, (size_t) max_ctx * hd * 2), "mb sk kc");
+        ck(cudaMalloc(&dvc, (size_t) max_ctx * hd * 2), "mb sk vc");
+        ck(cudaMemcpy(dk, k.data(), k.size() * 4, cudaMemcpyHostToDevice), "mb sk c k");
+        ck(cudaMemcpy(dv, v.data(), v.size() * 4, cudaMemcpyHostToDevice), "mb sk c v");
+        const double tile_us = time_us([&] { store_sparse_kv_rows(dkc, dvc, 3, dk, dv, hd, kRows, nullptr); });
+        const double per_us = time_us([&] {
+            for (int r = 0; r < kRows; ++r)
+                store_sparse_kv(dkc, dvc, 3 + r, dk + (size_t) r * hd, dv + (size_t) r * hd, hd, nullptr);
+        });
+        report("store_sparse_kv_rows", tile_us, (double) kRows * hd * (4 + 4 + 2 + 2), per_us);
+        cudaFree(dk); cudaFree(dv); cudaFree(dkc); cudaFree(dvc);
+    }
+    // store_indexer_k_rows at hd = 128, kRows = 8, p0 = 2, max_ctx 32 (store_case geometry).
+    {
+        const int hd = 128, max_ctx = 32;
+        std::vector<float> k((size_t) kRows * hd, 0.5f);
+        float* dk = nullptr;
+        uint16_t* dkc = nullptr;
+        ck(cudaMalloc(&dk, k.size() * 4), "mb ik k");
+        ck(cudaMalloc(&dkc, (size_t) max_ctx * hd * 2), "mb ik kc");
+        ck(cudaMemcpy(dk, k.data(), k.size() * 4, cudaMemcpyHostToDevice), "mb ik c k");
+        const double tile_us = time_us([&] { store_indexer_k_rows(dkc, 2, dk, hd, kRows, nullptr); });
+        const double per_us = time_us([&] {
+            for (int r = 0; r < kRows; ++r)
+                store_indexer_k(dkc, 2 + r, dk + (size_t) r * hd, hd, nullptr);
+        });
+        report("store_indexer_k_rows", tile_us, (double) kRows * hd * (4 + 2), per_us);
+        cudaFree(dk); cudaFree(dkc);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -284,6 +441,7 @@ int main() {
     std::printf("mtp history rows: rows vs per-row kernels bitwise; vs CPU double: max abs %.3e, max rel %.3e\n",
                 err_abs, err_rel);
     check(err_abs < 1e-4 && err_rel < 1e-4, "the kernels match the double CPU reference");
+    microbench();
     if (failures == 0) std::printf("mtp_history_rows_parity_test: ok\n");
     return failures == 0 ? 0 : 1;
 }
