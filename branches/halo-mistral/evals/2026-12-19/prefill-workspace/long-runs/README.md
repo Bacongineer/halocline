@@ -102,5 +102,25 @@ Pending; this table is filled by `run_long_runs.py` from `summary.json`.
 <!-- results:start -->
 | Scenario | Run | Arm | Status | PP chunks | Prompt tokens | Prompt ms | Prefill tok/s | TTFT s | Note |
 |---|---|---|---|---:|---:|---:|---:|---:|---|
-| all | - | - | pending | - | - | - | - | - | - |
+| long64k | long64k-REF1 | REF | ok | 17 | 66617 | 36077 | 1846.5 | 36.31 |  |
+| long64k | long64k-NEW1 | NEW | ok | 17 | 66617 | 33163 | 2008.8 | 33.32 |  |
+| kv_stream | kv_stream-REF1 | REF | ok | 17 | 66617 | 48975 | 1360.2 | 49.09 |  |
+| kv_stream | kv_stream-NEW1 | NEW | ok | 17 | 66617 | 44216 | 1506.6 | 44.32 |  |
+| cpu_spill | cpu_spill-REF1 | REF | ok | 17 | 66617 | 105752 | 629.9 | 105.82 |  |
+| cpu_spill | cpu_spill-NEW1 | NEW | ok | 17 | 66617 | 90259 | 738.1 | 90.33 |  |
+| abba262k | abba262k-REF1 | REF | ok | 6 | 66617 | 25450 | 2617.6 | 25.56 |  |
+| abba262k | abba262k-NEW1 | NEW | ok | 5 | 66617 | 26018 | 2560.4 | 26.19 |  |
+| abba262k | abba262k-NEW2 | NEW | ok | 5 | 66617 | 25434 | 2619.2 | 25.63 |  |
+| abba262k | abba262k-REF2 | REF | ok | 6 | 66617 | 27799 | 2396.4 | 27.95 |  |
+
+| Comparison | Status | Tokens equal | max abs dlogp | PP chunks (ref/new) | Notes |
+|---|---|---|---:|---|---|
+| long64k | FAIL | True | 0.33 | 17/17 |  |
+| kv_stream | FAIL | True | 0.4 | 17/17 |  |
+| cpu_spill | PASS | True | 0 | 17/17 |  |
+| abba262k REF1_vs_NEW1 | FAIL | True | 0.4 | 6/5 | first diff: {"step": 2, "kind": "alt_ids", "ref": [369, 10551, 5435, 7701, 5529], "new": [369, 10551, 7701, 5435, 18126]}; chunk sizes differ |
+| abba262k REF1_vs_REF2 | PASS | True | 0 | 6/6 |  |
+| abba262k NEW1_vs_NEW2 | PASS | True | 0 | 5/5 |  |
+
+ABBA timing (ok runs): {"NEW": {"n": 2, "prefill_tok_s_mean": 2589.7853565985492, "prompt_ms_max": 26018.5, "prompt_ms_mean": 25726.3, "prompt_ms_min": 25434.1, "ttft_s_mean": 25.913845172006404}, "REF": {"n": 2, "prefill_tok_s_mean": 2506.9638874146626, "prompt_ms_max": 27799.2, "prompt_ms_mean": 26624.6, "prompt_ms_min": 25450.0, "ttft_s_mean": 26.756659737497102}, "runs": [{"arm": "REF", "pp_chunks": 6, "prefill_tok_s": 2617.563850687623, "prompt_ms": 25450.0, "run": "abba262k-REF1", "ttft_s": 25.56056236999575, "wall_s": 28.8875699719938}, {"arm": "NEW", "pp_chunks": 5, "prefill_tok_s": 2560.3705056017834, "prompt_ms": 26018.5, "run": "abba262k-NEW1", "ttft_s": 26.19492830100353, "wall_s": 29.079429949008045}, {"arm": "NEW", "pp_chunks": 5, "prefill_tok_s": 2619.200207595315, "prompt_ms": 25434.1, "run": "abba262k-NEW2", "ttft_s": 25.63276204300928, "wall_s": 28.640125682999496}, {"arm": "REF", "pp_chunks": 6, "prefill_tok_s": 2396.3639241417022, "prompt_ms": 27799.2, "run": "abba262k-REF2", "ttft_s": 27.952757104998454, "wall_s": 30.948346564997337}]}
 <!-- results:end -->
