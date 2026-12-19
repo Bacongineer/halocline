@@ -48,7 +48,7 @@ Run it before any kernel change. It must pass there, because today's kernel defi
 ## Build and test
 
 ```
-cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5
+cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5 -DBUILD_TESTING=ON
 ninja -C build-89
 ctest --test-dir build-89 -R '^mistral5_indexer_test$' --output-on-failure
 ctest --test-dir build-89 -R '^mistral5_indexer_select_test$' --output-on-failure
