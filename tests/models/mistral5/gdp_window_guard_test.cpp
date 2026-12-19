@@ -50,6 +50,11 @@ int main(int argc, char** argv) {
                               {"geom", "unsupported geometry"},
                               {"slot", "missing slot buffer"}};
     int failures = 0;
+    if (conv4_window_section_offset(3072) != 0 || conv4_window_section_offset(9216) != 3 * 3072 ||
+        conv4_window_section_offset(4608) != 3 * 3072 + 3 * 9216 || conv4_window_section_offset(4096) != -1) {
+        std::printf("conv4_window_section_offset: wrong section map\n");
+        ++failures;
+    }
     for (const auto& e : expects) {
         std::string cmd = std::string(argv[0]) + " --child " + e.mode + " 2>&1";
         FILE* p = popen(cmd.c_str(), "r");

@@ -431,7 +431,7 @@ void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, fl
 // Slot write guard: slot_stride > 0 and t < T-1. Slot 0 is never touched; row T-1's triple stays the live hist.
 __global__ void conv4_window_kernel(const float* __restrict__ raw, float* __restrict__ hist, const uint16_t* __restrict__ w,
                                     int C, float* __restrict__ out, float* __restrict__ conv_slot, size_t slot_stride,
-                                    int layer_base, int T) {
+                                    size_t layer_base, int T) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
     if (i >= C) return;
     float x1 = hist[1 * C + i], x2 = hist[2 * C + i];
@@ -444,7 +444,7 @@ __global__ void conv4_window_kernel(const float* __restrict__ raw, float* __rest
                           bf_to_f(w[i * 4 + 3]) * x3;
         out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
         if (slot_stride > 0 && t < T - 1) {   // the post-row triple, oldest first: the live hist right now
-            float* dst = conv_slot + (size_t) (t + 1) * slot_stride + layer_base + i;
+            float* dst = conv_slot + (size_t) (t + 1) * slot_stride + layer_base + (size_t) i;
             dst[0 * C] = hist[0 * C + i];
             dst[1 * C] = hist[1 * C + i];
             dst[2 * C] = hist[2 * C + i];
@@ -460,7 +460,8 @@ void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, in
         halo::log::error("halo mistral5", "conv4_window: bad rows T=%d", T);
         std::abort();
     }
-    if (C != 3072 && C != 9216 && C != 4608) {
+    const int section = conv4_window_section_offset(C);
+    if (section < 0) {
         halo::log::error("halo mistral5", "conv4_window: unsupported C=%d", C);
         std::abort();
     }
@@ -473,13 +474,14 @@ void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, in
         std::abort();
     }
     const int threads = 256, blocks = (C + threads - 1) / threads;
+    const size_t layer_base = (size_t) gdp_index * 3 * (3072 + 9216 + 4608) + (size_t) section;
     conv4_window_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, conv_slot, slot_stride,
-                                                                       gdp_index * 3 * C, T);
+                                                                       layer_base, T);
     check("conv4_silu_window");
 }
 
 // The same recurrence as gdp_kernel for a window of T rows: one block per head, thread tid owning state row
-// (h, tid) in its registers across every row. The row terms (qscale, kn, gsh, betash) are recomputed per row,
+// (h, tid) in place across every row. The row terms (qscale, kn, gsh, betash) are recomputed per row,
 // never hoisted. After row t (t < T-1) the thread's state row is stored into gdp slot t+1; the live state keeps
 // the post-row-T-1 values. Shared reductions stay inside the row loop so every thread reaches them the same
 // number of times.
@@ -632,8 +634,7 @@ __global__ void rmsnorm_gated_window_kernel(const float* __restrict__ x, const f
     }
     __syncthreads();
     if (th < gs) {
-        const int i = (int) base + th;
-        out[(size_t) t * out_stride + (size_t) g * gs + th] = xv * red[0] * bf_to_f(w[i]);
+        out[(size_t) t * out_stride + (size_t) g * gs + th] = xv * red[0] * bf_to_f(w[(size_t) g * gs + th]);
     }
 }
 

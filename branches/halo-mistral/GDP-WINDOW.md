@@ -1,8 +1,8 @@
 # GDP window kernels for 2..4 row verification
 
-Design only. No code changed by this file. Base: `halo-mistral` at `20d1888`. This plan is
-design input for an upstream Mistral 5 (`mistral5`) pull request. A junior implementer works one commit at a
-time. Read the file named at each owner before you edit it.
+Implementation and design notes for the upstream Mistral 5 (`mistral5`) pull request. Base:
+`halo-mistral` at `20d1888`. The branch implements these kernels; the 2026-12-19 follow-up fixes the
+section offsets and the shared weight indexing the earlier revision stated wrongly.
 
 ## 1. Objective
 
@@ -17,7 +17,7 @@ per-token chain.
 
 1. One window convolution launch. It writes each intermediate row's conv history triple into that row's slot.
    It writes each row's conv result to the row scratch, as today.
-2. One GDP recurrence launch. It advances the state in registers and writes each intermediate post-row state
+2. One GDP recurrence launch. It advances the state in place and writes each intermediate post-row state
    into that row's slot.
 3. One gated RMSNorm launch. It normalizes all `T` rows in one launch.
 
@@ -127,7 +127,9 @@ for t in 0..T-1:
   reads another thread's tap. That is why the shift needs no barrier.
 - The shift happens after the dot product and before the next row. This matches the per-token sequence exactly.
 - Row `T-1` needs no slot write. Its triple is already the live `hist`.
-- `layer_base` is `gdp_index * 3 * kConvCh`. The kernel adds it. The caller passes the section base.
+- `layer_base` is `gdp_index * 3 * kConvCh + section_offset`, where the offset is `0` for q (`C = 3072`),
+  `3 * 3072` for k (`C = 9216`) and `3 * 3072 + 3 * 9216` for v (`C = 4608`). `conv4_window_section_offset`
+  holds that map. The kernel adds `layer_base` to the slot destination.
 - The kernel writes `out` for every row, slot path or not. `out` is `qconv_`, `kconv_` or `vconv_`. The
   recurrence reads it. Keep the row stride `C`.
 - `slot_stride > 0` selects the slot writes. `slot_stride == 0` means "write no slot". A stateful window
@@ -175,7 +177,8 @@ if tid < vdim:
 
 - Recompute `qscale`, `kn`, `gsh` and `betash` inside the row loop. They depend on the row. Do not hoist.
 - `a_log[h]` and `dt_bias[h]` are constant across rows. Read them per row anyway. Same expression, same result.
-- Keep `S` in the same registers across rows. Thread `tid` owns state row `(h, vi)` for the whole window.
+- Thread `tid` owns state row `(h, vi)` for the whole window and reads and writes it in place, in the same
+  order as the per-row kernel.
 - Slot writes happen after the last update of row `t` and before the output dot. Row `T-1` is the exception.
   Row `T-1` writes nothing. The live `state` keeps its post-row value.
 - Slot write guard: only `gdp_slot != nullptr` and `t < T-1`. Slot `0` is never touched. A stateful window
@@ -202,8 +205,9 @@ Kernel `rmsnorm_gated_window_kernel`. The per-row `rmsnorm_gated_groups` launche
 so `24 * 4 = 96` blocks of 64 threads for a 4-row window. Decode
 `t = blockIdx.x / groups`, `g = blockIdx.x % groups`.
 
-- Pointers use the row stride: `x + t*row_stride + g*group_size`, same for `gate`, `w` and `out`. In the model
-  all three strides are `1536` (`gdp_raw_`, `gdp_gate_`, `gdp_gated_`).
+- Pointers use the row stride: `x + t*row_stride + g*group_size`, same for `gate` and `out`. The shared
+  weight `w` has no row stride: it is indexed `g*group_size + thread`. In the model the row strides are
+  `1536` (`gdp_raw_`, `gdp_gate_`, `gdp_gated_`).
 - Arithmetic order stays identical to the single-row kernel. Same `silu`, same `warp_sum`, same `rsqrtf`, same
   `eps`.
 - Output goes to `out + t*out_stride + g*group_size`. Use `out_stride = 1536` in the model.
