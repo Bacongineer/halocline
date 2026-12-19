@@ -88,15 +88,17 @@ static Region take_region(Alloc& o, uint64_t qsa, uint64_t other, const core::Se
     b.used = qsa;
     stage = {};
     const int64_t cells = take_stage(b, ss, s, stage, ok, prefix_cells);
-    auto* base = o.take<uint8_t>(std::max(b.used, other), ok);
+    const uint64_t scratch = std::max(qsa, other);
+    const uint64_t stage_bytes = b.used - qsa;
+    auto* base = o.take<uint8_t>(scratch + stage_bytes, ok);
     if (base && cells) {
         b.count_only = false;
         b.base = base;
-        b.cap = b.used;
+        b.cap = qsa + stage_bytes;
         b.used = qsa;
         take_stage(b, ss, s, stage, ok, prefix_cells);
     }
-    return {base, std::max(qsa, other), cells};
+    return {base, scratch, cells};
 }
 
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table) {
