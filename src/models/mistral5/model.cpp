@@ -1956,7 +1956,7 @@ private:
         // Eager capture: every GDP layer graph is captured on the first eligible decode call before any
         // kernel of this call runs, so a capture failure leaves session state untouched and the row runs
         // direct. disable_graphs has already destroyed any execs stored in this pre-pass and poisoned graphs.
-        if (graph_eligible) {
+        if (graph_eligible && graphs_.empty()) {
             for (const LayerW& b : m.layers) {
                 if (b.mixer_kind != 0) continue;
                 if (!capture_gdp_graph(b, 1)) break;
