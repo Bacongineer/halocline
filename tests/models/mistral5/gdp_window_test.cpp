@@ -406,6 +406,169 @@ bool run_abort_mode(const char* mode) {
     return false;
 }
 
+// ---- microbench: print only, never increments failures
+// CUDA events with the warmup and repetitions stated in the printed header. Every stage runs over the test
+// geometry (T = 4, heads = 24, kdim = 128, vdim = 64, house = 3, one layer, slot stride = one layer).
+constexpr int kMicroWarmup = 10;
+constexpr int kMicroReps = 200;
+
+template <typename T>
+struct MicroDev {
+    T* p = nullptr;
+
+    explicit MicroDev(size_t n) {
+        if (cudaMalloc((void**) &p, n * sizeof(T)) != cudaSuccess) p = nullptr;
+    }
+    ~MicroDev() {
+        if (p != nullptr) cudaFree(p);
+    }
+    MicroDev(const MicroDev&) = delete;
+    MicroDev& operator=(const MicroDev&) = delete;
+};
+
+template <typename T>
+bool micro_upload(T* dst, const std::vector<T>& src) {
+    return cudaMemcpy(dst, src.data(), src.size() * sizeof(T), cudaMemcpyHostToDevice) == cudaSuccess;
+}
+
+template <typename F>
+bool micro_time(F&& fn, double& us) {
+    cudaEvent_t e0 = nullptr, e1 = nullptr;
+    if (cudaEventCreate(&e0) != cudaSuccess) return false;
+    if (cudaEventCreate(&e1) != cudaSuccess) {
+        cudaEventDestroy(e0);
+        return false;
+    }
+    bool ok = true;
+    for (int i = 0; i < kMicroWarmup && ok; ++i) fn();
+    if (ok) ok = cudaDeviceSynchronize() == cudaSuccess;
+    if (ok) ok = cudaEventRecord(e0) == cudaSuccess;
+    for (int i = 0; i < kMicroReps && ok; ++i) fn();
+    if (ok) ok = cudaEventRecord(e1) == cudaSuccess;
+    if (ok) ok = cudaEventSynchronize(e1) == cudaSuccess;
+    float ms = 0.f;
+    if (ok) ok = cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess;
+    cudaEventDestroy(e0);
+    cudaEventDestroy(e1);
+    if (!ok) return false;
+    us = (double) ms * 1000.0 / (double) kMicroReps;
+    return true;
+}
+
+void run_microbench() {
+    // Bytes moved formulas (T rows, one layer, FP32 activations 4 B, BF16 weights 2 B; inputs read once,
+    // outputs written once):
+    //   conv (q, k, v; three launches per window stage): for each C in {kQCh, kKCh, kVCh},
+    //     raw 4*T*C + hist in 12*C + weights 8*C + out 4*T*C + hist out 12*C + conv slots 12*(T-1)*C
+    //     = (20*T + 20) * C; summed over the three sections it is (20*T + 20) * (kQCh + kKCh + kVCh).
+    //   GDP recurrence:
+    //     q 4*T*kQCh + k 4*T*kKCh + v 4*T*kVCh + decay 4*T*kHeads + beta 4*T*kHeads*kHouse
+    //     + out 4*T*kOutStride + a_log/dt_bias 4*kHeads + state read/write 8*kGdpLayer
+    //     + gdp slots 4*(T-1)*kGdpLayer
+    //     = 4*T*(kQCh + kKCh + kVCh + kHeads + kHeads*kHouse + kOutStride)
+    //       + 4*kHeads + 4*(T+1)*kGdpLayer.
+    //   gated RMSNorm: x 4*T*kOutStride + gate 4*T*kOutStride + out 4*T*kOutStride + weight 2*kOutStride
+    //     = 4*T*3*kOutStride + 2*kOutStride.
+    // Dominant recurrence arithmetic (context; the printed rate is the byte GB/s above):
+    //   T * kHeads * kVdim * kKdim * (3 + 4*kHouse) FLOPs = 15 per state element at house = 3
+    //   (1 decay multiply, 3 x (2-FLOP dot + 2-FLOP rank-1 update), 2-FLOP output dot).
+    // per-token is the T-row stage through the per-token wrappers (conv: 3*T calls, gdp: T, gated: T),
+    // reported as us per stage call so it compares with one window stage call (conv: 3 window launches).
+    MicroDev<uint16_t> qw((size_t) kQCh * 4), kw((size_t) kKCh * 4), vw((size_t) kVCh * 4);
+    MicroDev<uint16_t> a_log(kHeads), dt_bias(kHeads), onorm(kOutStride);
+    MicroDev<float> qraw((size_t) kMaxT * kQCh), kraw((size_t) kMaxT * kKCh), vraw((size_t) kMaxT * kVCh);
+    MicroDev<float> hist(kConvLayer), qconv((size_t) kMaxT * kQCh), kconv((size_t) kMaxT * kKCh),
+        vconv((size_t) kMaxT * kVCh);
+    MicroDev<float> decay((size_t) kMaxT * kHeads), beta((size_t) kMaxT * kHeads * kHouse);
+    MicroDev<float> state(kGdpLayer), gdp_out((size_t) kMaxT * kOutStride), gate((size_t) kMaxT * kOutStride);
+    MicroDev<float> gated((size_t) kMaxT * kOutStride);
+    MicroDev<float> conv_slot((size_t) kMaxT * kConvLayer), gdp_slot((size_t) kMaxT * kGdpLayer);
+
+    bool ok = qw.p && kw.p && vw.p && a_log.p && dt_bias.p && onorm.p && qraw.p && kraw.p && vraw.p && hist.p &&
+              qconv.p && kconv.p && vconv.p && decay.p && beta.p && state.p && gdp_out.p && gate.p && gated.p &&
+              conv_slot.p && gdp_slot.p;
+    if (ok) {
+        const uint16_t wv = halo::kernels::bf16_from_f32(1.0f);
+        auto up_w = [&](uint16_t* dst, size_t n) { return micro_upload(dst, std::vector<uint16_t>(n, wv)); };
+        auto up_f = [&](float* dst, size_t n, float v) { return micro_upload(dst, std::vector<float>(n, v)); };
+        ok = up_w(qw.p, (size_t) kQCh * 4) && up_w(kw.p, (size_t) kKCh * 4) && up_w(vw.p, (size_t) kVCh * 4) &&
+             up_w(a_log.p, kHeads) && up_w(dt_bias.p, kHeads) && up_w(onorm.p, kOutStride) &&
+             up_f(qraw.p, (size_t) kMaxT * kQCh, 0.125f) && up_f(kraw.p, (size_t) kMaxT * kKCh, 0.125f) &&
+             up_f(vraw.p, (size_t) kMaxT * kVCh, 0.125f) && up_f(hist.p, kConvLayer, 0.125f) &&
+             up_f(qconv.p, (size_t) kMaxT * kQCh, 0.125f) && up_f(kconv.p, (size_t) kMaxT * kKCh, 0.125f) &&
+             up_f(vconv.p, (size_t) kMaxT * kVCh, 0.125f) && up_f(decay.p, (size_t) kMaxT * kHeads, 0.0f) &&
+             up_f(beta.p, (size_t) kMaxT * kHeads * kHouse, 0.125f) && up_f(state.p, kGdpLayer, 0.125f) &&
+             up_f(gdp_out.p, (size_t) kMaxT * kOutStride, 0.125f) &&
+             up_f(gate.p, (size_t) kMaxT * kOutStride, 0.125f) &&
+             up_f(gated.p, (size_t) kMaxT * kOutStride, 0.125f) &&
+             up_f(conv_slot.p, (size_t) kMaxT * kConvLayer, 0.125f) &&
+             up_f(gdp_slot.p, (size_t) kMaxT * kGdpLayer, 0.125f);
+    }
+
+    auto conv_win = [&]() {
+        conv4_silu_window(qraw.p, hist.p, qw.p, kQCh, qconv.p, conv_slot.p, (size_t) kConvLayer, 0, kMaxT, nullptr);
+        conv4_silu_window(kraw.p, hist.p + kQHist, kw.p, kKCh, kconv.p, conv_slot.p, (size_t) kConvLayer, 0, kMaxT,
+                          nullptr);
+        conv4_silu_window(vraw.p, hist.p + kQHist + kKHist, vw.p, kVCh, vconv.p, conv_slot.p, (size_t) kConvLayer, 0,
+                          kMaxT, nullptr);
+    };
+    auto conv_tok = [&]() {
+        for (int t = 0; t < kMaxT; ++t) {
+            conv4_silu(qraw.p + (size_t) t * kQCh, hist.p, qw.p, kQCh, qconv.p + (size_t) t * kQCh, nullptr);
+            conv4_silu(kraw.p + (size_t) t * kKCh, hist.p + kQHist, kw.p, kKCh, kconv.p + (size_t) t * kKCh, nullptr);
+            conv4_silu(vraw.p + (size_t) t * kVCh, hist.p + kQHist + kKHist, vw.p, kVCh,
+                       vconv.p + (size_t) t * kVCh, nullptr);
+        }
+    };
+    auto gdp_win = [&]() {
+        gdp_recurrence_window(qconv.p, kconv.p, vconv.p, decay.p, beta.p, a_log.p, dt_bias.p, kHeads, kKdim, kVdim,
+                              kHouse, kMaxT, 0, kQCh, kKCh, kVCh, state.p, gdp_slot.p, (size_t) kGdpLayer, gdp_out.p,
+                              kOutStride, nullptr);
+    };
+    auto gdp_tok = [&]() {
+        for (int t = 0; t < kMaxT; ++t) {
+            gdp_recurrence(qconv.p + (size_t) t * kQCh, kconv.p + (size_t) t * kKCh, vconv.p + (size_t) t * kVCh,
+                           decay.p + (size_t) t * kHeads, beta.p + (size_t) t * kHeads * kHouse, a_log.p, dt_bias.p,
+                           kHeads, kKdim, kVdim, kHouse, state.p, gdp_out.p + (size_t) t * kOutStride, nullptr);
+        }
+    };
+    auto norm_win = [&]() {
+        rmsnorm_gated_groups_window(gdp_out.p, gate.p, onorm.p, kHeads, kVdim, kEps, kMaxT, kOutStride, gated.p,
+                                    kOutStride, nullptr);
+    };
+    auto norm_tok = [&]() {
+        for (int t = 0; t < kMaxT; ++t) {
+            rmsnorm_gated_groups(gdp_out.p + (size_t) t * kOutStride, gate.p + (size_t) t * kOutStride, onorm.p,
+                                 kHeads, kVdim, kEps, gated.p + (size_t) t * kOutStride, nullptr);
+        }
+    };
+
+    double us_conv = 0.0, us_conv_tok = 0.0, us_gdp = 0.0, us_gdp_tok = 0.0, us_norm = 0.0, us_norm_tok = 0.0;
+    bool timed = ok && micro_time(conv_win, us_conv) && micro_time(conv_tok, us_conv_tok) &&
+                 micro_time(gdp_win, us_gdp) && micro_time(gdp_tok, us_gdp_tok) && micro_time(norm_win, us_norm) &&
+                 micro_time(norm_tok, us_norm_tok);
+    if (!timed) {
+        std::printf("microbench skipped: CUDA setup or timing failed\n");
+        return;
+    }
+
+    const double t = (double) kMaxT;
+    const double bytes_conv = (20.0 * t + 20.0) * (double) (kQCh + kKCh + kVCh);
+    const double bytes_gdp = 4.0 * t * (double) (kQCh + kKCh + kVCh + kHeads + kHeads * kHouse + kOutStride) +
+                             4.0 * (double) kHeads + 4.0 * (t + 1.0) * (double) kGdpLayer;
+    const double bytes_norm = 4.0 * t * 3.0 * (double) kOutStride + 2.0 * (double) kOutStride;
+
+    std::printf("microbench geometry: T=%d heads=%d kdim=%d vdim=%d house=%d; CUDA events, warmup %d, reps %d\n",
+                kMaxT, kHeads, kKdim, kVdim, kHouse, kMicroWarmup, kMicroReps);
+    auto report = [](const char* kernel, double us, double bytes, double us_tok) {
+        std::printf("microbench %s: %.2f us/call, %.1f GB/s; per-token: %.2f us/call\n", kernel, us,
+                    bytes / (us * 1e3), us_tok);
+    };
+    report("conv", us_conv, bytes_conv, us_conv_tok);
+    report("gdp_recurrence", us_gdp, bytes_gdp, us_gdp_tok);
+    report("gated_norm", us_norm, bytes_norm, us_norm_tok);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -548,6 +711,7 @@ int main(int argc, char** argv) {
     }
 
     run_abort_checks(argv[0]);
+    run_microbench();
 
     if (failures != 0) {
         std::printf("gdp_window_test FAILED: %d\n", failures);
