@@ -24,6 +24,7 @@ namespace {
 
 int failures = 0;
 int checks = 0;
+double worst_overall = 0;
 
 #define CHECK(cond)                                                                                                    \
     do {                                                                                                               \
@@ -38,12 +39,11 @@ const float kScale = 1.0f / 16.0f;
 constexpr int kHeads = 16;
 constexpr int kDim = 256;
 constexpr int kMaxK = 2048;
-// Documented ULP tolerance of the fp32 CPU transcription against GPU output: the score dots contract
+// Documented drift tolerance of the fp32 CPU transcription against GPU output: the score dots contract
 // differently (nvcc fuses FMA, the CPU build may not), expf may differ by 1 ULP per call, and every later
-// sum inherits the drift. The bound is set against a control: running the same CPU transcription twice on
-// bitwise-equal data reproduces itself exactly (0 elements off), so the CPU leg carries only the GPU-side
-// drift; on these fixtures that drift stays inside 16 ULP at every k. The bitwise verdict comes from the
-// GPU-kernel comparison, not from this one.
+// sum inherits the drift. The bound carries no measured support yet: the CPU transcription is only proven
+// self-consistent, and the fixture runs exceed it. Until the GPU drift is measured and the bound set from
+// that measurement, this arm reports the drift and cannot pass.
 constexpr float kUlpTolerance = 16.0f;
 
 uint16_t to_bf(float x) {
@@ -89,6 +89,12 @@ void cpu_sparse_attn(const std::vector<float>& q, const std::vector<uint16_t>& k
     }
 }
 
+double ulp_dist(float a, float b) {
+    if (a == b) return 0;
+    auto ord = [](float x) { int32_t i; std::memcpy(&i, &x, 4); if (i < 0) i = 0x80000000 - i; return static_cast<double>(i); };
+    return std::fabs(ord(a) - ord(b));
+}
+
 bool within_ulp(float a, float b) {
     if (a == b) return true;
     if (!std::isfinite(a) || !std::isfinite(b)) return false;
@@ -125,7 +131,13 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
     std::vector<float> cpu(got.size());
     cpu_sparse_attn(f.q, f.kc, f.vc, idx, k, cpu);
     size_t off = 0;
-    for (size_t i = 0; i < got.size(); ++i) off += within_ulp(got[i], cpu[i]) ? 0 : 1;
+    double worst = 0;
+    for (size_t i = 0; i < got.size(); ++i) {
+        const double u = ulp_dist(got[i], cpu[i]);
+        if (u > worst) worst = u;
+        off += within_ulp(got[i], cpu[i]) ? 0 : 1;
+    }
+    if (worst > worst_overall) worst_overall = worst;  // reported once at the end
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
                          kUlpTolerance);
@@ -179,6 +191,7 @@ int main() {
 
     // The launcher guard (heads odd, k = 0, k > 2048) aborts by design, so it is not exercised here; the
     // sweep above pins every geometry the engine produces.
+    std::printf("max CPU-transcription drift: %.0f ULP across the fixture\n", worst_overall);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;
 }
