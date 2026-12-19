@@ -1670,7 +1670,7 @@ private:
                     if (idx < 0) {
                         const ExpertSlotCache::Bind bound = scratch_cache.bind(e);
                         idx = bound.slot;
-                        ++scratch_rebinds_;
+                        if (bound.evicted >= 0) ++scratch_rebinds_;   // a rebind evicts a slot; a first fill is not one
                         ++scratch_uploads_;
                         scratch_bytes_ += (int64_t) kBlobBytes;
                         const uint8_t* src = m_->expert_blob(layer, e);
