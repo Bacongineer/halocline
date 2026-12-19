@@ -24,7 +24,7 @@ The tile calls the bf16 row kernels directly for `d.linear`, `d.wk`, `d.wv` and 
 
 ### Checks
 
-Written, pending the GPU window (the repo rule: a parity test for every new kernel, random inputs plus the real geometry, against the kernel it replaces and the plain CPU reference, CONTRIBUTING "What every change must include" 1):
+Not written yet; they need the GPU window (the repo rule: a parity test for every new kernel, random inputs plus the real geometry, against the kernel it replaces and the plain CPU reference, CONTRIBUTING "What every change must include" 1):
 
 - A GPU parity test for `embed_rmsnorm2_rows`, `rmsnorm_rows`, `layernorm_rows`, `store_sparse_kv_rows` and `store_indexer_k_rows`: compare each against the per-row kernel it replaces and a double-precision CPU reference, and report max absolute and relative error. Include a single-row tile, an uneven last tile and a continuation, so the tile width and the row's position in it cannot change a value.
 - Cache bytes, tail position and subsequent draft IDs against the per-row history path.
