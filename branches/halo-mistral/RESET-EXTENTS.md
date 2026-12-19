@@ -1,6 +1,6 @@
 # Clear written cache rows instead of the entire context
 
-Design only for `halo-mistral` at `20d1888`. See [research item 9](RESEARCH-speed-quality-attention-vision.md#L905). Focus on repeated short requests with a large configured context. This does not reduce allocated VRAM.
+Implemented for `halo-mistral` at `20d1888` (branch `m5-reset-extents`). See [research item 9](RESEARCH-speed-quality-attention-vision.md#L905). Focus on repeated short requests with a large configured context. This does not reduce allocated VRAM.
 
 ### Starting point
 
@@ -91,9 +91,9 @@ new session`, from `refuse_incomplete_reset()`. The checks sit in `settle`, `run
 - `running_state` checks at its top, so it also refuses `save == false`, which does not settle;
 - `running_restored` checks at its top.
 
-The other entry points (`draft_end`, `copy_logits`, `row_logprobs`, `resample_row`) read what the last window left.
-After a refused window there is no new window to read, and `reset_state` already zeroed `n_draft_`, so `draft_end`
-returns no drafts.
+`resample_row`, `copy_logits` and `row_logprobs` also refuse while the flag is set: `reset_incomplete_` checks at
+`model.cpp:1262`, `model.cpp:1282` and `model.cpp:1291`. `draft_end` reads what the last window left; after a refused
+window there is no new window to read, and `reset_state` already zeroed `n_draft_`, so `draft_end` returns no drafts.
 
 A request at `pos == 0` calls `reset_state` first, which is the recovery path: if that reset completes, the flag
 clears and the session serves again; if it fails again, the request fails and both marks keep their rows. The bounds
@@ -133,19 +133,12 @@ ctest --test-dir build -R 'mistral5_(verify_state|fp8_cache|draft_vocab|expert_g
       --output-on-failure                                                                     # Passed, 5/5
 ```
 
-No GPU test ran on the build host. `mistral5_reset_extents_gpu_test` is built and registered with the `gpu` label
-(`ctest --test-dir build -N -L gpu -R reset_extents` lists it) and waits for a card.
+`mistral5_reset_extents_gpu_test` is built and registered with the `gpu` label
+(`ctest --test-dir build -N -L gpu -R reset_extents` lists it). The maintainer's 21:29 card run passed it: the
+poisoned-rows fixture requires the dirty interval zero and the guard rows intact.
 
 ### Pending on the card
 
-1. The poisoned-rows fixture, which requires the dirty interval zero and the guard rows intact:
-
-   ```
-   ctest --test-dir build -L gpu -R mistral5_reset_extents_gpu_test
-   ```
-
-   It walks the full clear, a bounded clear of 777 rows whose mark ends inside a rejected verify window, and a reset
-   of 8 rows, for `--kv bf16` and `--kv fp8`, and prints the checked byte count and the first wrong byte per class.
-2. The next response against a fresh session, including draft rejection and an image-to-text transition, and the
+1. The next response against a fresh session, including draft rejection and an image-to-text transition, and the
    reset time and request latency across fixed and varying context sizes. No speed number is claimed here: the run
    that would earn one does not exist yet.
