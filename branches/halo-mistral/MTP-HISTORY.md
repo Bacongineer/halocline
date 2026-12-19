@@ -29,8 +29,15 @@ The kernel parity test is written and ran on the card (`ca76bb7`): `tests/models
 - Result on the card: each rows kernel is bitwise equal to the per-row kernel it replaces (`rmsnorm_vec`, `layernorm_vec`, `embed_row` + `rmsnorm_vec` on both halves, `store_sparse_kv`, `store_indexer_k`). Against a double-precision CPU reference: max abs 9.722e-07, max rel 6.187e-06. `rmsnorm_rows` run on row 3 alone gives the same bits as row 3 of the eight-row tile. The store case writes a tile at `p0 = 3`, continues with two more rows at `3 + 8`, and checks the stored cells are the bf16 rounding of k and v.
 - Row counts in the fixture: the rows kernels run a full eight-row tile, and `rmsnorm_rows` also runs a single-row tile, which serves as the position check. No tile of two to seven rows runs. The store kernels run full eight-row tiles, and `store_sparse_kv_rows` also runs a two-row continuation at `p0 = 3 + 8`.
 
-Still pending, each listed for the card window:
+Recorded on the card (2026-12-19, RTX 4090 450 W; rows under `branches/halo-mistral/evals/2026-12-19/mtp-history/`):
+
+- Microbench (mean of 500 calls after 20 warmup, CUDA events): `rmsnorm_rows` 4.62 us/call, 43.9 GB/s (per-row path 35.36 us); `layernorm_rows` 4.02 us/call, 2.2 GB/s (31.15 us); `embed_rmsnorm2_rows` 7.80 us/call, 45.7 GB/s (88.97 us); `store_sparse_kv_rows` 2.44 us/call, 10.1 GB/s (19.43 us); `store_indexer_k_rows` 2.33 us/call, 2.6 GB/s (17.85 us).
+- Greedy identity old against new (`--spec 0 --expert-cache 500`, 300 tokens): `GREEDY IDENTICAL`, 900/900; slot lines match, both arms 130 slots per layer (3640 slots, 11.33 GiB).
+- ABBA decode: REF 52.274 vs NEW 52.278 tok/s (spreads 0.068% / 0.040%); prefill 134.04 vs 134.67 engine tok/s (+0.47%, overlapping spread). No difference beyond spread. Rows under `branches/halo-mistral/evals/2026-12-19/mtp-history/`.
+- KLD: blocked on this host; the frozen mistral5 KLD base (`mistral5-bf16-trunk-base.kld`) is absent (staged on aphotic).
+- Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1581-1590`). Two kernels, so the tile is not bitwise equal to the per-row history: the KLD gate against the frozen BF16 base is part of the acceptance, next to greedy identity with the expert tiers pinned.
+
+Still open, listed for the card window:
 
 - Cache bytes, tail position and subsequent draft IDs against the per-row history path.
-- A profile line per kernel, an end-to-end prefill number from `halocline-bench`, draft acceptance and expert cache capacity measured separately, and the power limit for every number.
-- Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1581-1590`). Two kernels, so the tile is not bitwise equal to the per-row history: the KLD gate against the frozen BF16 base is part of the acceptance, next to greedy identity with the expert tiers pinned.
+- Draft acceptance and expert cache capacity measured separately.
