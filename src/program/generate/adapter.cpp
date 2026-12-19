@@ -361,6 +361,8 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         lreq.vram_reserve_mib = o.vram_reserve_given ? o.vram_reserve_mib : 0;
         lreq.spec = o.spec;
         lreq.draft = o.spec >= 2 && o.spec_oracle.empty();
+        lreq.prefill_rows = o.prefill_rows;
+        lreq.prefill_cache_bias = o.prefill_cache_bias;
         lreq.drafter_device = o.drafter_device;
         lreq.profile_dir = halo::platform::install_root() + "/data/profiles";
         lreq.draft_experts = o.draft_experts;

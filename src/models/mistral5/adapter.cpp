@@ -17,14 +17,16 @@ namespace {
 
 class Loaded final : public model::LoadedModel {
 public:
-    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8) {}
+    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8,
+           int prefill_rows, bool prefill_cache_bias)
+        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8),
+          prefill_rows_(prefill_rows), prefill_cache_bias_(prefill_cache_bias) {}
 
     const model::ModelDesc& desc() const override { return d_; }
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
-        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, err);
+        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, prefill_rows_, prefill_cache_bias_, err);
         if (!out) return {model::Status::Error, err};
         return {};
     }
@@ -36,6 +38,8 @@ private:
     int spec_ = 0;
     bool draft_ = false;
     bool kv_fp8_ = false;
+    int prefill_rows_ = 0;
+    bool prefill_cache_bias_ = false;
 };
 
 class Adapter final : public model::ModelAdapter {
@@ -77,6 +81,11 @@ public:
                              o.kv.c_str());
             return 2;
         }
+        if (o.prefill_rows != 0 && (o.prefill_rows < 8 || o.prefill_rows > 4096)) {
+            halo::log::error("halo mistral5", "--prefill-rows %d: use 8 to 4096, or omit the flag for automatic sizing",
+                             o.prefill_rows);
+            return 2;
+        }
         return std::nullopt;
     }
 
@@ -89,6 +98,10 @@ public:
             o.draft_vocab = args.next("--draft-vocab");
         } else if (a == "--kv") {
             o.kv = args.next("--kv");
+        } else if (a == "--prefill-rows") {
+            o.prefill_rows = std::atoi(args.next("--prefill-rows"));
+        } else if (a == "--prefill-cache-bias") {
+            o.prefill_cache_bias = true;
         } else {
             return false;
         }
@@ -107,7 +120,7 @@ public:
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
-                                       req.spec, req.draft, req.kv == "fp8");
+                                       req.spec, req.draft, req.kv == "fp8", req.prefill_rows, req.prefill_cache_bias);
         return {};
     }
 

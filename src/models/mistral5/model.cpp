@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "prefill_budget.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -63,7 +64,7 @@ constexpr int kMtpLayer = kMoeLayers;
 constexpr int kMaxRows = 8;      // decode/spec window rows and old-path capacity
 constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
 constexpr int kMaxPrefillRows = 2048;  // largest automatic prefill block the 24 GB card can fit
-constexpr int kMaxPrefillRowsEnv = 4096;  // cap for HALO_MISTRAL_PREFILL_ROWS overrides
+constexpr int kMaxPrefillRowsEnv = 4096;  // cap for --prefill-rows overrides
 constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
 constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
 constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
@@ -873,8 +874,10 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8, int prefill_rows,
+            bool prefill_cache_bias)
+        : m_(std::move(m)), max_ctx_(max_context), prefill_rows_flag_(prefill_rows),
+          prefill_cache_bias_(prefill_cache_bias), spec_(spec), kv_fp8_(kv_fp8) {
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -951,16 +954,13 @@ public:
                 (void) cudaGetLastError();
                 free_at_start = 0;
             }
-            const char* env_rows = std::getenv("HALO_MISTRAL_PREFILL_ROWS");
-            if (env_rows != nullptr && *env_rows != '\0') {
-                char* end = nullptr;
-                const long v = std::strtol(env_rows, &end, 10);
-                if (end != env_rows && *end == '\0' && v >= 8 && v <= kMaxPrefillRowsEnv) {
-                    prefill_rows_ = (int) v;
-                    rows_source = "env";
+            if (prefill_rows_flag_ > 0) {
+                if (prefill_rows_flag_ >= 8 && prefill_rows_flag_ <= kMaxPrefillRowsEnv) {
+                    prefill_rows_ = prefill_rows_flag_;
+                    rows_source = "flag";
                 } else {
-                    halo::log::warn("halo mistral5", "HALO_MISTRAL_PREFILL_ROWS=%s ignored (want 8..%d)", env_rows,
-                                    kMaxPrefillRowsEnv);
+                    halo::log::warn("halo mistral5", "--prefill-rows %d ignored (want 8..%d); using automatic sizing",
+                                    prefill_rows_flag_, kMaxPrefillRowsEnv);
                 }
             }
             if (rows_source == "auto") {
@@ -968,13 +968,10 @@ public:
                 const size_t fixed_bytes = session_fixed_vram_bytes(max_ctx_, spec_, draft_, kv_fp8_, tc_enabled_);
                 const size_t reserve = 700ull << 20;
                 const size_t min_cache = (size_t) std::min(kExperts, 96) * (size_t) cache_layers_ * kBlobBytes;
-                const int candidates[] = {kMaxPrefillRows, 1024, 512, kMinPrefillRows};
-                for (int cand : candidates) {
-                    if (free_at_start >= fixed_bytes + (size_t) cand * row_bytes + reserve + min_cache) {
-                        prefill_rows_ = cand;
-                        break;
-                    }
-                }
+                prefill_rows_ = pick_prefill_rows(free_at_start, fixed_bytes, row_bytes, reserve, min_cache, kBlobBytes,
+                                                  cache_layers_, kExperts, kMinPrefillRows, kMaxPrefillRows,
+                                                  prefill_cache_bias_);
+                if (prefill_cache_bias_) rows_source = "auto-cache-bias";
             }
         }
         const size_t kv_per_layer = (size_t) max_ctx_ * kSparseHeadDim * 2;
@@ -2114,6 +2111,8 @@ private:
     int cache_layers_ = kMoeLayers;
     int64_t max_ctx_ = 0;
     int prefill_rows_ = kMinPrefillRows;
+    int prefill_rows_flag_ = 0;    // --prefill-rows; 0 = automatic sizing
+    bool prefill_cache_bias_ = false;  // --prefill-cache-bias: automatic sizing favors expert-cache slots
     int spec_ = 0;
     bool draft_ = false;
     cudaStream_t stream_ = nullptr;
@@ -2304,9 +2303,10 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, int prefill_rows, bool prefill_cache_bias,
+                                                  std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, prefill_rows, prefill_cache_bias);
     if (!s->init(err)) return nullptr;
     return s;
 }

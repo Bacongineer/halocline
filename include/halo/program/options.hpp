@@ -93,6 +93,10 @@ struct CommonOptions {
     /// 0 = plain decode.  `spec_oracle` drafts from a token file (the expected continuation, for the exactness test).
     int spec = 0;
     bool spec_given = false;           ///< --spec on the command line
+    /// --prefill-rows (mistral5): a pinned prefill block in rows, 8 to 4096. 0 = automatic sizing.
+    int prefill_rows = 0;
+    /// --prefill-cache-bias (mistral5): automatic sizing prefers the block that leaves more expert-cache slots.
+    bool prefill_cache_bias = false;
     /// The suffix drafter (prompt lookup): when the text being written repeats an earlier stretch of the context (code
     /// edits, quoted input, tool-call JSON) by at least this many tokens, a window may hold what followed it there instead
     /// of the drafter's drafts, where the draft policy expects it to pay (halo/spec/draft_policy.hpp).  Read by the models

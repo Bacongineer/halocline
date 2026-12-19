@@ -91,6 +91,8 @@ struct LoadRequest {
     int vram_reserve_mib = 0;         ///< VRAM the main card leaves free beyond what the model needs (0: none)
     int spec = 0;                     ///< rows a decode window may hold (0 or 1: one)
     bool draft = false;               ///< run the drafter the pack carries, if any
+    int prefill_rows = 0;             ///< --prefill-rows (mistral5): pinned prefill block rows (0: automatic)
+    bool prefill_cache_bias = false;  ///< --prefill-cache-bias (mistral5): sizing favors expert-cache slots
     int drafter_device = -1;          ///< diagnostic: the CUDA device it runs on (-1: the main card)
     std::string profile_dir;          ///< the engine's data/profiles, where a model finds the files its name keys
     int draft_experts = 32;           ///< the drafter's routed experts each stage keeps (0: all)
