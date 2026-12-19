@@ -1202,8 +1202,10 @@ public:
             const int n = std::min(prefill_rows_, r.n_tokens - at);
             const int64_t p = r.pos + at;
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
-            // Draft history runs batched (review: bf16_proj_rows only, tiles of 8 rows); MXFP8 weight packs
-            // are supported, --kv fp8 falls back to the per-row kernels and is excluded from the first version.
+            // Draft history runs batched (review: bf16_proj_rows only, tiles of 8 rows). The tile calls no
+            // proj(), so HALO_MISTRAL_TC cannot switch it to tc_proj. update_mtp_history_batched returns false
+            // before any tile work for --kv fp8 and for an MXFP8 pack on any tile projection
+            // (mtp_weights_are_bf16); both keep the per-row kernels, so both are excluded from the first version.
             if (draft_ && !(update_mtp_history_batched(r.tokens + at, p, n) ||
                             update_mtp_history(r.tokens + at, p, n)))
                 return fail("mistral5: the drafter history failed");
