@@ -2,7 +2,7 @@
 
 Protocol for branches/halo-mistral/LAYERWISE-PREFILL.md. Not run yet: the GPU is occupied by the serving engine.
 
-Card: NVIDIA RTX 6000 Ada. Power limit before each measured arm: `nvidia-smi -q -d POWER | grep -E 'Power Limit|Draw'`
+Card: NVIDIA GeForce RTX 4090, 24564 MiB. Power limit before each measured arm: `nvidia-smi -q -d POWER | grep -E 'Power Limit|Draw'`
 and `nvidia-smi -pl <W>` to restore the standing limit; record the limit value in every result row.
 
 ## Arms and order

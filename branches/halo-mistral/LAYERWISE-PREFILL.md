@@ -1,6 +1,6 @@
 # Reuse expert uploads across adjacent prefill blocks
 
-Design only. [llama.cpp draft #33946](https://github.com/ggml-org/llama.cpp/pull/33946) groups layers across microbatches. In Halocline, `prefill_chunk` runs `forward_rows` separately for each block. An expert streamed through scratch can require another upload in the next block.
+Implemented. The [State](#state) section describes the shipped behavior. [llama.cpp draft #33946](https://github.com/ggml-org/llama.cpp/pull/33946) groups layers across microbatches. In Halocline, `prefill_chunk` runs `forward_rows` separately for each block. An expert streamed through scratch can require another upload in the next block.
 
 ### Implementation plan
 
