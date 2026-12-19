@@ -87,5 +87,7 @@ uint64_t hc_set_bytes(size_t T);
 uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_batch, int64_t attn_batch,
                        const halo::kernels::QsaShapes& s);
 bool fused_layout(size_t T, bool src);
+// The identity row table's length: Stream-K fixup reads a full tile of ids past the last row.
+size_t identity_entries(size_t T);
 
 }  // namespace halo::prefill::detail
