@@ -10,6 +10,7 @@
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <memory>
 
@@ -92,7 +93,17 @@ public:
             o.spec = std::atoi(args.next("--spec"));
             o.spec_given = true;
         } else if (a == "--draft-window") {
-            halo::core::diagnostics().draft_window = std::atoi(args.next("--draft-window"));
+            const std::string text = args.next("--draft-window");
+            char* end = nullptr;
+            errno = 0;
+            const long value = std::strtol(text.c_str(), &end, 10);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 4) {
+                halo::log::error("halo mistral5", "--draft-window %s: expected 0 (the policy chooses) or 1 to 4 rows",
+                                 text.c_str());
+                code = 2;
+                return true;
+            }
+            halo::core::diagnostics().draft_window = (int) value;
         } else if (a == "--draft-vocab") {
             o.draft_vocab = args.next("--draft-vocab");
         } else if (a == "--kv") {
