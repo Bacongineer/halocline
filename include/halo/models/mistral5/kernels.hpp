@@ -73,8 +73,9 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
                  int head_dim, float scale, float* out, void* stream);
 
 // The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
-// reject the kernel's own launch (the reference kernel's sibling, sparse_attn_ref_for_test, is the exported
-// test entry). The gpu parity test reads the block constants and shared-size helper above.
+// reject the kernel's own launch (the frozen reference kernel's sibling was an exported test entry; the
+// gpu parity test no longer needs it, and ops.cu no longer names it). The gpu parity test reads the
+// block constants and shared-size helper above.
 inline constexpr int kSparseTileG = 2;
 inline constexpr int kSparseTileC = 128;
 constexpr size_t sparse_tile_shared_bytes(int g, int c) {

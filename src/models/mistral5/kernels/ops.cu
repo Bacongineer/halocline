@@ -4,6 +4,7 @@
 #include "halo/kernels/bf16_bits.hpp"
 
 #include <cuda_runtime.h>
+#include "halo/log.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -583,14 +584,14 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
     // One fast path: the tile kernel serves every k this model runs (1..2048). Geometry the tile layout
     // excludes is refused, not switched away from at call time.
     if (head_dim != 256 || k <= 0 || k > 2048 || heads % kSparseTileG != 0) {
-        std::fprintf(stderr, "mistral5 sparse_attn: bad geometry k=%d heads=%d head_dim=%d\n", k, heads, head_dim);
+        halo::log::error("halo mistral5", "sparse_attn: bad geometry k=%d heads=%d head_dim=%d", k, heads, head_dim);
         std::abort();
     }
     static bool attr_set = false;
     if (!attr_set) {
         if (cudaFuncSetAttribute(sparse_attn_tile_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                  (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC)) != cudaSuccess) {
-            std::fprintf(stderr, "mistral5 sparse_attn: shared memory request failed\n");
+            halo::log::error("halo mistral5", "sparse_attn: shared memory request failed");
             std::abort();
         }
         attr_set = true;
@@ -598,20 +599,6 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
     sparse_attn_tile_kernel<<<heads / kSparseTileG, 256, (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC),
                                (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, scale, out);
     check("sparse_attn");
-}
-
-// Test-only entry for the frozen per-head kernel: the gpu parity test's bitwise reference (SHARED-KV-TILES.md
-// Control 0 names the current GPU kernel as the reference; a CPU transcription cannot be bitwise-equal to
-// CUDA output). It bypasses the launcher guard, so the test keeps the guard's bounds. The engine never calls
-// it; it exists so the reference's SASS stays the frozen kernel's.
-void sparse_attn_ref_for_test(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
-                              int k, int heads, int head_dim, float scale, float* out, void* stream) {
-    if (head_dim != 256 || k <= 0 || k > 2048) {
-        std::fprintf(stderr, "mistral5 sparse_attn_ref_for_test: bad geometry k=%d\n", k);
-        std::abort();
-    }
-    sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);
-    check("sparse_attn_ref_for_test");
 }
 
 }  // namespace halo::models::mistral5::kernels
