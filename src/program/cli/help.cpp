@@ -189,9 +189,10 @@ void usage() {
                  "  --expert-cache N|auto  keep N expert blobs resident in VRAM and compute their rows on the\n"
                  "                       GPU.  Default auto with an expert profile.  auto = as many as fit in the VRAM\n"
                  "                       left after the weights, the session and --vram-reserve-mib\n"
-                 "  --prefetch-experts   mistral5 only: read the mapped expert section in the background while the\n"
-                 "                       weights upload (default off).  This can reduce demand reads but uses disk\n"
-                 "                       bandwidth and page cache space.  Refused with expert pinning\n"
+                 "  --prefetch-experts   mistral5 only: read the expert section's file bytes into the page\n"
+                 "                       cache in the background while the weights upload (default off). This can\n"
+                 "                       reduce demand reads but uses disk bandwidth and page cache space.\n"
+                 "                       Refused with expert pinning
                  "  --vram-reserve-mib N  VRAM left free on the primary GPU for graphs, scratch and the head when\n"
                  "                       --expert-cache auto sizes the tier (default 700; at least 256)\n"
                  "  --adapt-every N      adaptive expert tier: a round every N decode windows (default 1 for a\n"
