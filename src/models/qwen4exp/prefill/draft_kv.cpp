@@ -71,8 +71,10 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
     uint16_t* en16 = (uint16_t*) carve((size_t) B * Nn * 2);
     float* hn = (float*) carve((size_t) B * HCN * 4);
     float* h2 = (float*) carve((size_t) B * HCN * 4);
-    float* Rm = (float*) carve((size_t) B * HCN * 4);
-    float* gated = (float*) carve((size_t) B * HCN * 4);
+    // On m.cs the hidden projection consumes hn before broadcast, which consumes h2 before up_mix.
+    // Keep the unshared per_row above for batch selection.
+    float* Rm = hn;
+    float* gated = h2;
     uint16_t* hn16 = (uint16_t*) carve((size_t) B * HCN * 2);
     uint16_t* xn16 = (uint16_t*) carve((size_t) B * HCN * 2);
     float* lo = (float*) carve((size_t) B * LR * 4);
