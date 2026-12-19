@@ -134,19 +134,6 @@ __global__ void mmvf_multi_if_kernel(const float* __restrict__ x, int64_t ldx, c
     if (*enabled) mmvf_multi<256, NT>(x, ldx, w, y, ldy, n_in, n_tok);
 }
 
-int mmvf_block_size(int64_t n_in) {
-    int best = 32;
-    int64_t best_iterations = (n_in + 63) / 64;
-    for (int candidate = 64; candidate <= 256; candidate += 32) {
-        const int64_t iterations = (n_in + 2 * candidate - 1) / (2 * candidate);
-        if (iterations < best_iterations) {
-            best_iterations = iterations;
-            best = candidate;
-        }
-    }
-    return best;
-}
-
 }  // namespace
 
 void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
@@ -174,12 +161,11 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
 
 void bf16_gemv_fp32_mmvf_multi_if(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                   int64_t n_in, int64_t n_out, int n_tok, const int32_t* enabled, void* stream) {
-    if (!enabled || !x || !w || !y || n_tok < 2 || n_tok > 8 || n_in <= 0 || n_in > std::numeric_limits<int>::max() ||
-        n_out <= 0 || n_out > std::numeric_limits<int>::max() || ldx < n_in || ldy < n_out || ((ldx | n_in) & 1) ||
-        (reinterpret_cast<uintptr_t>(x) & 7u) || (reinterpret_cast<uintptr_t>(w) & 3u) || mmvf_block_size(n_in) != 256)
+    if (!mmvf_multi_if_geometry_ok(x, ldx, w, y, ldy, n_in, n_out, n_tok, enabled))
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi_if: invalid geometry or buffers");
-    launch_pdl(n_tok <= 4 ? mmvf_multi_if_kernel<4> : mmvf_multi_if_kernel<8>, dim3((unsigned) n_out), dim3(256),
-               0, (cudaStream_t) stream, x, ldx, w, y, ldy, (int) n_in, n_tok, enabled);
+    launch_pdl(mmvf_multi_if_tile(n_tok) == 4 ? mmvf_multi_if_kernel<4> : mmvf_multi_if_kernel<8>,
+               dim3((unsigned) n_out), dim3(256), 0, (cudaStream_t) stream, x, ldx, w, y, ldy, (int) n_in, n_tok,
+               enabled);
     const cudaError_t result = cudaGetLastError();
     if (result != cudaSuccess)
         throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf_multi_if launch: ") + cudaGetErrorString(result));
