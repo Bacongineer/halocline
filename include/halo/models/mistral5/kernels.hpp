@@ -72,19 +72,14 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
 
-// The tile kernel's block constants and dynamic shared request (84480 B at G = 2, C = 128: score rows,
-// query rows, then one gathered row at 129 four-byte words). The kernel checks the same number with a
-// static_assert; the gpu parity test reads it from the outside.
+// The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
+// reject the kernel's own launch (the reference kernel's sibling, sparse_attn_ref_for_test, is the exported
+// test entry). The gpu parity test reads the block constants and shared-size helper above.
 inline constexpr int kSparseTileG = 2;
 inline constexpr int kSparseTileC = 128;
 constexpr size_t sparse_tile_shared_bytes(int g, int c) {
     return static_cast<size_t>(g) * 2048 * 4 + static_cast<size_t>(g) * 256 * 4 + static_cast<size_t>(c) * 516;
 }
-
-// The tile kernel, exported only so the gpu parity test can read its occupancy; production calls
-// sparse_attn.
-void sparse_attn_tile_kernel(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
-                             int k, float scale, float* out);
 
 // Mistral MoE router: scores = sigmoid(logits), keys = scores + bias, top-k by key descending then index
 // ascending, weights = selected scores renormalised and multiplied by 3.16.  ids: [n_rows][k] int32,
