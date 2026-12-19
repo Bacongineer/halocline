@@ -171,12 +171,16 @@ down from 4,096.
   each row serves `G = 2` heads, and K and V together are read once per head pair, so a row is read `2 x 2` fewer
   times, and 4-byte loads replace 2-byte loads.
 - Staging stores to shared memory per thread per tile: 64.
-- New shared-memory loads per launch: 8,388,608 in the dot phase, and 12,582,912 in the value phase: 8,388,608
-  tile-word reads (`4,194,304` tile elements, each read by both head lanes of the block) plus the 4,194,304
-  `probs` reads.
+- New shared-memory word loads per launch: 4,194,304 in the dot phase (one K word per lane; the two head lanes
+  of a word issue the same access, which is a multicast of one bank cycle). The value phase is 12,582,912 word
+  accesses per launch: the V tile is read by both head lanes of the block, so 4,194,304 tile words are 8,388,608
+  lane accesses, plus 4,194,304 `probs` word reads. Per head: 6,291,456 word reads for K and V together, and
+  2,097,152 for `probs`; K plus V per head is 12,582,912 B of tile reads, the same bytes the current kernel
+  gathers from global per head.
 - Shared-memory loads that stay the same: 8,388,608 for `q_` reads.
-- FMA count per launch is unchanged: 8,388,608 FMAs, from 16 heads x 2048 rows x 256 dimensions; the same
-  count the value phase multiplies and accumulates.
+- FMA count per launch is unchanged: 16,777,216 FMAs, 8,388,608 in the score dots and 8,388,608 in the value
+  accumulation, from 16 heads x 2048 rows x 256 dimensions. The tile change moves where the operands live; it
+  moves no FMA.
 - Register accumulators per thread: 2, plus the working set of the active phase.
 - Blocks per SM: expect 1, read back by T4.
 - Occupied SMs per launch: at most 8, down from at most 16. The design trades block count for reuse.
