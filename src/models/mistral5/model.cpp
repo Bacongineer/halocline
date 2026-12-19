@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "expert_tiles.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -145,6 +146,7 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
         n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) kSparseHeadDim * 2 * 2 + (size_t) kIdxDim * 2);
     n += (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;    // expert_blobs_/scratch
     n += (size_t) kGroupEntries * kMoeHidden * 4;                     // group_h_
+    n += (size_t) kGroupEntries * sizeof(kernels::Mxfp4Tile);         // group_tiles_dev_ (one persistent tile table)
     if (tc) n += (size_t) kDenseHidden * kH * 2;                      // tc_weight16_
     if (draft) {
         n += (size_t) max_ctx * kSparseHeadDim * 2 * 2;               // mtp_kv_cache_
@@ -1043,7 +1045,8 @@ public:
              A((size_t) kGroupEntries * kMoeHidden, 4, group_h_) &&
              A(R * kTopK, 4, group_rows_dev_) &&
              A(R * kTopK, 4, group_entries_dev_) &&
-             A(R * kTopK, sizeof(uint64_t), group_blob_dev_);
+             A(R * kTopK, sizeof(uint64_t), group_blob_dev_) &&
+             A((size_t) kGroupEntries, sizeof(kernels::Mxfp4Tile), group_tiles_dev_);
         ok = ok && pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
              pin(R * kTopK * sizeof(int32_t), (void**) &router_ids_host_) &&
              pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_rows_host_) &&
@@ -1675,10 +1678,32 @@ private:
             if (cudaMemcpyAsync(group_blob_dev_ + start, hb + start, (size_t) count * sizeof(uint64_t),
                                 cudaMemcpyHostToDevice, stream_) != cudaSuccess)
                 return false;
-            kernels::mxfp4_expert_w1_group(group_blob_dev_, group_rows_dev_, start, count, moe_latent_in_, group_h_,
-                                           kMoeLatent, kMoeHidden, stream_);
-            kernels::mxfp4_expert_w2_group(group_blob_dev_, group_entries_dev_, start, count, group_h_, expert_partials_,
-                                           kMoeLatent, kMoeHidden, stream_);
+            // Tiled launch (branches/halo-mistral/EXPERT-ROW-TILES.md): split this chunk's sorted run into tiles of
+            // up to kExpertTileMax uses sharing one expert and launch one warp per (use, column); only a tile's
+            // first use decodes the weight row. Chunks whose tiles are all singletons keep the per-use launch.
+            tile_window_.clear();
+            tile_experts_.resize((size_t) count);
+            for (int i = 0; i < count; ++i) tile_experts_[(size_t) i] = ordered.uses[(size_t) (start + i)].expert;
+            plan_expert_tiles(tile_experts_.data(), count, tile_window_);
+            if (tiles_all_singleton(tile_window_)) {
+                kernels::mxfp4_expert_w1_group(group_blob_dev_, group_rows_dev_, start, count, moe_latent_in_, group_h_,
+                                               kMoeLatent, kMoeHidden, stream_);
+                kernels::mxfp4_expert_w2_group(group_blob_dev_, group_entries_dev_, start, count, group_h_,
+                                               expert_partials_, kMoeLatent, kMoeHidden, stream_);
+            } else {
+                tile_table_.clear();
+                tile_table_.resize((size_t) count, kernels::Mxfp4Tile{0, 0, 0});
+                for (const ExpertTile& t : tile_window_)
+                    for (int u = 0; u < t.count; ++u)
+                        tile_table_[(size_t) (t.first + u)] = {hb[(size_t) (start + t.first)], t.first, t.count};
+                if (cudaMemcpyAsync(group_tiles_dev_, tile_table_.data(), (size_t) count * sizeof(kernels::Mxfp4Tile),
+                                    cudaMemcpyHostToDevice, stream_) != cudaSuccess)
+                    return false;
+                kernels::mxfp4_expert_w1_group_tiles(group_tiles_dev_, count, group_rows_dev_, start, moe_latent_in_,
+                                                     group_h_, kMoeLatent, kMoeHidden, stream_);
+                kernels::mxfp4_expert_w2_group_tiles(group_tiles_dev_, count, group_entries_dev_, start, group_h_,
+                                                     expert_partials_, kMoeLatent, kMoeHidden, stream_);
+            }
         }
         kernels::mxfp4_expert_combine(expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent, moe_latent_out_, stream_);
         return true;
@@ -2128,6 +2153,10 @@ private:
     int32_t* group_rows_dev_ = nullptr;
     int32_t* group_entries_dev_ = nullptr;
     uint64_t* group_blob_dev_ = nullptr;
+    kernels::Mxfp4Tile* group_tiles_dev_ = nullptr;  // one persistent tile table for the tiled grouped experts
+    std::vector<kernels::Mxfp4Tile> tile_table_;     // staging for one chunk's device tile table
+    std::vector<ExpertTile> tile_window_;            // host plan for one chunk
+    std::vector<int32_t> tile_experts_;              // chunk window of the ordered plan's expert ids
     int32_t* group_rows_host_ = nullptr;
     int32_t* group_entries_host_ = nullptr;
     uint64_t* group_blob_host_ = nullptr;

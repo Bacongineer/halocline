@@ -120,4 +120,25 @@ void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, in
 void mxfp4_expert_combine(const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
 
+// One row of the device tile table for the tile kernels: an expert's blob pointer and the span [first, first+count)
+// of chunk-local use indices the tile covers (count <= kExpertTileMax, src/models/mistral5/expert_tiles.hpp).
+constexpr int kExpertTileMax = 4;  // the design's tile width: activation rows sharing one decoded weight row
+struct Mxfp4Tile {
+    uint64_t blob;
+    int32_t first;
+    int32_t count;
+};
+
+// Tiled grouped routed experts: the same chunk arrays as the per-use group kernels. rows/entries are indexed at
+// start + use exactly as for the per-use kernels; scratch rows and partials entries are indexed chunk-locally by use
+// exactly like them. The persistent device tile table tiles[] has one row per chunk use (index 0..n_uses): every
+// use of a tile repeats the tile's (first, count) row with first chunk-local, and the tile's first use carries the
+// expert's blob pointer. One warp per (use, output column); only a tile's first use computes, decoding the weight
+// row once and applying it to the tile's activation rows through independent register accumulators, so a use's
+// result is bit-identical to the per-use kernel on the same inputs.
+void mxfp4_expert_w1_group_tiles(const Mxfp4Tile* tiles, int n_uses, const int32_t* rows, int start,
+                                 const float* x_rows, float* scratch, int latent, int hidden, void* stream);
+void mxfp4_expert_w2_group_tiles(const Mxfp4Tile* tiles, int n_uses, const int32_t* entries, int start,
+                                 const float* h_group, float* partials, int latent, int hidden, void* stream);
+
 }  // namespace halo::models::mistral5::kernels

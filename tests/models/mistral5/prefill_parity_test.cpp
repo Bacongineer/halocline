@@ -5,6 +5,7 @@
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "models/mistral5/expert_group.hpp"
+#include "models/mistral5/expert_tiles.hpp"
 #include "mxfp4_host_model.hpp"
 
 #include "halo/kernels/bf16_proj.hpp"
@@ -176,6 +177,114 @@ int main() {
         check(ok, "grouped MXFP4 experts bitwise equal mxfp4_expert_ffn");
         cudaFree(dblobs); cudaFree(dx); cudaFree(dw); cudaFree(dold); cudaFree(dnew); cudaFree(dh); cudaFree(dpart); cudaFree(dhscr);
         cudaFree(dptr); cudaFree(drows); cudaFree(dent); cudaFree(dblobptr);
+    }
+    // Tiled grouped MXFP4 experts (branches/halo-mistral/EXPERT-ROW-TILES.md): the tile kernels bitwise equal the
+    // per-use group kernels over repeated experts, partial tiles and chunk boundaries. The grouped path's bitwise
+    // equality with the scalar path is the block above, so equality here chains to the same reference.
+    {
+        constexpr int kBlob = 3342336, kTopk = 10, T = 5, latent = 768, hidden = 4096, n_blob = 3;
+        std::vector<uint8_t> blobs((size_t) n_blob * kBlob);
+        for (uint8_t& v : blobs) v = (uint8_t) (rng() & 0xff);
+        for (int b = 0; b < n_blob; ++b) {
+            const size_t w1s = (size_t) b * kBlob + 4096 * 384;
+            for (size_t i = 0; i < 4096 * 24; ++i) blobs[w1s + i] = (uint8_t) (125 + (rng() % 6));
+            const size_t w2s = (size_t) b * kBlob + 4096 * 384 + 4096 * 24 + 768 * 2048;
+            for (size_t i = 0; i < 768 * 128; ++i) blobs[w2s + i] = (uint8_t) (125 + (rng() % 6));
+        }
+        uint8_t* dblobs = nullptr;
+        check(cudaMalloc((void**) &dblobs, blobs.size()) == cudaSuccess, "malloc tiled blobs");
+        cudaMemcpy(dblobs, blobs.data(), blobs.size(), cudaMemcpyHostToDevice);
+        std::vector<int32_t> ids((size_t) T * kTopk);
+        for (int r = 0; r < T; ++r)
+            for (int s = 0; s < kTopk; ++s) ids[(size_t) r * kTopk + s] = (r * 3 + s) % n_blob;
+        std::vector<float> x((size_t) T * latent), w((size_t) T * kTopk), out_ref((size_t) T * latent),
+            out_tile((size_t) T * latent);
+        for (float& v : x) v = dist(rng) * 0.1f;
+        for (float& v : w) v = std::fabs(dist(rng));
+        float *dx = nullptr, *dw = nullptr, *dref = nullptr, *dtil = nullptr, *dhg = nullptr, *dht = nullptr,
+              *dpart = nullptr;
+        check(cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess, "malloc tiled x");
+        check(cudaMalloc((void**) &dw, w.size() * 4) == cudaSuccess, "malloc tiled w");
+        check(cudaMalloc((void**) &dref, out_ref.size() * 4) == cudaSuccess, "malloc tiled ref out");
+        check(cudaMalloc((void**) &dtil, out_tile.size() * 4) == cudaSuccess, "malloc tiled tile out");
+        check(cudaMalloc((void**) &dhg, (size_t) 128 * hidden * 4) == cudaSuccess, "malloc tiled group h");
+        check(cudaMalloc((void**) &dht, (size_t) 128 * hidden * 4) == cudaSuccess, "malloc tiled tile h");
+        check(cudaMalloc((void**) &dpart, (size_t) T * kTopk * latent * 4) == cudaSuccess, "malloc tiled partials");
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice);
+        const ExpertGroupPlan plan = build_expert_group_plan(ids.data(), T, kTopk, n_blob);
+        const int entries = plan.entries;
+        int32_t* drows = nullptr;
+        int32_t* dent = nullptr;
+        uint64_t* dblobptr = nullptr;
+        kernels::Mxfp4Tile* dtile = nullptr;
+        check(cudaMalloc((void**) &drows, (size_t) entries * 4) == cudaSuccess, "malloc tiled rows");
+        check(cudaMalloc((void**) &dent, (size_t) entries * 4) == cudaSuccess, "malloc tiled entries");
+        check(cudaMalloc((void**) &dblobptr, (size_t) entries * 8) == cudaSuccess, "malloc tiled blobptr");
+        check(cudaMalloc((void**) &dtile, (size_t) entries * sizeof(kernels::Mxfp4Tile)) == cudaSuccess,
+              "malloc tiled table");
+        std::vector<int32_t> rows((size_t) entries), ents((size_t) entries);
+        std::vector<uint64_t> bp((size_t) entries);
+        std::vector<int32_t> chunk_experts((size_t) entries);
+        std::vector<kernels::Mxfp4Tile> table;
+        std::vector<ExpertTile> window;
+        for (int i = 0; i < entries; ++i) {
+            rows[(size_t) i] = plan.uses[(size_t) i].row;
+            ents[(size_t) i] = plan.uses[(size_t) i].row * kTopk + plan.uses[(size_t) i].sel;
+            bp[(size_t) i] = (uint64_t) (dblobs + (size_t) plan.uses[(size_t) i].expert * kBlob);
+        }
+        cudaMemcpy(drows, rows.data(), (size_t) entries * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dent, ents.data(), (size_t) entries * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dblobptr, bp.data(), (size_t) entries * 8, cudaMemcpyHostToDevice);
+        bool saw_tile = false, saw_partial = false;
+        for (int start = 0; start < entries; start += 20) {  // the same chunking as the block above
+            const int count = entries - start < 20 ? entries - start : 20;
+            mxfp4_expert_w1_group(dblobptr, drows, start, count, dx, dhg, latent, hidden, nullptr);
+            mxfp4_expert_w2_group(dblobptr, dent, start, count, dhg, dpart, latent, hidden, nullptr);
+            // the tiled launch over the same chunk, exactly as run_grouped_moe builds it
+            for (int i = 0; i < count; ++i) chunk_experts[(size_t) i] = plan.uses[(size_t) (start + i)].expert;
+            plan_expert_tiles(chunk_experts.data(), count, window);
+            table.assign((size_t) count, kernels::Mxfp4Tile{0, 0, 0});
+            for (const ExpertTile& t : window)
+                for (int u = 0; u < t.count; ++u)
+                    table[(size_t) (t.first + u)] = {bp[(size_t) (start + t.first)], t.first, t.count};
+            cudaMemcpy(dtile, table.data(), (size_t) count * sizeof(kernels::Mxfp4Tile), cudaMemcpyHostToDevice);
+            mxfp4_expert_w1_group_tiles(dtile, count, drows, start, dx, dht, latent, hidden, nullptr);
+            mxfp4_expert_w2_group_tiles(dtile, count, dent, start, dht, dpart, latent, hidden, nullptr);
+            for (const ExpertTile& t : window) {
+                if (t.count > 1) saw_tile = true;
+                if (t.count > 1 && t.count < halo::models::mistral5::kExpertTileMax) saw_partial = true;
+            }
+        }
+        check(saw_tile, "the tiled fixture actually exercised multi-use tiles");
+        check(saw_partial, "the tiled fixture actually exercised a partial tile");
+        std::vector<float> got_ref(out_ref.size()), got_tile(out_tile.size());
+        cudaDeviceSynchronize();
+        mxfp4_expert_combine(dw, dpart, T, kTopk, latent, dref, nullptr);  // one combine per final buffer
+        cudaDeviceSynchronize();
+        cudaMemcpy(got_ref.data(), dref, got_ref.size() * 4, cudaMemcpyDeviceToHost);
+        // re-run only the tiled kernels into a clean partials region for the second combine
+        cudaMemset(dpart, 0, (size_t) T * kTopk * latent * 4);
+        for (int start = 0; start < entries; start += 20) {
+            const int count = entries - start < 20 ? entries - start : 20;
+            for (int i = 0; i < count; ++i) chunk_experts[(size_t) i] = plan.uses[(size_t) (start + i)].expert;
+            plan_expert_tiles(chunk_experts.data(), count, window);
+            table.assign((size_t) count, kernels::Mxfp4Tile{0, 0, 0});
+            for (const ExpertTile& t : window)
+                for (int u = 0; u < t.count; ++u)
+                    table[(size_t) (t.first + u)] = {bp[(size_t) (start + t.first)], t.first, t.count};
+            cudaMemcpy(dtile, table.data(), (size_t) count * sizeof(kernels::Mxfp4Tile), cudaMemcpyHostToDevice);
+            mxfp4_expert_w1_group_tiles(dtile, count, drows, start, dx, dht, latent, hidden, nullptr);
+            mxfp4_expert_w2_group_tiles(dtile, count, dent, start, dht, dpart, latent, hidden, nullptr);
+        }
+        mxfp4_expert_combine(dw, dpart, T, kTopk, latent, dtil, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got_tile.data(), dtil, got_tile.size() * 4, cudaMemcpyDeviceToHost);
+        bool ok = true;
+        for (size_t i = 0; i < got_tile.size(); ++i) ok = ok && same_bits(got_ref[i], got_tile[i]);
+        check(ok, "tiled grouped MXFP4 experts bitwise equal the per-use group kernels");
+        cudaFree(dblobs); cudaFree(dx); cudaFree(dw); cudaFree(dref); cudaFree(dtil); cudaFree(dhg); cudaFree(dht);
+        cudaFree(dpart); cudaFree(drows); cudaFree(dent); cudaFree(dblobptr); cudaFree(dtile);
     }
     // MXFP4 decode and accumulation against the host model of mxfp4_host_model.hpp (the gate 3 of MXFP4-UNPACK.md).
     // Exact regime: the w2 codes decode to +-1, the group scales are 2^-2..2^2, and h is 0 or a signed power of two to

@@ -110,6 +110,88 @@ __global__ void combine_kernel(const float* __restrict__ weights, const float* _
     }
 }
 
+// Tile kernels (branches/halo-mistral/EXPERT-ROW-TILES.md §2). One warp per (tile,
+// output column). The warp reads the tile's weight row cooperatively once and applies
+// the decoded bytes to up to kExpertTileMax activation rows with independent register
+// accumulators. Each accumulator follows the exact per-use kernel accumulation order
+// (same strided bytes, same warp_sum butterfly), so a one-use tile result is
+// bit-identical to the per-use kernel and any tile result is deterministic across
+// replays. The persistent device tile table tiles[] has one row per chunk use (index
+// 0..n_uses): every use of a tile repeats the tile's (first, count) row, with first
+// chunk-local, and carries the blob pointer of the tile's first use. start indexes into
+// rows/entries exactly as in the per-use kernels.
+__global__ void w1_tile_kernel(const Mxfp4Tile* __restrict__ tiles, int n_uses, const int32_t* __restrict__ rows,
+                               int start, const float* __restrict__ x_rows, float* __restrict__ scratch, int latent,
+                               int hidden) {
+    const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
+    const int g = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
+    if (g >= n_uses * hidden) return;
+    const int use = g / hidden, r = g % hidden;
+    const Mxfp4Tile t = tiles[use];  // every use of a tile carries the same first/count; only the first computes
+    if (use != t.first) return;
+    const uint8_t* blob = reinterpret_cast<const uint8_t*>(t.blob);
+    const uint8_t* codes = blob + (size_t) r * 384;
+    const uint8_t* scales = blob + kW1Bytes + (size_t) r * 24;
+    const int count = t.count;
+    float acc[kExpertTileMax] = {0.f, 0.f, 0.f, 0.f};
+    for (int b = lane; b < 384; b += 32) {
+        const uint8_t c = codes[b];
+        const float sc = group_scale(scales[b >> 4]);
+        float lo, hi;
+        e2m1x2_f32(c, lo, hi);
+        for (int u = 0; u < count; ++u) {
+            const int32_t row = __ldg(&rows[start + use + u]);
+            const float* x = x_rows + (size_t) row * (size_t) latent;
+            acc[u] += sc * (lo * x[2 * b] + hi * x[2 * b + 1]);
+        }
+    }
+    float sum[kExpertTileMax];
+    for (int u = 0; u < kExpertTileMax; ++u) sum[u] = warp_sum(acc[u]);
+    if (lane == 0) {
+        for (int u = 0; u < count; ++u) {
+            const float cl = 16.f * tanhf(sum[u] / 16.f);
+            const float cb = f32_from_bf16(bf16_from_f32(cl));
+            const float r0 = cb > 0.f ? cb : 0.f;
+            const float sq = r0 * r0;
+            scratch[(size_t) (use + u) * (size_t) hidden + (size_t) r] = f32_from_bf16(bf16_from_f32(sq));
+        }
+    }
+}
+
+__global__ void w2_tile_kernel(const Mxfp4Tile* __restrict__ tiles, int n_uses, const int32_t* __restrict__ entries,
+                               int start, const float* __restrict__ h_group, float* __restrict__ partials, int latent,
+                               int hidden) {
+    const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
+    const int g = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
+    if (g >= n_uses * latent) return;
+    const int use = g / latent, row = g % latent;
+    const Mxfp4Tile t = tiles[use];  // every use of a tile carries the same first/count; only the first computes
+    if (use != t.first) return;
+    const uint8_t* blob = reinterpret_cast<const uint8_t*>(t.blob);
+    const uint8_t* codes = blob + kW2Off + (size_t) row * 2048;
+    const uint8_t* scales = blob + kW2ScalesOff + (size_t) row * 128;
+    const int count = t.count;
+    float acc[kExpertTileMax] = {0.f, 0.f, 0.f, 0.f};
+    for (int b = lane; b < 2048; b += 32) {
+        const uint8_t c = codes[b];
+        const float sc = group_scale(scales[b >> 4]);
+        float lo, hi;
+        e2m1x2_f32(c, lo, hi);
+        for (int u = 0; u < count; ++u) {
+            const float* xe = h_group + (size_t) (use + u) * (size_t) hidden;
+            acc[u] += sc * (lo * xe[2 * b] + hi * xe[2 * b + 1]);
+        }
+    }
+    float sum[kExpertTileMax];
+    for (int u = 0; u < kExpertTileMax; ++u) sum[u] = warp_sum(acc[u]);
+    if (lane == 0) {
+        for (int u = 0; u < count; ++u) {
+            const int32_t entry = __ldg(&entries[start + use + u]);
+            partials[(size_t) entry * (size_t) latent + (size_t) row] = sum[u];
+        }
+    }
+}
+
 }  // namespace
 
 void mxfp4_expert_w1_group(const uint64_t* blob_ptrs, const int32_t* rows, int start, int count, const float* x_rows,
@@ -130,6 +212,26 @@ void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, in
     w2_group_kernel<<<grid, warps * 32, 0, (cudaStream_t) stream>>>(blob_ptrs, entries, start, count, h_group, partials, latent,
                                                                     hidden);
     check("mxfp4 w2 group");
+}
+
+void mxfp4_expert_w1_group_tiles(const Mxfp4Tile* tiles, int n_uses, const int32_t* rows, int start,
+                                 const float* x_rows, float* scratch, int latent, int hidden, void* stream) {
+    if (n_uses <= 0 || latent != 768 || hidden != 4096) return;
+    const int warps = 8;
+    const unsigned grid = (unsigned) ((n_uses * hidden + warps - 1) / warps);
+    w1_tile_kernel<<<grid, warps * 32, 0, (cudaStream_t) stream>>>(tiles, n_uses, rows, start, x_rows, scratch,
+                                                                    latent, hidden);
+    check("mxfp4 w1 tiles");
+}
+
+void mxfp4_expert_w2_group_tiles(const Mxfp4Tile* tiles, int n_uses, const int32_t* entries, int start,
+                                 const float* h_group, float* partials, int latent, int hidden, void* stream) {
+    if (n_uses <= 0 || latent != 768 || hidden != 4096) return;
+    const int warps = 8;
+    const unsigned grid = (unsigned) ((n_uses * latent + warps - 1) / warps);
+    w2_tile_kernel<<<grid, warps * 32, 0, (cudaStream_t) stream>>>(tiles, n_uses, entries, start, h_group, partials,
+                                                                    latent, hidden);
+    check("mxfp4 w2 tiles");
 }
 
 void mxfp4_expert_combine(const float* weights, const float* partials, int rows, int topk, int latent, float* out,

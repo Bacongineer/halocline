@@ -1,0 +1,17 @@
+# SASS record for the tiled grouped MXFP4 kernels (branches/halo-mistral/EXPERT-ROW-TILES.md).
+#
+# Command (run in /var/tmp/m5pr667/w137, build dir build-m5-137, PATH including /opt/cuda/bin):
+#   python3 /var/tmp/m5pr667/tile_sass.py        # writes sass-old.funcs.txt / sass-new.funcs.txt
+#                                                 # (tools/halocline/sass_gate.py func_hashes() per object)
+# Comparison below pairs this branch's mxfp4_group.cu.o against the control object built at the stacked base
+# (2365151, worktree w139, build dir build/), so unchanged functions must hash identical and only the two tile
+# kernels may appear.
+#
+# sass_gate func_hashes comparison, model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o,
+# control = 2365151 build, new = this branch:
+3 identical, 0 differ, 0 gone, 2 new
+NEW: _ZN4halo6models8mistral57kernels47_ANON_14w1_tile_kernelEPKNS2_9Mxfp4TileEiPKiiPKfPfii
+NEW: _ZN4halo6models8mistral57kernels47_ANON_14w2_tile_kernelEPKNS2_9Mxfp4TileEiPKiiPKfPfii
+
+The per-use w1/w2 group kernels and the combine kernel are byte-identical to the control; the tile kernels are
+additive. Register-spill counts for the tile kernels are pending the GPU window (see the doc's State section).
