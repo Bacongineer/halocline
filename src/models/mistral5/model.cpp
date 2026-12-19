@@ -1259,6 +1259,7 @@ public:
         return {};
     }
     Result resample_row(int row, const float* bias, int32_t& token) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (row < 0 || row >= kMaxRows) return fail("mistral5: row out of range");
         if (d_mask_ == nullptr && cudaMalloc((void**) &d_mask_, (size_t) kVocab * sizeof(float)) != cudaSuccess)
             return fail("mistral5: out of device memory for the mask");
@@ -1278,6 +1279,7 @@ public:
         return {};
     }
     Result copy_logits(int row, float* out) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (row < 0 || row >= kMaxRows) return fail("mistral5: row out of range");
         if (cudaStreamSynchronize(stream_) != cudaSuccess ||
             cudaMemcpy(out, logits_ + (size_t) row * kVocab, (size_t) kVocab * sizeof(float), cudaMemcpyDeviceToHost) !=
@@ -1286,6 +1288,7 @@ public:
         return {};
     }
     Result row_logprobs(int row0, int n, const int32_t* picks, int top, float* out) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (n <= 0 || row0 < 0 || row0 + n > kMaxRows) return fail("mistral5: rows out of range");
         if (top <= 0 || top > hk::kLogprobMaxTop) return fail("mistral5: top out of range");
         if (lp_buf_ == nullptr) {

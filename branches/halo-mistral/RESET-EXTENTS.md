@@ -110,11 +110,11 @@ argument: a mark covers a class of cache, not one layer, so a layer argument wou
 the last row the restore writes back, so the bounds carry the restored range into the next reset, including a restore
 of a shorter conversation than the one before it.
 
-This branch adds the hook and no caller, because this branch has no cache-restore path: `restore_cells` is PR #142's
-work. #142's head does not call the hook either, because `raise_dirty_bounds` does not exist at that branch's base, so
-the call cannot compile there. Whichever of the two lands second must add one line, after the restore writes succeed:
-`raise_dirty_bounds(positions);`. Until then the two branches are individually correct and jointly leave a restored
-conversation's rows outside both marks, so a later reset skips them.
+This branch adds the hook, and PR #142's `restore_cells` calls `raise_dirty_bounds(positions)` once it has validated
+the image and before it writes any layer. To let #142 compile before this branch lands, #142 also adds a default no-op
+`ModelSession::raise_dirty_bounds(int64_t)`; when both changes are present, this Session method overrides it. Until
+both merge, #142 without #141 marks nothing because the base hook is a no-op; when #141 is present the call raises
+both marks and a later reset clears the restored rows.
 
 ### Host checks that ran
 
