@@ -57,7 +57,7 @@ Stop if the helper needs plan arithmetic or a kernel edit. Stop if output bits d
 
 ## Commands
 
-- Configure with `cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89`.
+- Configure with `cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON`.
 - Add `-DHALO_MODELS=mistral5` to that configure command.
 - Build with `ninja -C build-89 mistral5_expert_group_test`.
 - Run `ctest --test-dir build-89 -R '^mistral5_expert_group_test$' --output-on-failure`.
