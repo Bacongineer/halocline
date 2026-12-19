@@ -1491,8 +1491,7 @@ private:
     /// sparse caches are dirty rows, and a restore touches the target layers and the drafter's. One call covers both
     /// marks, it never lowers one, and it costs nothing to call it once per restored layer.
     void raise_dirty_bounds(int64_t row_end) {
-        dirty_target_.raise(row_end);
-        dirty_drafter_.raise(row_end);
+        raise_restore_marks(dirty_target_, dirty_drafter_, row_end);
     }
 
     size_t gdp_total_floats() const { return (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK; }

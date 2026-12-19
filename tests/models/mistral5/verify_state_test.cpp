@@ -347,15 +347,11 @@ int main() {
     // The hook a cache restore raises through (PR #142's restore_cells): both marks, and never back down.
     {
         CacheMarks target{kCapacity}, drafter{kCapacity};
-        const auto raise_both = [&](int64_t row_end) {
-            target.raise(row_end);
-            drafter.raise(row_end);
-        };
-        raise_both(30);
+        raise_restore_marks(target, drafter, 30);
         check(target.end() == 30 && drafter.end() == 30, "the hook raises both marks");
-        raise_both(12);
+        raise_restore_marks(target, drafter, 12);
         check(target.end() == 30 && drafter.end() == 30, "the hook never lowers a mark");
-        raise_both(kCapacity + 1);
+        raise_restore_marks(target, drafter, kCapacity + 1);
         check(target.end() == kCapacity && drafter.end() == kCapacity, "the hook clamps to the capacity");
         target.cleared();
         check(target.end() == 0 && drafter.end() == kCapacity, "only a completed reset clears a mark");

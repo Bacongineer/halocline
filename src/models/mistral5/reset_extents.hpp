@@ -63,4 +63,11 @@ private:
     int64_t end_ = 0;
 };
 
+/// Raise both dirty-extent marks for a cache restore. The restore writes target and drafter rows, and `raise`
+/// never lowers a mark, so one call covers both classes at any restored row count.
+inline void raise_restore_marks(CacheMarks& target, CacheMarks& drafter, int64_t row_end) {
+    target.raise(row_end);
+    drafter.raise(row_end);
+}
+
 }  // namespace halo::models::mistral5
