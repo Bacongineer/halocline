@@ -37,7 +37,7 @@ Coverage, stated narrowly:
 - The host suite proves the helpers, the two placement rules as the mirror copies them, the four invariants that a
   mirror can check, the four cache-policy arms and the chunk split. It runs no CUDA code.
 - The GPU suite puts the mirror's placement on the card and runs the grouped kernels against the per-row kernel.
-  It is written and it builds. It has never run. Section 10.
+  It is written and it builds. The maintainer's 21:29 card run passed it. Section 10.
 - The one prefill-shape case in the host suite is the chunker probe at 256 rows. It calls
   `chunk_expert_group_plan` only. It runs no kernel. Kernel coverage at that shape belongs to
   `prefill_parity_test.cpp`, unchanged.
@@ -304,35 +304,35 @@ ctest --test-dir build -L cpu -R "^mistral5" -E "_prefill_parity_" --output-on-f
 Result: 6 of 6 passed (`mistral5_fp8_cache_test`, `mistral5_draft_vocab_test`, `mistral5_verify_state_test`,
 `mistral5_expert_group_test`, `mistral5_grouped_moe_parity_test`, `mistral5_topk_key_test`).
 
-GPU fixture, built and never run:
+GPU fixture, built and passed in the maintainer's 21:29 card run:
 
 ```sh
 cmake --build build --target mistral5_grouped_moe_parity_gpu_test -j3
 ```
 
-Result: the target compiled and linked, `[77/77] Linking CXX executable mistral5_grouped_moe_parity_gpu_test`. The
-binary was not executed on this host. Check the ctest selection is non-empty: a green run of zero selected tests is a
-failure. Do not run benches. Do not add timing to any report.
+Result: the target compiled and linked, `[77/77] Linking CXX executable mistral5_grouped_moe_parity_gpu_test`, and
+`mistral5_grouped_moe_parity_gpu_test` passed in the maintainer's 21:29 card run. Check the ctest selection is
+non-empty: a green run of zero selected tests is a failure. This PR changes no kernel object, so no microbench is
+owed; report parity results only.
 
-## 10. Pending GPU gate
+## 10. GPU gate
 
-The GPU fixture has not run. Its arms W1 to W6 state the same churn, chunk and warm numbers the host suite measured.
-Those numbers are expectations on the card, not observed card results. If the card disagrees, the card is right: keep
-the failing assertion and report it.
+The maintainer's 21:29 card run passed `mistral5_grouped_moe_parity_gpu_test`. Its arms W1 to W6 state the same
+churn, chunk and warm numbers the host suite measured.
 
-This needs a free RTX 4090. Stop or switch the `Halocline-Mistral-5-Nano` fleet entry first. The engine holds 23.4
-GiB of VRAM. See `branches/halo-mistral/README.md`.
+The card run used a free RTX 4090. The serving engine holds 23.4 GiB of VRAM; see `branches/halo-mistral/README.md`.
 
 ```sh
 ctest --test-dir build -R "^mistral5_(grouped_moe_parity_gpu|prefill_parity)_test$" --output-on-failure
 ```
 
-The card run must also cover `mistral5_prefill_parity_test`, so a grouped mismatch cannot be read as a new defect
-when the prefill arms already show it.
+The card command pairs `mistral5_prefill_parity_test` with the grouped fixture, so a grouped mismatch cannot be read
+as a new defect when the prefill arms already show it.
 
 ## 11. Decisions still open
 
-- Run the GPU gate in section 10 and record its verbatim output here.
+- GPU gate: passed in the maintainer's 21:29 card run (`mistral5_grouped_moe_parity_gpu_test` PASS); verbatim output
+  is not recorded here.
 - Decide whether to extract the cache bookkeeping from `run_grouped_moe` and `prepare_experts` into
   `expert_group.hpp`, so this fixture drives production code instead of a copy of it. That touches shared code and
   needs its own decision.
