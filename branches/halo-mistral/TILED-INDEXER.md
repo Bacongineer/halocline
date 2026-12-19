@@ -1,6 +1,6 @@
 # Share index keys across verification rows
 
-Design only. [llama.cpp #33993](https://github.com/ggml-org/llama.cpp/pull/33993) proposes a small-batch tile for the four-head lightning indexer. Halocline groups top-k selection but still launches one score kernel per query row in `Session::forward_rows`.
+Implemented at `src/models/mistral5/kernels/indexer.cu` (`indexer_scores_rows_kernel` and `indexer_scores_rows`) and wired into `Session::forward_rows`; the GPU parity gate is pending. [llama.cpp #33993](https://github.com/ggml-org/llama.cpp/pull/33993) proposes a small-batch tile for the four-head lightning indexer. Halocline groups top-k selection but used to launch one score kernel per query row in `Session::forward_rows`.
 
 ### Implementation plan
 
