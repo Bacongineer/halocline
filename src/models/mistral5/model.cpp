@@ -1652,8 +1652,9 @@ private:
 
         const std::vector<ExpertGroupChunk> chunks =
             chunk_expert_group_plan(ordered, resident.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
-        // Scratch slots persist across this call's chunks: a hit skips the upload, and a full cache evicts
-        // the slot with the oldest use stamp (branches/halo-mistral/LAYERWISE-PREFILL.md).
+        // Scratch slots persist across the chunks of this grouped expert step, not across steps: a hit
+        // skips the upload, and a full cache evicts the slot with the oldest use stamp
+        // (branches/halo-mistral/LAYERWISE-PREFILL.md).
         ExpertSlotCache scratch_cache(kExperts, kGroupScratchBlobs);
         for (const ExpertGroupChunk& ch : chunks) {
             const int start = ch.start, count = ch.count;
