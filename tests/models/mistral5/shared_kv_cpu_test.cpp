@@ -1,14 +1,18 @@
 // tests/models/mistral5/shared_kv_test.cpp
 // CPU arm of the shared K/V tile study: the fp32 double-accumulating transcription against the
-// documented ULP tolerance, on the same fixture shapes as the GPU parity test. On a host without a
-// CUDA runtime every GPU arm reports the drift and cannot pass, so this file prints the per-k drift
-// report and exits zero only with HALO_MISTRAL_TIMING set, which marks the run as an explicit drift
-// report, not a gate. The bitwise verdict belongs to the GPU test (Control 0 names the current GPU
-// kernel as the bitwise reference).
+// documented ULP tolerance, on the same fixture shapes as the GPU parity test. This TU holds no GPU
+// code: the bitwise arms and the drift measurement run in the gpu suite on the card
+// (shared_kv_test.cpp), where the tile is compared with the frozen GPU kernel and with this
+// transcription (CONTRIBUTING: max absolute and relative error against both). On the host the GPU
+// output does not exist, so an unmarked run skips with an honest line and HALO_MISTRAL_TIMING=1
+// marks the explicit arms. The self-comparison inside the arms is a code control only: identical
+// inputs, identical order, a floor of 0 ULP that no GPU number is ever inferred from. The measured
+// GPU drift numbers are posted on the PR (comment 7862204577).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstdint>
 #include <cstdint>
 #include <vector>
 
