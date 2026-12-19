@@ -1,6 +1,6 @@
-# GDP single-token graph replay: direct versus replay (pending the GPU window)
+# GDP single-token graph replay: direct versus replay
 
-Protocol for branches/halo-mistral/GDP-GRAPH.md. Not run yet: the GPU is occupied by the serving engine. Every
+Protocol for branches/halo-mistral/GDP-GRAPH.md. Ran on the card at head `649b006`; results were recorded in commit `2c5d15e`. Every
 row below records the `HALO_MISTRAL_TC` state and the `kv_fp8` state of the run, because both change the kernels
 baked into the capture (the projection path switches with `HALO_MISTRAL_TC`).
 
@@ -56,7 +56,7 @@ computes or claims a speedup.
 
 ## Results
 
-Status: ran on the card at head `649b006` (RTX 4090, 450 W, bf16 KV, Mistral-5-Nano-MXFP4-mtp, 256 tokens, 3 pairs). Full table and per-run detail: `run/README.md`; raw data `run/summary.json`; logs `run/*.engine.log` and `run/*.protocol.log`.
+Status: ran on the card at head `649b006` and recorded at commit `2c5d15e` (RTX 4090, 450 W, bf16 KV, Mistral-5-Nano-MXFP4-mtp, 256 tokens, 3 pairs). Full table and per-run detail: `run/README.md`; raw data `run/summary.json`; logs `run/*.engine.log` and `run/*.protocol.log`.
 
 | Arm | TC | kv_fp8 | power limit (W) | tokens equal | ms/tok D | ms/tok G | capture cost (ms) | graph memory (MiB) |
 |---|---|---|---|---|---|---|---|---|

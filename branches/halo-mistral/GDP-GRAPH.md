@@ -16,7 +16,7 @@ Compare direct execution and replay for consecutive tokens, a state reset and a 
 
 This experiment does not require either read-ahead draft. Keep placement fixed when comparing it with the workspace proposal in #130.
 
-## State: implemented, GPU validation pending
+## State: implemented and run on the card
 
 `forward_rows` takes an explicit `is_decode` flag; only `decode_window` passes it. Prefill's last chunk and
 `prefill_embeddings` run one row with the flag false, so single-row alone never gates the graph (review point 1).
@@ -55,8 +55,9 @@ Host tests: `mistral5_graph_plan_test` covers the state machine, the exclusions,
 all 32 GDP layers (`kGdpLayers`, model.cpp:59) and both values of the KV and TC flags (128 keys) and fails on any repeated key, so a key that
 dropped the layer index or either flag, or whose bits overlapped, would collide in the loop; it also checks the
 bit layout through the public constants.
-The comparison table for the GPU window records `HALO_MISTRAL_TC` and `kv_fp8` state per run
-(`branches/halo-mistral/evals/2026-12-19/gdp-graph/README.md`): direct versus replay, consecutive tokens, state
-reset and a fresh session, with greedy-token equality, capture cost, graph memory and steady-state latency as
-separate rows. The mistral host suite passes 6/6 without a card; graph parity, latency and capture counts are
-pending the GPU window. No speed claim.
+The card run is recorded at commit `2c5d15e` (script run at `649b006`) in
+`branches/halo-mistral/evals/2026-12-19/gdp-graph/README.md` and `run/README.md`, with raw data in
+`run/summary.json`. At `HALO_MISTRAL_TC` 0 and 1: 256-token greedy streams match between direct (D) and graph (G),
+and reset and fresh-session streams match; steady-state ms/token is D 25.503 vs G 25.242 (tc0) and D 38.432 vs
+G 38.270 (tc1); capture cost is -1.736 ms (tc0) and -2.359 ms (tc1); graph memory is +4.0 MiB; capture lines are
+G 32 and D 0 every run. The mistral host suite passes 6/6 without a card. No speed claim.
