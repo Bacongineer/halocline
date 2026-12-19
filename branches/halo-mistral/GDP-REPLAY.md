@@ -6,9 +6,9 @@ Design only. [llama.cpp #35025](https://github.com/ggml-org/llama.cpp/pull/35025
 
 - Keep the pre-window GDP and convolution snapshot in `Session::decode_window`. Leave single-row decode unchanged.
 - In `forward_rows`, retain the raw convolution inputs, decay and beta per layer and verification row. Bound this journal by the verification width. Do not reuse scratch that another layer overwrites.
-- In `settle`, derive the retained row count from `pos - pend_pos_`. Keep the live state on full acceptance. Restore the initial snapshot on complete rejection.
+- In `settle`, derive the retained row count from `pos - pend_pos_`. Keep the live state on full acceptance. Restore the initial snapshot on complete rejection. Clear the pending replay records after every `settle`: full acceptance, complete rejection and each partial prefix alike. A settled window leaves no journal entry that a later `settle` could read.
 - For a partial prefix, restore that snapshot and replay only retained rows. Apply convolution and all three GDP updates in their original order. Do not rerun expert routing or advance MTP history twice.
-- Invalidate pending records on reset or external state restoration. Update workspace accounting before changing the slot allocation.
+- Invalidate pending records on reset or external state restoration. Add the journal bytes to `session_fixed_vram_bytes` (`src/models/mistral5/model.cpp:130-142`), which sizes `gdp_slots_` and `conv_slots_` with `kMaxWindow`, and shrink those two buffers to one slot each as part of the design.
 
 ### Checks
 
@@ -20,7 +20,7 @@ Design only. No code on this branch implements the replay: the first attempt (`9
 
 What that attempt got wrong, so the next one starts from facts:
 
-- It shrank `gdp_slots_` and `conv_slots_` to one slot while `settle` still called `state_restore_slot`, which returns the accepted row count. A partial acceptance therefore restored from a slot index above the allocation. One GDP slot is `kGdpLayers * kGdpHeads * kGdpV * kGdpK` = 6,291,456 floats (24 MiB) and one convolution slot is 1,622,016 floats (6.19 MiB), so `kept` = 3 started a device copy 48 MiB into a 24 MiB buffer.
+- It shrank `gdp_slots_` and `conv_slots_` to one slot while `settle` still called `state_restore_slot`, which returns the accepted row count. A partial acceptance therefore restored from a slot index above the allocation. One GDP slot is `kGdpLayers * kGdpHeads * kGdpV * kGdpK` = 6,291,456 floats (24 MiB) and one convolution slot is 1,622,016 floats (6.19 MiB), so `kept` = 3 started a device copy 48 MiB past the end of the 24 MiB buffer.
 - It journaled inputs that nothing read. `journal_T_` was only ever assigned zero, and no path copied out of `journal_qraw_`, `journal_kraw_`, `journal_vraw_`, `journal_decay_` or `journal_beta_`. Five device-to-device copies per row per GDP layer bought nothing.
 - Its own constants disagreed. `journal.hpp` set `kJournalLayers = 20` with the comment `// kGdpLayers`, while the engine's `kGdpLayers` is 32 (`model.cpp:59`), and the write used `t * kJournalLayers + b.gdp_index`. With 32 layers that stride makes consecutive rows overlap, and the estimate sized the buffer for a layout the writes did not use.
 
