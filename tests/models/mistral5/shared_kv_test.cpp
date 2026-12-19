@@ -137,6 +137,19 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
         if (u > worst) worst = u;
         off += within_ulp(got[i], cpu[i]) ? 0 : 1;
     }
+    // Resource readback for the shared dynamic tile (restored per review 7849516516): the layout size for
+    // the launched geometry (G = 2 heads per block, C = 128 rows per tile) is pinned, the launcher runs
+    // successfully at every k (each round above launches with the request set), and the size fits the
+    // device opt-in maximum.
+    {
+        int max_shared = 0;
+        CHECK(cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0) == cudaSuccess);
+        const size_t want = halo::models::mistral5::kernels::sparse_tile_shared_bytes(2, 128);
+        CHECK(want == 84480u);
+        CHECK(want <= static_cast<size_t>(max_shared));
+        std::printf("resource: tile dynamic shared %zu B, device opt-in max %d B\n", want, max_shared);
+    }
+
     if (worst > worst_overall) worst_overall = worst;  // reported once at the end
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
