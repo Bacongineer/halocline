@@ -8,9 +8,10 @@ Design only. [llama.cpp draft #33946](https://github.com/ggml-org/llama.cpp/pull
 - Process each layer across the group in causal order. Keep GDP history, convolution state and sparse KV writes in token order.
 - Collect each block's routed uses before the grouped expert step. Map each expert to its consumer rows across blocks. Preserve the original selection index for combination.
 - In `run_grouped_moe`, schedule each scratch upload before its consumers. Process all queued rows for that expert before reusing the slot. Do not assume the union fits in VRAM.
-- Cancellation rule: `r.stop` (`model.cpp:1206`) is read only between prefill blocks, and the chunk loop queues only
-  asynchronous copies and kernels on the compute stream, never a cancellation point. A dropped block is dropped
-  before its first upload, so no layer state runs ahead of the reported prefix and there is nothing to roll back.
+- Cancellation rule: `r.stop` (`model.cpp:1208`) is read only between prefill blocks, after a block's `forward_rows`
+  returned and the stream synced; there is no cancellation point inside `forward_rows` or inside a grouped step.
+  A stop drops the next block before its first upload, so no layer state runs ahead of the reported prefix and
+  there is nothing to roll back.
 - Memory estimate: the shipped change adds no per-block buffers. `streams_` is `R * 3 * kH * 2` (model.cpp:1010)
   and `expert_partials_` is `R * kTopK * kMoeLatent * 4` (model.cpp:1047). At `R = 16` those are 294,912 B and
   491,520 B. The per-row and per-block totals stay in `prefill_row_vram_bytes` and `prefill_scratch_vram_bytes`
@@ -35,6 +36,6 @@ Safety, which the chunk loop enforces:
 - Within one chunk the chunk planner still limits distinct scratch experts to the scratch blob count (`kGroupScratchBlobs`), which is also the slot cache capacity.
 - Arithmetic is unchanged: the combine step reads the same pointer table, and each expert's bytes are identical.
 
-Cancellation rule: cancellation is checked only at block and group boundaries, and every wait is bounded. A rebind queues an asynchronous copy on the compute stream; the next block boundary stops the request.
+Cancellation rule: cancellation is checked only between prefill blocks, after `forward_rows` and the stream sync. There is no check inside `forward_rows` or inside a grouped step; the chunk loop queues only asynchronous copies and kernels on the compute stream, so the next block boundary stops the request.
 
 Layer-major grouping across blocks is the measured follow-up, not this change: it needs the separate memory estimate the plan asks for, `R * 3 * kH * 2` bytes of residual streams and `R * kTopK * kMoeLatent * 4` bytes of expert partials per extra block. This change removes the repeated upload those blocks would pay while adding no device allocation: the slot cache reuses the same scratch blobs, and its host table is `kExperts` ints.
