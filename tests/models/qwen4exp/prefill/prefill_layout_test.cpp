@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
                         const bool ok = Prefill::layout_fits(g, ss, T, src, &used, &cap);
                         ++cases;
                         if (cap >= used) worst_headroom = std::min<uint64_t>(worst_headroom, cap - used);
-                        if (!ok) {
+                        if (!ok || (src && used != cap)) {
                             ++fails;
                             std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu\n",
                                         mode.c_str(), kv_mode, (long long) stream_min, ring, (long long) T, (int) src,
