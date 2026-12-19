@@ -1,6 +1,6 @@
 # Skip sparse selection when the whole prefix fits
 
-Design only. [NemoChonk in llama.cpp](https://github.com/ggml-org/llama.cpp/blob/87a9305f08205364d0b1c3fcee77ef72f6477501/src/models/nemochonk.cpp#L321-L351) stores each index key but skips ranking when every key fits. Halocline still sorts these keys in `indexer_topk_kernel`. The selected set is identical, but the reduction order may differ.
+Implemented (branch `m5-short-prefix`); the implementation and card results below are the shipped state. [NemoChonk in llama.cpp](https://github.com/ggml-org/llama.cpp/blob/87a9305f08205364d0b1c3fcee77ef72f6477501/src/models/nemochonk.cpp#L321-L351) stores each index key but skips ranking when every key fits. Halocline sorted these keys in `indexer_topk_kernel`; the shipped window skips that ranking when the whole prefix fits `kSparseTopK`. The selected set is identical, but the reduction order may differ.
 
 ### Implementation plan
 
@@ -61,10 +61,9 @@ What ships:
   (`tests/models/mistral5/sparse_bypass_test.cpp`: parse rows and the predicate rows at thresholds 64 and 2048).
 - The two `-L gpu` tests compiled and were not run: the worker host must not touch the GPU.
 
-### Pending GPU gates (none has run; exact commands)
+### Card gates (partially run; exact commands)
 
-The GPU host runs these in order. Nothing here claims a speed or quality number; the change ships behind
-`Auto` with no measured gain claimed.
+The GPU host runs these in order. Recorded card results and the still-open gates are below.
 
 1. Kernel and engine fixture (needs a card; the engine part needs a pack as argument or `HALO_MISTRAL5_PACK`):
 
@@ -76,7 +75,8 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
    The kernel section asserts the contiguous mode is bitwise the identity index table and matches a double
    CPU reference. The engine section runs one fixed 12-token prompt through the real engine with
    `--diag-sparse-force full` and `bypass` and prints the two greedy chains; the comparison is printed,
-   not asserted.
+   not asserted. Recorded on the card: section 1 passes (`sparse_attn` contiguous against the double CPU
+   reference: max abs 3.4e-8, max rel 1.355e-5).
 2. Greedy identity, full against bypass (the review's "state the quality gate"). `tools/greedy_identity.py`
    takes two binaries, so wrap the same binary with the two forced modes; the tool pins `--adapt-swaps 0`
    and `--max-context 8192` itself:
@@ -92,6 +92,7 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
    `--spec 0` keeps the target path only; the drafter is a follow-up. TC: the change never alters `n_tok`,
    so the `n_tok > 8` kernel switch and the `HALO_MISTRAL_TC` rounding see the same row sets in both
    modes; one identity run with `HALO_MISTRAL_TC=1` in both wrappers records that.
+   Status: open, not run on the card.
 3. KLD against the frozen BF16 base, through the decode path:
 
    ```sh
@@ -103,10 +104,16 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
    Threshold: no numeric KLD limit for mistral5 exists in this repository, so the acceptance is
    operator-set; the mechanism is `ppl_gate.py --diff`'s paired interval (`docs/precision/quality.md`).
    If the numbers move, `docs/precision/` gains a mistral5 page in the same commit.
+   Status: blocked; the frozen mistral5 KLD base is absent on this host (recorded in the eval README).
 4. Timing before any merge (the review's ABBA demand): ABBA the previous build against this one with
    `halocline-bench`, expert tier pinned to the same placement in both arms, short-prompt prefill and
    decode timed separately, the GPU power limit recorded from `nvidia-smi`, and the raw logs and command
-   lines kept in `evals/<date>/m5-short-prefix/`. No speed claim exists until that directory does.
+   lines kept in `branches/halo-mistral/evals/2026-12-19/short-prefix/`. Recorded screening run on the
+   card (one fixture, host RAM/SSD tier not pinned, 450 W, both arms 3640 slots, `--diag-sparse-force
+   full` against `bypass`): decode means 49.53 vs 54.05 tok/s (full spread 5.52, A1 cold; bypass spread
+   0.07); warm full 52.29 -> bypass +3.4%. Prefill warm flat: 135.2 vs 135.1 engine tok/s. Rows and
+   README are in that eval directory. The ABBA of the previous build against this one with expert tiers
+   pinned is still open.
 5. SASS record (CPU only, recorded in `gates/m5-short-prefix/`): per-object and per-function hashes from
    `tools/halocline/sass_gate.py` over the nine `model_mistral5` CUDA objects, base 20d1888 (`buildbase`)
    against head 4dd4b9b (`build132`), CUDA 13.5, sm_89, Release. `sass-object-compare.txt` reports
