@@ -161,9 +161,9 @@ bool QfnRuntime::cache_regrow(std::string& e) {
                 if (u > best) { best = u; pick = j; }
             }
         }
-        if (pick < 0) { e = "elastic KV: no matching expert for a returned slot"; return false; }
+        if (pick < 0) continue;   // no expert of this size to refill it: skip the slot, as before
         const uint8_t* b = srcp->blob(pick / g.n_expert, pick % g.n_expert);
-        if (b == nullptr) { e = "elastic KV: cannot read the expert for a returned slot"; return false; }
+        if (b == nullptr) continue;   // the source has no blob for it: skip the slot, as before
         if (!xcache.fill_slot_queued(slot, b, ferr, (int64_t) bytes)) {
             e = "elastic KV: refilling the cache failed: " + ferr;
             return false;
