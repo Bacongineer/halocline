@@ -189,6 +189,19 @@ int main() {
         round(f, idx, k, "sorted");
     }
 
+    // Resource readback for the shared dynamic tile (restored per review 7849516516): the layout size for
+    // the launched geometry (G = 2 heads per block, C = 128 rows per tile) is pinned, the launcher runs
+    // successfully at every k (each round above launches with the request set), and the size fits the
+    // device opt-in maximum.
+    {
+        int max_shared = 0;
+        CHECK(cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0) == cudaSuccess);
+        const size_t want = halo::models::mistral5::kernels::sparse_tile_shared_bytes(2, 128);
+        CHECK(want == 84480u);
+        CHECK(want <= static_cast<size_t>(max_shared));
+        std::printf("resource: tile dynamic shared %zu B, device opt-in max %d B\n", want, max_shared);
+    }
+
     // The launcher guard (heads odd, k = 0, k > 2048) aborts by design, so it is not exercised here; the
     // sweep above pins every geometry the engine produces.
     std::printf("max CPU-transcription drift: %.0f ULP across the fixture\n", worst_overall);
