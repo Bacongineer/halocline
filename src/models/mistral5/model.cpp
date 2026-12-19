@@ -1861,6 +1861,9 @@ private:
         for (auto& kv : graphs_) cudaGraphExecDestroy(kv.second);
         graphs_.clear();
         graph_poisoned_ = true;
+        // A failed capture or launch leaves the CUDA last error set. A later direct kernel's own check()
+        // would report that stale error instead of its own launch result.
+        (void) cudaGetLastError();
     }
 
     bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows,
