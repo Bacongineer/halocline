@@ -25,7 +25,7 @@ Count actual upload bytes, not routing selections. Compare repeated and disjoint
 
 ### State
 
-Implemented inside `run_grouped_moe` (`src/models/mistral5/model.cpp`). No speed or byte result is available yet: the GPU arms in `branches/halo-mistral/evals/2026-12-19/layerwise-prefill/` wait for an exclusive GPU window.
+Implemented inside `run_grouped_moe` (`src/models/mistral5/model.cpp`). The 2026-12-19 screening run is recorded in `branches/halo-mistral/evals/2026-12-19/layerwise-prefill/README.md`: multi-block prompt (8353 tokens, 5 prefill blocks), control `build135ctl` against reuse `build135`, uploads/bytes/rebinds for conv, struct and prose. Timing is flat and reuse shows no consistent upload reduction on generic prompts (about 13k rebinds per run); the upload-byte benefit is not demonstrated on those runs. The four-configuration protocol in the eval README still needs its full comparison with the instrumented control; the base binary lacks the counters.
 
 What the change does: the scratch slot assignment persists across the grouped chunks of one grouped expert step instead of restarting per chunk. `src/models/mistral5/expert_slot_cache.hpp` holds the policy as pure host code - expert to slot stays bound across chunks, a hit skips the upload, and a full cache evicts the slot with the oldest use stamp. The host test `mistral5_expert_slot_cache_test` pins the hit, eviction, remap and tie rules.
 
