@@ -395,9 +395,10 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint1
     for (int base = 0; base < kk; base += kSparseTileC) {
         const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;  // rows in this tile
         // K staging: warp w stages rows w, w+8, ...; four passes of 32 four-byte words, no conflict.
-        // idx is read only for staged rows: base + r < base + nt <= kk.
+        // idx is read only for staged rows: base + r < base + nt <= kk; nullptr selects contiguous positions.
         for (int r = warp; r < nt; r += 8) {
-            const uint32_t* srow = reinterpret_cast<const uint32_t*>(kc + (size_t) idx[base + r] * 256);
+            const int pos = idx != nullptr ? idx[base + r] : base + r;
+            const uint32_t* srow = reinterpret_cast<const uint32_t*>(kc + (size_t) pos * 256);
             uint32_t* trow = tile + r * 129;
             #pragma unroll
             for (int w = 0; w < 4; ++w) trow[w * 32 + lane] = srow[w * 32 + lane];
@@ -463,7 +464,8 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint1
     for (int base = 0; base < kk; base += kSparseTileC) {
         const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;
         for (int r = warp; r < nt; r += 8) {
-            const uint32_t* srow = reinterpret_cast<const uint32_t*>(vc + (size_t) idx[base + r] * 256);
+            const int pos = idx != nullptr ? idx[base + r] : base + r;
+            const uint32_t* srow = reinterpret_cast<const uint32_t*>(vc + (size_t) pos * 256);
             uint32_t* trow = tile + r * 129;
             #pragma unroll
             for (int w = 0; w < 4; ++w) trow[w * 32 + lane] = srow[w * 32 + lane];
@@ -608,7 +610,7 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
 void sparse_attn_ref_for_test(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
                               int k, int heads, int head_dim, float scale, float* out, void* stream) {
     if (head_dim != 256 || k <= 0 || k > 2048) {
-        std::fprintf(stderr, "mistral5 sparse_attn_ref_for_test: bad geometry k=%d\n", k);
+        halo::log::error("halo mistral5", "sparse_attn_ref_for_test: bad geometry k=%d", k);
         std::abort();
     }
     sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);

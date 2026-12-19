@@ -62,13 +62,13 @@ void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float*
 void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
 
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
-// idx: [k] selected positions, out: [heads][head_dim].
+// idx: [k] selected positions or nullptr for contiguous positions [0, k), out: [heads][head_dim].
 // One fast path: every call runs the shared K/V tile kernel (G heads per block, C-row K and V tiles in
 // dynamic shared). The model geometry is heads % 2 == 0, head_dim 256, 1 <= k <= 2048; any other geometry
 // is refused at launch. The tile kernel's barriers: __syncthreads after each K tile load before any dot
 // reads it, before the score phase writes shared, before each V tile load overwrites the tile buffer, and
 // before the next tile load; the softmax phases keep the per-head barriers of the per-head kernel. Threads
-// with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k.
+// with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k when it is not null.
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
 
