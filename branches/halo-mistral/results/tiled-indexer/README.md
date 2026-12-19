@@ -1,4 +1,4 @@
-# Tiled indexer ABBA timing (2026-12-19, mirage RTX 4090 450 W)
+# Tiled indexer ABBA timing (2026-12-19, host RTX 4090 450 W)
 
 REF: base `20d1888` (`buildbase`, sha256 `299f756528949650bd0ece52ac31519b61b562852879119b56445ac96c89689c`).
 NEW: branch head `51f48c83` (`build133`, sha256 `09dd35cb5c108e7d662227bfaa3490e90a2b05a6edb0abc10d0c739053b296f8`).
