@@ -20,7 +20,6 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
-#include "journal.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -137,12 +136,9 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
              + 4                                                        // pick_zero_
              + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4     // gdp_state_
              + (size_t) kGdpLayers * 3 * kConvCh * 4;                  // conv_state_
-    if (draft && spec >= 2) {
-        // One snapshot slot pair, not one per row: the replay journal replaces the kMaxWindow row slots.
-        // The journal bytes are part of the fixed footprint so the estimate matches the allocation.
-        n += (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4 + (size_t) kGdpLayers * 3 * kConvCh * 4;
-        n += journal_bytes(kJournalSlots);
-    }
+    if (draft && spec >= 2)
+        n += (size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4
+           + (size_t) kMaxWindow * kGdpLayers * 3 * kConvCh * 4;
     if (kv_fp8)
         n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) f8::kKvRowBytes + (size_t) f8::kIndexerRowBytes);
     else
@@ -1029,16 +1025,8 @@ public:
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
         ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_state_);
         if (draft_ && spec_ >= 2) {
-            // One snapshot slot pair plus the replay journal (review: the slot buffers shrink to one and the
-            // journal bytes are part of the fixed footprint).
-            ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
-            ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_slots_);
-            ok = ok && A((size_t) kJournalSlots * kJournalLayers * 3072, 4, journal_qraw_) &&
-                 A((size_t) kJournalSlots * kJournalLayers * 9216, 4, journal_kraw_) &&
-                 A((size_t) kJournalSlots * kJournalLayers * 4608, 4, journal_vraw_) &&
-                 A((size_t) kJournalSlots * kJournalLayers * 24, 4, journal_decay_) &&
-                 A((size_t) kJournalSlots * kJournalLayers * 72, 4, journal_beta_);
-            if (ok) journal_gdp_ = gdp_slots_;  // the single snapshot lives in slot 0
+            ok = ok && A((size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
+            ok = ok && A((size_t) kMaxWindow * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
         }
         if (kv_fp8_) {
             ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kKvRowBytes, 1, kv_cache_fp8_);
@@ -1155,13 +1143,9 @@ public:
         if (Result s = settle(r.pos); !s.ok()) return s;
         const bool capture = T > 1;
         if (capture) {
-            if (gdp_slots_ == nullptr || conv_slots_ == nullptr || journal_gdp_ == nullptr)
-                return fail("mistral5: no state slots for a verify window");
-            // The pre-window snapshot occupies slot 0; the journal holds the replay inputs (one reserve for
-            // the current window - no second copy can be live at settle).
+            if (gdp_slots_ == nullptr || conv_slots_ == nullptr) return fail("mistral5: no state slots for a verify window");
             if (!state_to_slot(0)) return fail("mistral5: saving the state before the verify window failed");
             state_capture_T_ = T;
-            journal_T_ = 0;
         }
         if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture)) return fail("mistral5: forward failed");
         hk::SamplerParams sp{};
@@ -1475,10 +1459,6 @@ private:
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
         const int n = (int) (pos - pend_pos_);
         if (state_capture_T_ > 0) {
-            // Clear the pending replay data on every settle branch (review): full acceptance (n == capture,
-            // primary state kept), complete rejection (n == 0, snapshot restored below) and every partial
-            // prefix in between. The journal reserve holds no live data afterwards.
-            journal_T_ = 0;
             const int slot = state_restore_slot(n, state_capture_T_);
             if (slot >= 0 && !slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
             state_capture_T_ = 0;
@@ -1945,25 +1925,16 @@ private:
                     rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
                                          kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
                     if (save_state_rows && t < T - 1) {
-                        // Journal the recurrent inputs of row t (conv inputs, decay, beta) for the replay at
-                        // settle. The layout is [row][layer]: a replay needs every layer's inputs for the kept
-                        // rows, so each GDP layer writes its own slice of the row. The journal replaces the
-                        // per-row snapshot copies, so no other slot copy runs while a window is captured.
-                        const size_t joff = ((size_t) t * kJournalLayers + (size_t) b.gdp_index);
-                        if (cudaMemcpyAsync(journal_qraw_ + joff * 3072, qraw_ + (size_t) t * 3072,
-                                            (size_t) 3072 * sizeof(float), cudaMemcpyDeviceToDevice, stream_) !=
-                                                cudaSuccess ||
-                            cudaMemcpyAsync(journal_kraw_ + joff * 9216, kraw_ + (size_t) t * 9216,
-                                            (size_t) 9216 * sizeof(float), cudaMemcpyDeviceToDevice, stream_) !=
-                                                cudaSuccess ||
-                            cudaMemcpyAsync(journal_vraw_ + joff * 4608, vraw_ + (size_t) t * 4608,
-                                            (size_t) 4608 * sizeof(float), cudaMemcpyDeviceToDevice, stream_) !=
-                                                cudaSuccess ||
-                            cudaMemcpyAsync(journal_decay_ + joff * 24, decay_ + (size_t) t * 24,
-                                            (size_t) 24 * sizeof(float), cudaMemcpyDeviceToDevice, stream_) !=
-                                                cudaSuccess ||
-                            cudaMemcpyAsync(journal_beta_ + joff * 72, beta_ + (size_t) t * 72,
-                                            (size_t) 72 * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                        const int slot = state_slot_after_row(t);
+                        const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
+                        const size_t conv_layer = (size_t) 3 * kConvCh;
+                        const size_t gi = (size_t) b.gdp_index;
+                        if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
+                                            gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                            cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
+                                            conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
                             return false;
                     }
                 }
@@ -2234,19 +2205,6 @@ private:
     int32_t pend_tokens_[kMaxRows]{};
     int64_t tail_cell_ = -1;
     int n_draft_ = 0;
-    // Replay journal for partial verification (branches/halo-mistral/GDP-REPLAY.md): the pre-window snapshot
-    // lives in slot 0 (journal_gdp_ / conv_slots_ slot 0) and the per-row conv inputs, decay and beta of the
-    // current window are journald here. The reserve is for the current window only: the journal written
-    // during the current window is always read back within that same window (GDP layers precede sparse
-    // layers, so replayed rows cannot journal again), so one buffer pair is enough. journal_T_ is cleared on
-    // every settle branch and on reset.
-    float* journal_gdp_ = nullptr;  // the slot-0 snapshot handle for replay
-    float* journal_qraw_ = nullptr;
-    float* journal_kraw_ = nullptr;
-    float* journal_vraw_ = nullptr;
-    float* journal_decay_ = nullptr;
-    float* journal_beta_ = nullptr;
-    int journal_T_ = 0;
     double timing_total_ms_ = 0, timing_sparse_sync_ms_ = 0, timing_router_sync_ms_ = 0;
     int64_t timing_tokens_ = 0;
 };
