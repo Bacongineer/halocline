@@ -1,8 +1,10 @@
 # Decode packed MXFP4 pairs without changing the pack
 
-State (2026-12-18, branch `m5-mxfp4-unpack`): implemented in `e2m1x2_f32`, wired into the four MXFP4 expert decode
-loops, and checked on the host CPU. The SASS record is under `gates/mxfp4-unpack/`. No GPU run was made here: the GPU
-parity and quality gates are listed at the end with their exact commands, and they have not run.
+State (2026-12-19, branch `m5-mxfp4-unpack`): implemented in `e2m1x2_f32`, wired into the four MXFP4 expert decode
+loops, checked on the host CPU, and passed on the card in the maintainer's 21:29 run. The SASS record is under
+`gates/mxfp4-unpack/`. The 21:29 run passed `mistral5_prefill_parity_test` (gate 3: 1536 checked, max rel(terms)
+4.07e-08), `narrow_bf16_parity`, `mistral5_fp8_cache_gpu_test`, `mistral5_indexer_test` and `mistral5_router_test`.
+Greedy identity, microbench, ABBA and KLD are still pending.
 
 ## Plan (as submitted at 20d1888)
 
@@ -111,7 +113,8 @@ The four differing functions are unchanged in identity from the previous record:
 `mxfp4.cu.o`, and `w1_group_kernel` and `w2_group_kernel` in `mxfp4_group.cu.o`. `combine_kernel` sits in one of the
 changed objects and was not touched: it hashes the same on both sides, `8746514e43780605`.
 
-Base is `20d1888` (the branch base) and head is `1b3768b`. Both sides were built with CUDA 13.5 (V13.5.79) for `sm_89`
+Base is `20d1888` (the branch base) and head is `2f0d4be`, the SASS record commit (code tree same as `1b3768b`, the
+head recorded in that commit's message). Both sides were built with CUDA 13.5 (V13.5.79) for `sm_89`
 in Release, with `WERROR` at its default (OFF). The rows use the ninja object target names
 (`CMakeFiles/<target>.dir/<path>.cu.o`) on both sides, as `tools/halocline/sass_gate.py` prints them. The parent (base
 `20d1888`) objects were built in their own build directory this time. The anonymous namespace tag the two build
@@ -171,7 +174,7 @@ copy outside the checkout, gave: a table word changed by one bit, or the widenin
 sign OR removed. Each run exits 1 with 8 `FAIL` lines covering the value table, the 256-byte comparisons, the lane
 partials, the warp sums and the relative-error bounds.
 
-## Pending gates (GPU; none of these ran here)
+## GPU gates: run status
 
 A host model of `prmt.b32` cannot show what the instruction does on the card. These gates close that gap.
 
@@ -181,6 +184,8 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
        cmake --build build --target mistral5_prefill_parity_test -j3
        ctest --test-dir build -R mistral5_prefill_parity_test --output-on-failure
 
+   Result: passed in the maintainer's 21:29 card run.
+
 2. The header's shared E2M1 table on the card. `narrow_bf16_parity` predates this change and checks the existing
    `e2m1x8_bf16x2_via_f16` route; it proves the shared table words behave on the device, but it does not call
    `e2m1x2_f32` (that gap closes with gate 3):
@@ -188,26 +193,28 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
        cmake --build build --target narrow_bf16_parity -j3
        ctest --test-dir build -R narrow_bf16_parity --output-on-failure
 
+   Result: passed in the maintainer's 21:29 card run.
+
 3. The GPU parity case this change needed: the three fixtures in `tests/models/mistral5/prefill_parity_test.cpp`,
    committed with this update. `mxfp4_host_model.hpp` holds the host model (the same `prmt.b32`-model, pair decoder and
    UE8M0 scale arithmetic `mistral5_mxfp4_decoder_test.cpp` runs, factored to a shared header). The fixtures run the
    grouped w1/w2 and combine kernels over an expert blob's rows on the card: exact-dyadic codes and scales so every
    term is exact in f32 (bitwise against the host model), random codes against a double reference with a 1e-5 bound on
    the relative error of the summed terms, and `combine` against the host `fmaf` chain bitwise. They compiled clean
-   with `-Wall -Wextra -Wpedantic`; they have not run, because this change has no GPU window. They are gated as
-   `halo_gpu_test`, so a cardless `ctest` skips them with exit 77 rather than false-passing.
+   with `-Wall -Wextra -Wpedantic`. In the maintainer's 21:29 card run gate 3 passed: 1536 checked, max rel(terms)
+   4.07e-08. They are gated as `halo_gpu_test`, so a cardless `ctest` skips them with exit 77 rather than
+   false-passing.
 
-4. Bitwise-unchanged engine output, with the expert tiers pinned (CONTRIBUTING item 3):
+4. Bitwise-unchanged engine output, with the expert tiers pinned (CONTRIBUTING item 3). Pending:
 
        python3 tools/greedy_identity.py <previous build>/halocline build/halocline --model <mistral5 pack> -- --spec 0
 
-5. Kernel time and end-to-end speed, which decide whether this merges at all (CONTRIBUTING item 2): a microbench line
+5. Kernel time and end-to-end speed, which decide whether this merges at all (CONTRIBUTING item 2). Pending: a microbench line
    and an `halocline-bench` row, at a stated power limit, ABBA against the parent build with the tiers pinned. The
    instruction counts above are a reason to measure, not a measured gain.
 
 ## Not done
 
-No GPU run of any kind. Until gate 1 or 3 runs, the claim that the kernels' output bits are unchanged rests on the
-unchanged expression and the unchanged FP mix in SASS, not on measured output. No kernel time, no KLD or PPL figure, no
-`halocline-bench` row. The gate 3 fixtures exist and compile but have not run. The `kBlobBytes` warning in `mxfp4.cu`
-is left where it is.
+Greedy identity, microbench, ABBA and KLD have not run. The claim that the kernels' output bits are unchanged now
+rests on the card parity pass recorded above. No kernel time, no KLD or PPL figure, no `halocline-bench` row. The
+`kBlobBytes` warning in `mxfp4.cu` is left where it is.
