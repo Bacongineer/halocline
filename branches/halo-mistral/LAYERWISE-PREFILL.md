@@ -12,8 +12,8 @@ Design only. [llama.cpp draft #33946](https://github.com/ggml-org/llama.cpp/pull
   returned and the stream synced; there is no cancellation point inside `forward_rows` or inside a grouped step.
   A stop drops the next block before its first upload, so no layer state runs ahead of the reported prefix and
   there is nothing to roll back.
-- Memory estimate: the shipped change adds no per-block buffers. `streams_` is `R * 3 * kH * 2` (model.cpp:1010)
-  and `expert_partials_` is `R * kTopK * kMoeLatent * 4` (model.cpp:1047). At `R = 16` those are 294,912 B and
+- Memory estimate: the shipped change adds no per-block buffers. `streams_` is `R * 3 * kH * 2` (model.cpp:1012)
+  and `expert_partials_` is `R * kTopK * kMoeLatent * 4` (model.cpp:1049). At `R = 16` those are 294,912 B and
   491,520 B. The per-row and per-block totals stay in `prefill_row_vram_bytes` and `prefill_scratch_vram_bytes`
   (model.cpp:98, 121), so a grouped estimate is compared against them in code. The reuse window adds one int per
   expert and one per slot, sized by `kGroupScratchBlobs`.
@@ -30,7 +30,7 @@ Implemented inside `run_grouped_moe` (`src/models/mistral5/model.cpp`). No speed
 What the change does: the scratch slot assignment persists across the grouped chunks of one grouped expert step instead of restarting per chunk. `src/models/mistral5/expert_slot_cache.hpp` holds the policy as pure host code - expert to slot stays bound across chunks, a hit skips the upload, and a full cache evicts the slot with the oldest use stamp. The host test `mistral5_expert_slot_cache_test` pins the hit, eviction, remap and tie rules.
 
 Safety, which the chunk loop enforces:
-- The reuse window is one grouped expert step. `slot_expert_`, `expert_slot_` and `slot_stamp_` are session members (`src/models/mistral5/model.cpp`); `ExpertSlotCache` is built per step (`model.cpp:1657`). A slot bound inside a step stays bound across that step's chunks; nothing is promised between steps, so an expert with more consumers than slots keeps its upload only while the consumers are inside one step.
+- The reuse window is one grouped expert step. `slot_expert_`, `expert_slot_` and `slot_stamp_` are session members (`src/models/mistral5/model.cpp`); `ExpertSlotCache` is built per step (`model.cpp:1660`). A slot bound inside a step stays bound across that step's chunks; nothing is promised between steps, so an expert with more consumers than slots keeps its upload only while the consumers are inside one step.
 - A slot's bytes live in the scratch blob that uploaded them. A hit reuses that blob's pointer; a rebind queues the upload into the same blob on the compute stream.
 - Before a rebind overwrites a slot's bytes, the earlier readers of that slot are ahead of the copy on the same compute stream, so the copy cannot run before they finish.
 - Within one chunk the chunk planner still limits distinct scratch experts to the scratch blob count (`kGroupScratchBlobs`), which is also the slot cache capacity.
