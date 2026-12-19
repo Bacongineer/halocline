@@ -50,8 +50,10 @@ In scope:
 - `src/models/mistral5/model.cpp`: `gdp_window_rows` helper (`model.cpp:72-73`) and the dispatch in the GDP
   branch of `forward_rows`; the per-row loop and its copy block stay for `W == 0`.
 - `tests/models/mistral5/gdp_window_guard_test.cpp`: new host guard test.
+- `tests/models/mistral5/gdp_window_test.cpp`: new GPU parity and slot test.
 - `tests/models/mistral5/verify_state_test.cpp`: unchanged; covers the slot schedule.
-- `CMakeLists.txt`: `mistral5_gdp_window_guard_test` registration at lines 178-182.
+- `CMakeLists.txt`: `mistral5_gdp_window_guard_test` and `mistral5_gdp_window_test` registrations at lines
+  177-188.
 
 Out of scope. Do not change these:
 
@@ -286,8 +288,14 @@ Inside the `if (b.mixer_kind == 0)` branch of `forward_rows` (`model.cpp:1905-19
 
 ### Failure fixture, written first
 
-Status: this device fixture is not in the tree yet. Only the host guard test `mistral5_gdp_window_guard_test` is
-registered; the parity and slot assertions below still have to be written and run on the card.
+Status: the device fixture is in the tree as `tests/models/mistral5/gdp_window_test.cpp` and registered as the
+GPU target `mistral5_gdp_window_test` (label `gpu`, timeout 120, exits 77 with no device). It runs the parity
+and slot assertions below on the card: at real geometry (`heads = 24`, `kdim = 128`, `vdim = 64`, `house = 3`,
+`T = 4` and `T = 2`) it checks bitwise equality with the per-token chain for the conv, GDP and gated outputs,
+the live GDP state and live conv history, every intermediate slot after rows 0..2 with slots 1..3 poisoned with
+`0x3f800000`, slot 0 unchanged, T=2 versus T=4 prefix independence, the two-layer `gdp_index = 1` isolation,
+and the three abort child modes (`--abort-rows`, `--abort-geom`, `--abort-slot`). The host guard test
+`mistral5_gdp_window_guard_test` runs the same rejections without a device.
 
 Test file: `tests/models/mistral5/gdp_window_test.cpp`. Model it on
 `tests/models/mistral5/prefill_parity_test.cpp`: `check()` helper, `same_bits()`, `std::mt19937 rng(321)`, raw
@@ -362,6 +370,7 @@ The engine holds 23.4 GiB of VRAM. Stop or switch the `Halocline-Mistral-5-Nano`
   default all three); `-DHALO_MODELS=mistral5` builds only mistral5. Run one command per bullet. Do not add
   shell operators.
 - `ninja -C build-89 mistral5_gdp_window_guard_test` and `mistral5_verify_state_test`.
+- `ninja -C build-89 mistral5_gdp_window_test`.
 - `ctest --test-dir build-89 -L cpu -j 16`. The selection must include the state test and the guard test.
 - `ctest --test-dir build-89 -L cpu -R mistral5_gdp_window_guard_test -j 1`.
 - `ctest --test-dir build-89 -L gpu -j 1`. Check both runs for new failures and new skips.
@@ -374,7 +383,7 @@ The engine holds 23.4 GiB of VRAM. Stop or switch the `Halocline-Mistral-5-Nano`
 - Use 300 tokens and temperature 0. Run the default (`--spec 0` for `mistral5`) and `-- --spec 4` (both
   builds with `--spec 4`).
 
-Test registration, after `mistral5_verify_state_test` (`CMakeLists.txt:172-176`), at `CMakeLists.txt:178-182`:
+Test registration, after `mistral5_verify_state_test` (`CMakeLists.txt:172-176`), at `CMakeLists.txt:177-188`:
 
 ```cmake
 # the GDP window wrappers' pre-launch guards, each run as a child process (host only)
@@ -383,15 +392,22 @@ target_include_directories(mistral5_gdp_window_guard_test PRIVATE ${CMAKE_CURREN
 target_link_libraries(mistral5_gdp_window_guard_test PRIVATE model_mistral5 ${_gpu_runtime_target})
 halo_cpu_test(NAME mistral5_gdp_window_guard_test COMMAND mistral5_gdp_window_guard_test)
 set_tests_properties(mistral5_gdp_window_guard_test PROPERTIES TIMEOUT 60)
+# the GDP window kernels' bitwise parity with the per-token chain and the intermediate slot writes (card)
+add_executable(mistral5_gdp_window_test tests/models/mistral5/gdp_window_test.cpp)
+target_include_directories(mistral5_gdp_window_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
+target_link_libraries(mistral5_gdp_window_test PRIVATE model_mistral5 ${_gpu_runtime_target})
+halo_gpu_test(NAME mistral5_gdp_window_test COMMAND mistral5_gdp_window_test)
+set_tests_properties(mistral5_gdp_window_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 ```
 
-The target compiles only `tests/models/mistral5/gdp_window_guard_test.cpp`.
+The guard target compiles only `tests/models/mistral5/gdp_window_guard_test.cpp`; the GPU target compiles only
+`tests/models/mistral5/gdp_window_test.cpp`.
 
 ## 6. Acceptance
 
 1. `mistral5_gdp_window_guard_test` passes: the child-process rejections for bad rows, geometry and missing
-   slot buffer, and the `conv4_window_section_offset` map. The GPU parity assertions in section 4 require the
-   parity fixture on a device.
+   slot buffer, and the `conv4_window_section_offset` map. `mistral5_gdp_window_test` passes on the card: the
+   bitwise parity, slot, window-width, two-layer base and abort child assertions in section 4.
 2. `mistral5_verify_state_test` passes (the slot schedule: `state_slot_after_row` and `state_restore_slot`).
 3. `ctest --test-dir build-89 -L gpu -j 1` shows no new failure or new skip. The cpu suite shows no new
    failure.
