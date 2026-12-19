@@ -2,9 +2,9 @@
 
 Base commit: `20d1888afd9c0c69c34e468a9e3f4bffd538ec54`, branch `halo-mistral`. The design and the
 implementation live in this PR: the tile kernel, the single-path launcher, the gpu parity test and the header
-constants are in the tree. The gpu measurement gates (parity run, microbench line, ABBA decode arms, greedy runs)
-ran in the exclusive GPU window; results are under `evals/2026-12-19/shared-kv-tiles/` and in the PR comments. The
-SASS per-function record is under `gates/m5-shared-kv-tiles/`.
+constants are in the tree. The gpu measurement gates ran on the card; recorded results are under Status and in
+`branches/halo-mistral/evals/2026-12-19/shared-kv-tiles/`. The SASS per-function record is under
+`gates/m5-shared-kv-tiles/`.
 
 Subject kernel: `sparse_attn_kernel` (`src/models/mistral5/kernels/ops.cu:301`), launched by
 `sparse_attn` (`src/models/mistral5/kernels/ops.cu:461`).
@@ -360,7 +360,7 @@ observed to fail in this pass, because nothing ran.
 - No claim about DRAM bytes, DRAM traffic, or bandwidth. The counts above are source elements, bytes of those
   elements, and instruction counts.
 - No claim about L1, L2, or TLB hit rates, or about achieved occupancy on a card.
-- No claim about tokens per second, or about any speed change in any direction.
+- No design-time claim about tokens per second, or about any speed change in any direction; the card screening rows are recorded under Status.
 - No claim that occupancy improves. Blocks per launch fall from 16 to 8.
 - No measured result is claimed by this design text; the card results are in the eval README and PR comments.
 - No quality claim beyond bitwise equality, and that claim is carried by tests, not by this document.
@@ -381,9 +381,21 @@ observed to fail in this pass, because nothing ran.
 - SASS record: `gates/m5-shared-kv-tiles/sass-compare.txt` line 2 reports `50 identical, 0 differ, 0 gone,
   1 new`; the one new function is `sparse_attn_tile_kernel` in `ops.cu.o` (line 1), and `sass-new.funcs.txt`
   was refreshed at `ade026c`.
-- Card gates: the gpu parity test, microbench lines, ABBA decode arms and the greedy runs ran on the card; results
-  are in `evals/2026-12-19/shared-kv-tiles/README.md` and the PR comments. `kProfSparseAttn` is the isolated hook;
-  `greedy_identity.py` used the added `-- --spec 4` run to reach the MTP call site.
+- Card gates ran on the card (2026-12-19, RTX 4090 450 W; rows and README under
+  `branches/halo-mistral/evals/2026-12-19/shared-kv-tiles/`):
+  - GPU parity: `mistral5_shared_kv_test` PASSED 218 checks, 0 failures; every sweep round reports tile vs
+    frozen bitwise identical (0/4096 differ).
+  - Microbench: k=2048 tile 368.25 us/call (45.65 GB/s) vs ref 1091.46 us/call (30.77 GB/s); k=256 tile
+    54.85 us/call (38.83 GB/s) vs ref 144.57 us/call (29.24 GB/s); k=1 tile 13.93 us vs ref 16.59 us.
+  - Greedy identity old against new: `GREEDY IDENTICAL`, 900/900 at both `--spec 0` and `--spec 4`; `--spec 4`
+    reaches the MTP call site.
+  - ABBA decode: REF 49.46 tok/s (spread 5.53; 1A cold-cache outlier) vs NEW 53.95 tok/s (spread 0.03); warm
+    REF 52.23 -> NEW +3.3%. Prefill means 120.27 vs 140.10 (+16.5%; warm REF 132.99 -> +5.3%). Screening: two
+    rows per arm, one fixture.
+  - KLD: not run (the frozen mistral5 KLD base is absent on this host); the claim that it is not required for
+    the primary route rests on bitwise identity with the frozen kernel and is a maintainer ruling still pending.
+  - `kProfSparseAttn` is the isolated hook; `greedy_identity.py` used the added `-- --spec 4` run to reach the
+    MTP call site.
 - New engine log lines go through `halo::log`, not `std::fprintf(stderr)`.
 
 ## Card verification commands
