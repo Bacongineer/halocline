@@ -1064,7 +1064,7 @@ public:
             ok = ok && A(8, sizeof(int32_t), mtp_hist_tokens_) &&
                  A((size_t) 8 * 2 * kH, 4, mtp_hist_cat_) && A((size_t) 8 * kH, 4, mtp_hist_x_) &&
                  A((size_t) 8 * kH, 4, mtp_hist_normed_) && A(8 * 256, 4, mtp_hist_k_) && A(8 * 256, 4, mtp_hist_v_) &&
-                 A((size_t) 8 * kIdxDim, 4, mtp_hist_ikraw_) && A((size_t) 8 * kIdxDim, 4, mtp_hist_ik_) &&
+                 A((size_t) 8 * kIdxDim, 4, mtp_hist_ikraw_) && A((size_t) 8 * kIdxDim, 4, mtp_hist_ik_);
             ok = ok && A(kH, 4, mtp_idx_qin_) && A(512, 4, mtp_idx_q_) && A(128, 4, mtp_idx_kraw_) &&
                  A(128, 4, mtp_idx_k_) && A(4, 4, mtp_idx_w_);
             ok = ok && A(4096, 4, mtp_a_) && A(4096, 4, mtp_b_) && A(kMoeLatent, 4, mtp_latent_in_) &&
@@ -1200,7 +1200,7 @@ public:
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
             // Draft history runs batched (review: bf16_proj_rows only, tiles of 8 rows); MXFP8 weight packs
             // are supported, --kv fp8 falls back to the per-row kernels and is excluded from the first version.
-            if (draft_ && !(update_mtp_history_batched(r.tokens + at, hid_, p, n) ||
+            if (draft_ && !(update_mtp_history_batched(r.tokens + at, p, n) ||
                             update_mtp_history(r.tokens + at, p, n)))
                 return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
@@ -1337,8 +1337,7 @@ public:
             const int64_t p = pos + at;
             const float* emb_rows = rows + (size_t) at * kH;
             if (!forward_rows(nullptr, p, n, false, draft_, false, emb_rows)) return fail("mistral5: forward failed");
-            if (draft_ && !(update_mtp_history_batched(r.tokens + at, emb_rows, p, n) ||
-                            update_mtp_history_embed(emb_rows, p, n)))
+            if (draft_ && !update_mtp_history_embed(emb_rows, p, n))
                 return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the image chunk failed");
             at += n;
@@ -1781,17 +1780,31 @@ private:
 
     // The MTP layer's history row: only the attention K/V and indexer K caches are written.
     // Batched draft-history update (branches/halo-mistral/MTP-HISTORY.md): one pass over a tile of rows.
-    // Every projection runs through bf16_proj_rows directly - proj() and its tensor-core path are excluded,
-    // so the tile cannot round activations under HALO_MISTRAL_TC=1. The FP8 KV path keeps the per-row
-    // kernels: this tile is excluded under --kv fp8. Tile size 8 rows.
-    bool update_mtp_history_batched(const int32_t* tokens, const float* hidden, int64_t pos, int T) {
+    // The tile calls the bf16 row kernels directly for d.linear, d.wk, d.wv and d.idx_wk - proj() and its
+    // tensor-core path are excluded, so the tile cannot round activations under HALO_MISTRAL_TC=1. MXFP8
+    // weight packs and the FP8 KV path are excluded in the first version: both return false before the
+    // tile, so those rows keep the per-row kernels. Tile size 8 rows.
+    // The tile reads the MTP projections as BF16 weights; MXFP8 packs go to the per-row kernels, which
+    // route them to mxfp8_proj (review 7842985008: packs and --kv fp8 are excluded from the first version).
+    bool mtp_weights_are_bf16() {
+        const std::vector<const uint16_t*> w = {m_->mtp.linear, m_->mtp.wk, m_->mtp.wv, m_->mtp.idx_wk};
+        for (const uint16_t* p : w)
+            if (m_->mx_scales.find(p) != m_->mx_scales.end()) return false;
+        return true;
+    }
+
+    bool update_mtp_history_batched(const int32_t* tokens, int64_t pos, int T) {
         const Model& m = *m_;
         using namespace kernels;
         const MtpW& d = m.mtp;
         if (kv_fp8_) return false;
+        if (!mtp_weights_are_bf16()) return false;
+        const int max_rows = prefill_rows_ < 8 ? prefill_rows_ : 8;  // the tile buffers are sized to one prefill
         constexpr int kTile = 8;
+        const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
+        if (tail_pending && !mtp_history_row(tokens[0], tail_, pos - 1)) return false;
         const int32_t* tok = tokens + 1;  // row t records the history row of token t + 1 (the existing order)
-        const float* hid = hidden;        // hid_[t] pairs with token t + 1
+        const float* hid = hid_;          // the chunk's hidden outputs: hid_[t] pairs with token t + 1
         int64_t cell = pos;
         int left = T - 1;
         while (left > 0) {
@@ -1816,6 +1829,10 @@ private:
             cell += n;
             left -= n;
         }
+        if (cudaMemcpyAsync(tail_, hid_ + (size_t) (T - 1) * kH, (size_t) kH * sizeof(float), cudaMemcpyDeviceToDevice,
+                            stream_) != cudaSuccess)
+            return false;
+        tail_cell_ = pos + T - 1;
         return true;
     }
 
