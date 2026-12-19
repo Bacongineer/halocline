@@ -1,2 +1,6 @@
 8ee453b860ca3c09 CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_stream.cu.o
+4cb9c5dd574cce81 CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/native_qsa_indexer.cu.o
+d06ee7e8b454bf99 CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_dec_attn.cu.o
+afa1fd9480db9dc6 CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_dec_fused.cu.o
+55ca67adb7b20225 CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_select.cu.o
 4e399ad33c95ddd2 CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/kernels.cu.o
