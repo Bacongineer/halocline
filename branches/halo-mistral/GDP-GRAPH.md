@@ -52,7 +52,7 @@ Destruction order (review point 3): the destructor destroys the graph execs firs
 then destroys the stream, because each capture bakes pointers into every owned buffer.
 
 Host tests: `mistral5_graph_plan_test` covers the state machine, the exclusions, poisoning and the key; it sweeps
-all 48 layers and both values of the KV and TC flags (192 keys) and fails on any repeated key, so a key that
+all 32 GDP layers (`kGdpLayers`, model.cpp:59) and both values of the KV and TC flags (128 keys) and fails on any repeated key, so a key that
 dropped the layer index or either flag, or whose bits overlapped, would collide in the loop; it also checks the
 bit layout through the public constants.
 The comparison table for the GPU window records `HALO_MISTRAL_TC` and `kv_fp8` state per run

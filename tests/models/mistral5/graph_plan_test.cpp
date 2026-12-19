@@ -49,19 +49,20 @@ int main() {
     check(graph_plan_key(41, true, true) == graph_plan_key(41, true, true), "equal dimensions give equal keys");
 
     // Exhaustive key distinctness: a key that dropped the layer index or either flag, or whose bit fields
-    // overlapped, would collide somewhere in this loop over every layer and both flags.
+    // overlapped, would collide somewhere in this loop over every GDP layer (kGdpLayers = 32, model.cpp) and
+    // both flags.
     {
-        uint64_t keys[192];
+        uint64_t keys[128];
         int n = 0;
-        for (int layer = 0; layer < 48; ++layer)
+        for (int layer = 0; layer < 32; ++layer)
             for (int kv = 0; kv < 2; ++kv)
                 for (int tc = 0; tc < 2; ++tc) keys[n++] = graph_plan_key(layer, kv != 0, tc != 0);
         bool distinct = true;
         for (int i = 0; i < n; ++i)
             for (int j = i + 1; j < n; ++j)
                 if (keys[i] == keys[j]) distinct = false;
-        check(n == 192, "the key sweep covers 48 layers and both flags");
-        check(distinct, "all 192 layer and flag keys are distinct");
+        check(n == 128, "the key sweep covers all 32 GDP layers and both flags");
+        check(distinct, "all 128 layer and flag keys are distinct");
     }
 
     // The bit layout through the public constants: each flag owns one bit and the layer bits stay below
