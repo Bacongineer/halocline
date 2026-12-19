@@ -70,10 +70,10 @@ bool Verifier::stage_batch(const int* slots, const int* lens, int S, int hbase, 
         h_qseg_[kQsaSegMaxRows + sg] = QsaSeg{slots[sg], r0, n, 0};
         if (batch_split_) {
             // One descriptor per intersection of a segment and a pass. Other entries keep their negative slot.
-            for (int t = r0; t < r0 + n;) {
-                const int count = std::min(r0 + n - t, batch_kv_rows_ - t % batch_kv_rows_);
-                h_qseg_[kVerifyMaxT + t] = QsaSeg{slots[sg], t, count, 0};
-                t += count;
+            if (qsa_seg_pass_intersections(slots[sg], r0, n, batch_kv_rows_, h_qseg_ + kVerifyMaxT,
+                                           kQsaSegMaxRows - kVerifyMaxT) < 0) {
+                err = "verify: a split segment exceeds the QSA segment table";
+                return false;
             }
         }
         int32_t* c = h_commitb_ + (size_t) slots[sg] * CB;   // the commit's rows, all kept until commit_slots says less
