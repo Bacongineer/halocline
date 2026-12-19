@@ -286,6 +286,9 @@ Inside the `if (b.mixer_kind == 0)` branch of `forward_rows` (`model.cpp:1905-19
 
 ### Failure fixture, written first
 
+Status: this device fixture is not in the tree yet. Only the host guard test `mistral5_gdp_window_guard_test` is
+registered; the parity and slot assertions below still have to be written and run on the card.
+
 Test file: `tests/models/mistral5/gdp_window_test.cpp`. Model it on
 `tests/models/mistral5/prefill_parity_test.cpp`: `check()` helper, `same_bits()`, `std::mt19937 rng(321)`, raw
 `cudaMalloc`, `return 1` when `failures != 0`. Include `"halo/models/mistral5/kernels.hpp"` for the wrappers.
