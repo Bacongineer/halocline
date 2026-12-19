@@ -1441,10 +1441,10 @@ private:
         return ok;
     }
 
-    // The committed sparse cells: one ConversationKv per sparse layer. Each holds `positions` rows of the
-    // layer's [K | V] block (2 * 256 BF16) in k and the indexer K rows (128 BF16) in k_scale, with the layout
-    // numbers parked_cells.hpp and branches/halo-mistral/PARKED-CELLS.md describe. The device rows are dense up
-    // to the committed prefix, so the copy is one D2H per layer and no host staging buffer is kept beyond it.
+    // The committed sparse cells: one ConversationKv per sparse layer. Each holds the K plane rows in k, the
+    // V plane rows in v and the indexer K rows in k_scale, with the layout numbers parked_cells.hpp and
+    // branches/halo-mistral/PARKED-CELLS.md describe. K and V are separate device planes, so they are copied to
+    // their own ConversationBuffers.
     Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override {
         if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
         if (positions < 0 || positions > max_ctx_) return fail("mistral5: the parked cells pass the context");
@@ -1458,14 +1458,19 @@ private:
             k.head_dim = kSparseHeadDim;
             k.page_size = parked::kPageSize;
             k.idx_dim = kIdxDim;
-            const size_t kv_bytes = parked::kv_bytes(kSparseHeadDim, positions);
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
             const size_t ik_bytes = parked::scale_bytes(kIdxDim, positions);
-            k.k.resize_for_overwrite(kv_bytes);
+            k.k.resize_for_overwrite(plane_bytes);
+            k.v.resize_for_overwrite(plane_bytes);
             k.k_scale.resize_for_overwrite(ik_bytes);
             const uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            const uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
             const uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
-            bool ok = k.k.visit(0, kv_bytes, [&](uint8_t* p, size_t n, size_t at) {
+            bool ok = k.k.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
                           return cudaMemcpy(p, (const uint8_t*) kc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.v.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) vc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
                       }) &&
                       k.k_scale.visit(0, ik_bytes, [&](uint8_t* p, size_t n, size_t at) {
                           return cudaMemcpy(p, (const uint8_t*) ic + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
@@ -1488,6 +1493,7 @@ private:
                 return fail("mistral5: a parked conversation has other caches");
         }
         if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
+        raise_dirty_bounds(positions);
         const auto up = [&](void* dev, const core::ConversationBuffer& from, size_t bytes) {
             return from.visit(0, bytes, [&](const uint8_t* p, size_t n, size_t at) {
                 return cudaMemcpy((uint8_t*) dev + at, p, n, cudaMemcpyHostToDevice) == cudaSuccess;
@@ -1496,8 +1502,10 @@ private:
         for (int si = 0; si < kSparseLayers; ++si) {
             const core::ConversationKv& k = kv[si];
             uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
             uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
-            const bool ok = up(kc, k.k, parked::kv_bytes(kSparseHeadDim, positions)) &&
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
+            const bool ok = up(kc, k.k, plane_bytes) && up(vc, k.v, plane_bytes) &&
                             up(ic, k.k_scale, parked::scale_bytes(kIdxDim, positions));
             if (!ok) return fail("mistral5: writing the sparse cells failed");
         }

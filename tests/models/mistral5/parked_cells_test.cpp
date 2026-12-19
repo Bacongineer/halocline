@@ -44,7 +44,8 @@ halo::core::ConversationKv make_layer(int64_t positions) {
     k.head_dim = kSparseHeadDim;
     k.page_size = parked::kPageSize;
     k.idx_dim = kIdxDim;
-    k.k.resize_for_overwrite(parked::kv_bytes(kSparseHeadDim, positions));
+    k.k.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
+    k.v.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
     k.k_scale.resize_for_overwrite(parked::scale_bytes(kIdxDim, positions));
     return k;
 }
@@ -85,6 +86,7 @@ int byte_at(const halo::core::ConversationBuffer& buf, size_t at) {
 
 // The image's sizes: the whole committed prefix, every sparse layer once.
 void test_sizes() {
+    CHECK(parked::kv_plane_bytes(kSparseHeadDim, kPositions) == (size_t) kPositions * 512);
     CHECK(parked::kv_bytes(kSparseHeadDim, kPositions) == (size_t) kPositions * 1024);
     CHECK(parked::scale_bytes(kIdxDim, kPositions) == (size_t) kPositions * 256);
     CHECK(parked::cells_bytes(kSparseLayers, kSparseHeadDim, kIdxDim, kPositions) ==
@@ -135,6 +137,7 @@ void test_matches_and_refusals() {
     refuses("a quantized format", [](halo::core::ConversationKv& k) { k.format = 2; });
     refuses("the unset format", [](halo::core::ConversationKv& k) { k.format = 0; });
     refuses("a truncated K block", [](halo::core::ConversationKv& k) { k.k.resize(k.k.size() - 1); });
+    refuses("a truncated V block", [](halo::core::ConversationKv& k) { k.v.resize(k.v.size() - 1); });
     refuses("a truncated indexer block", [](halo::core::ConversationKv& k) { k.k_scale.resize(k.k_scale.size() - 2); });
     refuses("an index block in pooled", [](halo::core::ConversationKv& k) {
         k.k_scale = halo::core::ConversationBuffer{};
@@ -154,8 +157,12 @@ void test_row_marks_survive_a_cut() {
     const int64_t p = 777;
     std::vector<halo::core::ConversationKv> kv = make_image(kSparseLayers, p);
     for (int si = 0; si < kSparseLayers; ++si) {
-        const size_t kv_row = (size_t) kSparseHeadDim * 2 * 2, sc_row = (size_t) kIdxDim * 2;
+        const size_t kv_row = (size_t) kSparseHeadDim * 2, sc_row = (size_t) kIdxDim * 2;
         kv[si].k.visit(0, kv[si].k.size(), [&](uint8_t* d, size_t n, size_t at) {
+            for (size_t i = 0; i < n; ++i) d[i] = (uint8_t) (((at + i) % kv_row == 0) ? (at + i) / kv_row : 0);
+            return true;
+        });
+        kv[si].v.visit(0, kv[si].v.size(), [&](uint8_t* d, size_t n, size_t at) {
             for (size_t i = 0; i < n; ++i) d[i] = (uint8_t) (((at + i) % kv_row == 0) ? (at + i) / kv_row : 0);
             return true;
         });
@@ -172,8 +179,9 @@ void test_row_marks_survive_a_cut() {
         shorter.cells = cells_after_cut;
         if (!parked::image_matches(shorter, kSparseHeadDim, kIdxDim, cut)) marks_ok = false;
         for (int64_t cell = 0; cell < cut; ++cell) {
-            const size_t kv_row = (size_t) kSparseHeadDim * 2 * 2;
+            const size_t kv_row = (size_t) kSparseHeadDim * 2;
             if (byte_at(shorter.k, (size_t) cell * kv_row) != cell % 256) marks_ok = false;
+            if (byte_at(shorter.v, (size_t) cell * kv_row) != cell % 256) marks_ok = false;
             if (byte_at(shorter.k_scale, (size_t) cell * (size_t) kIdxDim * 2) != cell % 256) marks_ok = false;
         }
     }
