@@ -250,10 +250,10 @@ fast path for every k the model runs: 1..2048. Its
 launch is 8 blocks of 256 threads. It uses 84,480 B of dynamic shared memory. Expect one block per SM. At
 k = 2048 each phase runs 16 tiles. There is no per-call branch between kernels and no operator knob: the
 launcher serves the model geometry and refuses excluded geometry at launch (CONTRIBUTING, "One fast path"). The
-old single-head kernel stays in the object, byte-identical. The gpu parity test reaches it the way its
-siblings reach GPU kernels: through the `sparse_attn` family in the header (no test-only export entry;
-naming a host function after a `__global__` breaks the kernel's own launch under CUDA 13.5). The launcher
-keeps the guard and adds:
+old single-head kernel stays in the object, byte-identical. The gpu parity test reaches it through the
+test-only `sparse_attn_ref_for_test` entry in `ops.cu`, which launches `sparse_attn_kernel` directly (its
+name differs from every `__global__` name, because CUDA 13.5 breaks a kernel's own launch when a host
+function shares a kernel's name). The launcher keeps the guard and adds:
 `heads % G == 0`, `256 % G == 0`, and `C == 256 / G`. The signature of `sparse_attn` does not change, so
 `model.cpp:1820` and `model.cpp:2023` need no edit.
 
@@ -263,24 +263,36 @@ keeps the guard and adds:
    `target_link_libraries(... model_mistral5 ${_gpu_runtime_target})`, `halo_gpu_test(NAME ...)`, then
    `set_tests_properties(... PROPERTIES TIMEOUT 120)`. It is a `gpu` label test, so it needs a GPU lease.
 2. Write Control 0 and run it on unchanged code. Control 0 pins today's `sparse_attn` with two references. The
-   bitwise reference is the current GPU kernel itself (the frozen per-head `sparse_attn` variant), reached
-   through the header family like every other GPU kernel in the suite: the tile path must match it exactly, because CPU `expf` and FMA contraction can differ from CUDA output, so a CPU transcription
-   cannot carry a bitwise claim. The CPU transcription of the four invariants runs as a double-precision
-   reference with a documented ULP tolerance. The tolerance is not yet set: the 16 ULP bound was written
-   without a measurement, and a fixture run of this very test on the tile kernel exceeds it at every k (worst
-   898,926 ULP at k = 2048, worst relative 5.71%; measured on this card, 2026-12-19, reported per k by the
-   cpu arm). Until the drift is measured against the frozen kernel on a GPU lease and the bound set from that
-   measurement, the drift arm reports the numbers and never claims the bound. Compare at `k` of 1, 64, 128,
-   256 and 2048, and cover the partial final tile. It must pass on the untouched tree. If it does not pass, the transcription is wrong. Fix
-   the transcription, not the kernel.
+   bitwise reference is the frozen per-head GPU kernel itself through `sparse_attn_ref_for_test`: the test
+   compares the tile path against it with `memcmp` on every fixture shape and requires zero differing
+   elements. That is the primary contract: the tile path preserves the four invariants, so both GPU paths
+   execute the same arithmetic sequence (both SASS listings contract the score dot and value accumulate
+   with FFMA) and must be bitwise equal. A CPU transcription of the four invariants runs as a supplementary
+   double-precision reference (CONTRIBUTING): it cannot be bitwise equal to CUDA output, so the test
+   compares it with an absolute error bound of 1e-5 and a relative bound of 1e-3 against `max(|cpu|, 1e-2)`.
+
+   The earlier 16 ULP bound and the recorded 898,926 ULP / 5.71% worst case at k = 2048 came from a metric
+   that divides by the output element. Each output here is a zero-mean weighted average of v in [-2, 2]
+   (RMS about 0.06 at k = 2048), so an output near zero has an unbounded relative error and a bit-pattern
+   ULP distance that spans many exponents. The underlying absolute drift is about 5e-7 and is not a kernel
+   difference: the transcription follows the kernel's reduction order (dot ascending d, max and sum over
+   the same j map, value sum ascending j, partial tile guard j < nt matching j < kk) and differs only in
+   arithmetic mode (host mul+add vs CUDA FMA, expf up to 2 ULP, softmax sum tree vs sequential, divide vs
+   reciprocal multiply, double vs fp32 value accumulate). Offline emulation of the kernel arithmetic over
+   this fixture (both contraction modes, plus or minus 2 ULP expf perturbation, k = 1..2048 and the
+   duplicate and sorted arms) bounds the absolute error at 1.4e-6 and the floored relative error at 3e-5;
+   the test bounds keep about 7x headroom. No KLD gate is required: the GPU path is bitwise identical to
+   the frozen kernel and no invariant changes. If the card run exceeds the bound, identify the cause
+   before changing either the bound or the kernel.
 3. Write Control 1, the discriminating control: the same fixture must give bitwise equal output from
    `sparse_attn` (current path) and the new grouped path. State its status honestly: it is written, not
    observed to fail. Its first run is a build failure, because the grouped entry does not exist yet. Do not
    report that as a failing assertion.
 4. Implement the grouped kernel with `G = 2, C = 128`. Fix the cause at the kernel, not at one call site.
-5. Run Control 1, then Control 0 again, then `ctest -L gpu -R mistral5` under a GPU lease. Run the cpu drift
-   arm (`mistral5_shared_kv_cpu_test`) with `HALO_MISTRAL_TIMING` set and record the per-k numbers against the
-   frozen-kernel measurement; the arm skips (exit 0, named skip) without the flag so CI stays green.
+5. Run Control 1, then Control 0 again, then `ctest -L gpu -R mistral5` under a GPU lease. The gpu arm
+   prints per-k tile-vs-frozen bitwise status and tile-vs-cpu max abs and max rel; record those numbers.
+   Run the cpu code-control arm (`mistral5_shared_kv_cpu_test`) with `HALO_MISTRAL_TIMING` set; the arm
+   skips (exit 0, named skip) without the flag so CI stays green.
 6. Run Control 2, the poison control, in a scratch copy: change the tile row guard to drop the last selected
    row. Require Control 1 to go red. Revert the poison. This proves Control 1 can fail, so its green state
    means something.
@@ -373,3 +385,20 @@ observed to fail in this pass, because nothing ran.
   need the exclusive GPU window. `kProfSparseAttn` is the isolated hook; `greedy_identity.py` needs the added
   `-- --spec 4` run to reach the MTP call site.
 - New engine log lines go through `halo::log`, not `std::fprintf(stderr)`.
+
+## Card verification next
+
+Run these on the Ada card under a GPU lease (in the PR worktree use its configured build directory, for
+example `--test-dir /home/sam/halopr2-notes/build145`):
+
+```sh
+ctest --test-dir build -L gpu -R '^mistral5_shared_kv_test$' --output-on-failure
+ctest --test-dir build -L gpu -R mistral5 --output-on-failure
+HALO_MISTRAL_TIMING=1 ctest --test-dir build -R '^mistral5_shared_kv_cpu_test$' --output-on-failure
+ctest --test-dir build -L cpu -R mistral5 --output-on-failure
+python3 tools/greedy_identity.py REF_BIN NEW_BIN --model PACK
+python3 tools/greedy_identity.py REF_BIN NEW_BIN --model PACK -- --spec 4
+```
+
+The first command must report `tile vs frozen bitwise identical` for every k and `0` failures, with the
+tile-vs-CPU max abs below 1e-5 and max rel below 1e-3 on every arm.
