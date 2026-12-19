@@ -298,34 +298,45 @@ __global__ void store_ik_kernel(uint16_t* __restrict__ kc, int pos, const float*
 }
 
 // ---- batched MTP history rows (branches/halo-mistral/MTP-HISTORY.md)
-// One block per row: gather T token rows and normalize both halves into the concatenated cat buffer.
+// One block per row: gather the token row and normalize both halves over the whole row into the concatenated
+// cat buffer.
 __global__ void embed_rmsnorm2_kernel(const uint16_t* __restrict__ table, const int32_t* __restrict__ tokens,
                                       const float* __restrict__ hidden, int H, float eps,
                                       const uint16_t* __restrict__ w_e, const uint16_t* __restrict__ w_h,
                                       float* __restrict__ cat) {
-    const int row = (int) blockIdx.y;
-    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
-    if (i >= H) return;
-    const float ev = bf_to_f(table[(size_t) tokens[row] * H + i]);
-    cat[(size_t) row * 2 * H + i] = ev;
-    cat[(size_t) row * 2 * H + H + i] = hidden[(size_t) row * H + i];
-    __shared__ float red[16];
+    const int row = (int) blockIdx.x;
+    __shared__ float red_e[8], red_h[8];
     const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
     const int warp = tid >> 5, lane = tid & 31;
-    float sq_e = ev * ev, sq_h = cat[(size_t) row * 2 * H + H + i] * cat[(size_t) row * 2 * H + H + i];
-    sq_e = warp_sum(sq_e);
-    sq_h = warp_sum(sq_h);
-    if (lane == 0) { red[warp] = sq_e; red[8 + warp] = sq_h; }
+    const uint16_t* trow = table + (size_t) tokens[row] * H;
+    const float* hrow = hidden + (size_t) row * H;
+    float* cat_e = cat + (size_t) row * 2 * H;
+    float* cat_h = cat_e + H;
+    float se = 0.f, sh = 0.f;
+    for (int i = tid; i < H; i += nt) {
+        const float ev = bf_to_f(trow[i]);
+        const float hv = hrow[i];
+        cat_e[i] = ev;
+        cat_h[i] = hv;
+        se += ev * ev;
+        sh += hv * hv;
+    }
+    se = warp_sum(se);
+    sh = warp_sum(sh);
+    if (lane == 0) { red_e[warp] = se; red_h[warp] = sh; }
     __syncthreads();
     if (tid == 0) {
-        float se = 0.f, sh = 0.f;
-        for (int j = 0; j < nt / 32; ++j) { se += red[j]; sh += red[8 + j]; }
-        red[0] = rsqrtf(se / (float) H + eps);
-        red[8] = rsqrtf(sh / (float) H + eps);
+        float a = 0.f, b = 0.f;
+        for (int j = 0; j < nt / 32; ++j) { a += red_e[j]; b += red_h[j]; }
+        red_e[0] = rsqrtf(a / (float) H + eps);
+        red_h[0] = rsqrtf(b / (float) H + eps);
     }
     __syncthreads();
-    cat[(size_t) row * 2 * H + i] = ev * red[0] * bf_to_f(w_e[i]);
-    cat[(size_t) row * 2 * H + H + i] *= red[8] * bf_to_f(w_h[i]);
+    const float ie = red_e[0], ih = red_h[0];
+    for (int i = tid; i < H; i += nt) {
+        cat_e[i] *= ie * bf_to_f(w_e[i]);
+        cat_h[i] *= ih * bf_to_f(w_h[i]);
+    }
 }
 
 // One block per row: RMSNorm over one row of an n-row input into the matching output row.
@@ -356,6 +367,7 @@ __global__ void layernorm_rows_kernel(const float* __restrict__ x, const uint16_
                                       const uint16_t* __restrict__ b, int n, float eps, float* __restrict__ out) {
     const int row = (int) blockIdx.x;
     __shared__ float red[8];
+    __shared__ float mean_s;
     const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
     const int warp = tid >> 5, lane = tid & 31;
     const float* xr = x + (size_t) row * n;
@@ -367,10 +379,10 @@ __global__ void layernorm_rows_kernel(const float* __restrict__ x, const uint16_
     if (tid == 0) {
         float s = 0.f;
         for (int i = 0; i < nt / 32; ++i) s += red[i];
-        red[0] = s / (float) n;
+        mean_s = s / (float) n;
     }
     __syncthreads();
-    const float mean = red[0];
+    const float mean = mean_s;
     float var = 0.f;
     for (int i = tid; i < n; i += nt) {
         const float d = xr[i] - mean;
@@ -571,9 +583,9 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 }
 void embed_rmsnorm2_rows(const uint16_t* table, const int32_t* tokens, const float* hidden, int H, int rows, float eps,
                          const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream) {
-    const int threads = 256, bx = (H + threads - 1) / threads;
-    dim3 grid((unsigned) bx, (unsigned) rows);
-    embed_rmsnorm2_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(table, tokens, hidden, H, eps, w_e, w_h, cat);
+    const int threads = 256;
+    embed_rmsnorm2_kernel<<<(unsigned) rows, threads, 0, (cudaStream_t) stream>>>(table, tokens, hidden, H, eps, w_e, w_h,
+                                                                                   cat);
     check("embed_rmsnorm2_rows");
 }
 

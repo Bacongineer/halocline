@@ -160,6 +160,11 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
            + (size_t) (kExperts + kVocab) * 4
            + (size_t) kMaxWindow * hk::kLogprobStride * 4
            + (size_t) hk::row_logprobs_scratch_floats(1, kVocab) * 4;
+        n += (size_t) kMtpHistoryTile * 4                                  // mtp_hist_tokens_
+           + (size_t) kMtpHistoryTile * 2 * kH * 4                         // mtp_hist_cat_
+           + (size_t) kMtpHistoryTile * kH * 4 * 2                         // mtp_hist_x_, mtp_hist_normed_
+           + (size_t) kMtpHistoryTile * 256 * 4 * 2                        // mtp_hist_k_, mtp_hist_v_
+           + (size_t) kMtpHistoryTile * kIdxDim * 4 * 2;                   // mtp_hist_ikraw_, mtp_hist_ik_
     }
     return n;
 }
