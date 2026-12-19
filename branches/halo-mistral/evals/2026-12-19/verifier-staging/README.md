@@ -1,4 +1,4 @@
-Results: pending
+Results: PASS on the RTX 4090 at head 88e3a0b (2026-12-19, 450 W); see Result marker below.
 
 # Verifier staging card coverage (PR #189)
 
@@ -168,5 +168,10 @@ expert-miss, batch-window or head-form log lines.
 
 ## Result marker
 
-Results: pending. GPU not run. Record the card run output and the head-form gap closure here when
-the card run is performed.
+Results: PASS. Card run on the RTX 4090 at 450 W at head `88e3a0b` (exit 0, 29.7 s, no error lines):
+- solo verify windows: 7 and 10 windows (avg T 3.00), drafts 10/12 and 8/15, hit rates 11.9%/9.6% (expert misses); 16 tokens each.
+- batch verify windows: 11 windows, avg 3.55 rows, 1.55 slots/window, 1.82 tokens/window/slot, drafts 14/22, CPU experts 23.66/layer-window, VRAM hits 4.00; batch slots 0/1 token streams identical to their solo runs.
+- PLE active: `PLE on, table 320001536 rows`.
+- Head form: proxy (Q6_K output weight with vproxy, `q6k_vhead`); `head_logits_` separate buffer.
+
+Gap: the no-proxy head form (`head_logits_ = reinterpret_cast<float*>(staging_)`, lifecycle.cpp:270) is NOT covered by this run: both local packs carry the Q6_K type-14 proxied head and no flag disables it. The script takes `--expect-head no-proxy` for a Q8_0/Q5_K-head pack when available.
