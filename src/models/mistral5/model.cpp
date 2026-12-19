@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "expert_slot_cache.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -895,6 +896,10 @@ public:
                          n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
                          (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
+        if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && scratch_uploads_ > 0) {
+            std::fprintf(stderr, "mistral5 scratch reuse: uploads=%.0f bytes=%.1f MiB rebinds=%.0f\n",
+                         (double) scratch_uploads_, (double) scratch_bytes_ / 1048576.0, (double) scratch_rebinds_);
+        }
         if (tc_handle_) {
             cublasDestroy(tc_handle_);
             tc_handle_ = nullptr;
@@ -1647,22 +1652,24 @@ private:
 
         const std::vector<ExpertGroupChunk> chunks =
             chunk_expert_group_plan(ordered, resident.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
-        std::vector<int32_t> scratch_slot(kExperts, -1);
+        // Scratch slots persist across this call's chunks: a hit skips the upload, and a full cache evicts
+        // the slot with the oldest use stamp (branches/halo-mistral/LAYERWISE-PREFILL.md).
+        ExpertSlotCache scratch_cache(kExperts, kGroupScratchBlobs);
         for (const ExpertGroupChunk& ch : chunks) {
             const int start = ch.start, count = ch.count;
-            std::fill(scratch_slot.begin(), scratch_slot.end(), -1);
-            int next_scratch = 0;
             for (int i = start; i < start + count; ++i) {
                 const int e = ordered.uses[(size_t) i].expert;
                 uint64_t ptr = 0;
                 if (resident[(size_t) e]) {
                     ptr = resident_ptr[(size_t) e];
                 } else {
-                    int32_t idx = scratch_slot[(size_t) e];
+                    int idx = scratch_cache.find(e);
                     if (idx < 0) {
-                        if (next_scratch >= kGroupScratchBlobs) return false;
-                        idx = next_scratch++;
-                        scratch_slot[(size_t) e] = idx;
+                        const ExpertSlotCache::Bind bound = scratch_cache.bind(e);
+                        idx = bound.slot;
+                        ++scratch_rebinds_;
+                        ++scratch_uploads_;
+                        scratch_bytes_ += (int64_t) kBlobBytes;
                         const uint8_t* src = m_->expert_blob(layer, e);
                         if (cudaMemcpyAsync(expert_blobs_ + (size_t) idx * kBlobBytes, src, kBlobBytes,
                                             cudaMemcpyHostToDevice, stream_) != cudaSuccess)
@@ -2182,6 +2189,9 @@ private:
     std::vector<uint64_t> expert_heat_;
     uint64_t use_clock_ = 0;
     int64_t hits_ = 0, lookups_ = 0;
+    int64_t scratch_uploads_ = 0;  // scratch uploads with the persistent slot cache (LAYERWISE-PREFILL.md)
+    int64_t scratch_bytes_ = 0;    // scratch upload bytes with the persistent slot cache
+    int64_t scratch_rebinds_ = 0;  // cross-chunk slot rebinds
     bool profile_ = false, profile_all_blocks_ = false;
     MistralProfiler profiler_;
     int32_t* h_picks_ = nullptr;
