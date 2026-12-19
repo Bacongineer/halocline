@@ -8,14 +8,34 @@ In `src/models/mistral5/model.cpp`, compare `Session::mtp_step` with `Session::f
 
 ### Implementation plan
 
-1. Record a baseline trace of `mtp_step` with drafting enabled. Locate the host wait on `router_event_` and the first read of `router_ids_host_`. Stop if this wait has no measurable cost.
+1. Add the draft-wait counter described under "Measuring the wait" below. Record a baseline trace of `mtp_step` with drafting enabled. Stop if this wait has no measurable cost.
 2. In `mtp_step`, locate `proj(d.linear, ...)`. Immediately after this projection, normalize `mtp_x_` with `d.shortcut_norm` into `mtp_routed_in_`.
 3. Move the `d.gate` projection, `router_topk`, device-to-host ID copy and event recording together. Preserve the existing error checks and stream. Remove the original copies of those calls.
 4. Keep attention, KV writes and the shared branch in their current order. Keep `d.down` before the host wait. Wait on the recorded event immediately before `prepare_experts(kMtpLayer, ...)`.
 5. Confirm that no intervening operation overwrites `expert_w_dev_`, `mtp_routed_in_` or the ID buffers. Keep routing, cache mutation and expert execution in draft order. Do not introduce a second stream or move the target router.
 
+### Measuring the wait
+
+The draft step's wait is the `cudaEventSynchronize(router_event_)` in `mtp_step`, immediately before `prepare_experts(kMtpLayer, ...)`.
+`router_event_` is created with `cudaEventDisableTiming` (`model.cpp:917`), so the event answers ordering only. It cannot time itself.
+
+Measure it with two `std::chrono::steady_clock::now()` reads around that one wait, and sum the deltas into a session member
+`timing_draft_wait_ms_`. Report it in the existing `mistral5 timing:` line the destructor writes when `HALO_MISTRAL_TIMING` is
+set (`model.cpp:890-898`). No new environment variable and no new flag: the counter rides the line the branch already prints.
+The draft step runs once per drafted token, so the line reports it per token beside `sparse_sync` and `router_sync`.
+
+`timing_router_sync_ms_` cannot serve as a proxy. `forward_rows` increments it only for the target router's wait
+(`model.cpp:2063`), so a delta read across a draft step is always zero.
+
 ### Validation and rejection
 
-Build `halocline`, `mistral5_router_test` and `mistral5_verify_state_test` with `BUILD_TESTING=ON`. The existing tests alone cannot detect a stale event. Add a two-step fixture with distinct consecutive router selections. Require ordered IDs and weights to match the original sequence at both steps. Prove that reusing the first selection fails the second check.
+Build `halocline`, `mistral5_router_test` and `mistral5_verify_state_test` with `BUILD_TESTING=ON`. The existing tests
+alone cannot detect a stale event. No Mistral 5 test calls `mtp_step`, `draft_begin` or `decode_window`, so no host test
+reaches the draft step.
+
+Add the two-step fixture as a card test in `tests/models/mistral5/draft_router_test.cpp`, registered with `halo_gpu_test`
+as the repo's other card tests are (`CMakeLists.txt:40`). It runs in the card window. Give the two steps distinct
+consecutive router selections. Require ordered IDs and weights to match the original sequence at both steps. Force the
+second step to reuse the first selection, and require that control to fail the second check.
 
 Compare `--spec 2` and `--spec 4` separately against their own baselines. Include rejection and continuation. Use `--spec 0` as an unaffected control. Check draft IDs, acceptance counts, final tokens and cache placement. Reject a shorter wait that does not improve time per committed token.
