@@ -3,8 +3,8 @@
 // Section 1, no pack: the sparse attention kernel's contiguous mode (idx == nullptr, the bypass path) against
 // the same kernel with an identity index table (bitwise), and against a CPU reference that dequantizes the
 // BF16 cache and accumulates in double.
-// Section 2, with a pack: one fixed 12-token prompt through the real engine with HALO_MISTRAL5_FORCE=full
-// and =bypass, greedy picks printed side by side. The comparison is printed, not asserted: whether the two
+// Section 2, with a pack: one fixed 12-token prompt through the real engine with --diag-sparse-force full
+// and bypass, greedy picks printed side by side. The comparison is printed, not asserted: whether the two
 // visit orders keep the output is exactly what the pending greedy-identity and KLD gates in
 // branches/halo-mistral/SHORT-PREFIX.md decide.
 // Needs a GPU; section 2 also needs a mistral5 pack (argument or HALO_MISTRAL5_PACK). Exits 77 without a GPU.
@@ -63,6 +63,9 @@ void kernel_section() {
         vref[i] = dist(rng);
         kc[i] = halo::kernels::bf16_from_f32(kref[i]);
         vc[i] = halo::kernels::bf16_from_f32(vref[i]);
+        // the reference reads the cache's bf16 values, not the unrounded samples
+        kref[i] = halo::kernels::f32_from_bf16(kc[i]);
+        vref[i] = halo::kernels::f32_from_bf16(vc[i]);
     }
     std::vector<int32_t> identity((size_t) kPositions);
     for (int j = 0; j < kPositions; ++j) identity[(size_t) j] = j;
@@ -113,7 +116,7 @@ void kernel_section() {
             for (int j = 0; j < kPositions; ++j) acc += (e[j] / sum) * (double) vref[(size_t) j * kHeadDim + d];
             const double got = (double) got_ct[(size_t) h * kHeadDim + d];
             const double abs = std::fabs(got - acc);
-            const double rel = std::fabs(acc) > 1e-6 ? abs / std::fabs(acc) : abs;
+            const double rel = abs / (std::fabs(acc) > 1e-3 ? std::fabs(acc) : 1e-3);
             if (abs > max_abs) max_abs = abs;
             if (rel > max_rel) max_rel = rel;
         }
@@ -126,10 +129,10 @@ void kernel_section() {
 
 // Section 2: one fixed 12-token prompt through the real engine in one forced mode.
 std::vector<int32_t> engine_section(const std::string& pack, const char* force) {
-    ::setenv("HALO_MISTRAL5_FORCE", force, 1);
     const std::unique_ptr<halo::model::ModelAdapter> a = halo::models::mistral5::make_adapter();
     halo::model::LoadRequest req;
     req.paths = {pack};
+    req.diag_sparse_force = force;
     req.max_context = 4096;
     req.draft = false;
     req.spec = 0;

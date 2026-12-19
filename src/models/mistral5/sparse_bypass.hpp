@@ -1,5 +1,5 @@
 // src/models/mistral5/sparse_bypass.hpp - the host predicate that skips sparse selection on short prefixes,
-// and the HALO_MISTRAL5_FORCE override parsing. Pure host code; no CUDA, so a host test covers it.
+// and the --diag-sparse-force override parsing. Pure host code; no CUDA, so a host test covers it.
 #pragma once
 
 #include <cstdint>
@@ -7,12 +7,12 @@
 
 namespace halo::models::mistral5 {
 
-// HALO_MISTRAL5_FORCE: full keeps the indexer score and top-k on every window; bypass runs the contiguous
+// --diag-sparse-force: full keeps the indexer score and top-k on every window; bypass runs the contiguous
 // attention on every window (test mode, wrong past the threshold); Auto keeps the shipped predicate; Invalid
 // is any other value, which the engine logs and treats as Auto.
 enum class SparseForceMode { Auto, Full, Bypass, Invalid };
 
-// Parse the HALO_MISTRAL5_FORCE value: unset or empty is Auto, "full" and "bypass" their modes, anything
+// Parse the --diag-sparse-force value: unset or empty is Auto, "full" and "bypass" their modes, anything
 // else Invalid.
 inline SparseForceMode parse_sparse_force(const char* force_env) {
     if (force_env == nullptr || *force_env == '\0') return SparseForceMode::Auto;

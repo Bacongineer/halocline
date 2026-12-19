@@ -874,8 +874,9 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8,
+            const std::string& sparse_force)
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8), sparse_force_flag_(sparse_force) {
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -979,21 +980,21 @@ public:
             }
         }
         {
-            const char* force_env = std::getenv("HALO_MISTRAL5_FORCE");
-            const SparseForceMode parsed_force = parse_sparse_force(force_env);
+            const SparseForceMode parsed_force = parse_sparse_force(sparse_force_flag_.c_str());
             if (parsed_force == SparseForceMode::Invalid) {
-                halo::log::warn("halo mistral5", "HALO_MISTRAL5_FORCE=%s ignored (want full or bypass)", force_env);
+                halo::log::warn("halo mistral5", "--diag-sparse-force=%s ignored (want full or bypass)",
+                                sparse_force_flag_.c_str());
                 sparse_force_ = SparseForceMode::Auto;
             } else if (parsed_force == SparseForceMode::Bypass && kv_fp8_) {
-                halo::log::warn("halo mistral5", "HALO_MISTRAL5_FORCE=bypass is BF16 caches only: selection stays on for --kv fp8");
+                halo::log::warn("halo mistral5", "--diag-sparse-force bypass is BF16 caches only: selection stays on for --kv fp8");
                 sparse_force_ = SparseForceMode::Full;
             } else {
                 sparse_force_ = parsed_force;
             }
             if (sparse_force_ == SparseForceMode::Full)
-                halo::log::info("halo mistral5", "HALO_MISTRAL5_FORCE=full: indexer selection on every window");
+                halo::log::info("halo mistral5", "--diag-sparse-force full: indexer selection on every window");
             if (sparse_force_ == SparseForceMode::Bypass)
-                halo::log::info("halo mistral5", "HALO_MISTRAL5_FORCE=bypass: contiguous sparse attention on every window (test mode)");
+                halo::log::info("halo mistral5", "--diag-sparse-force bypass: contiguous sparse attention on every window (test mode)");
         }
         const size_t kv_per_layer = (size_t) max_ctx_ * kSparseHeadDim * 2;
         auto alloc = [&](size_t bytes, void** out) -> bool {
@@ -2191,6 +2192,7 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    std::string sparse_force_flag_;
     SparseForceMode sparse_force_ = SparseForceMode::Auto;
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
@@ -2341,9 +2343,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, const std::string& sparse_force, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, sparse_force);
     if (!s->init(err)) return nullptr;
     return s;
 }

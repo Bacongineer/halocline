@@ -1,5 +1,5 @@
 // tests/models/mistral5/sparse_bypass_test.cpp - the short-prefix sparse-bypass predicate and the
-// HALO_MISTRAL5_FORCE parsing, host only. The threshold argument is the top-k row count the engine passes
+// The --diag-sparse-force parsing, host only. The threshold argument is the top-k row count the engine passes
 // (kSparseTopK); 64 keeps the review rows small.
 #include "models/mistral5/sparse_bypass.hpp"
 
@@ -26,8 +26,8 @@ void check_skip(int64_t p, int n, int threshold, bool want, const char* what) {
 int main() {
     using namespace halo::models::mistral5;
 
-    check(parse_sparse_force(nullptr) == SparseForceMode::Auto, "unset HALO_MISTRAL5_FORCE parses as Auto");
-    check(parse_sparse_force("") == SparseForceMode::Auto, "empty HALO_MISTRAL5_FORCE parses as Auto");
+    check(parse_sparse_force(nullptr) == SparseForceMode::Auto, "null value parses as Auto");
+    check(parse_sparse_force("") == SparseForceMode::Auto, "empty value parses as Auto");
     check(parse_sparse_force("full") == SparseForceMode::Full, "full parses as Full");
     check(parse_sparse_force("bypass") == SparseForceMode::Bypass, "bypass parses as Bypass");
     check(parse_sparse_force("Full") == SparseForceMode::Invalid, "wrong case parses as Invalid");

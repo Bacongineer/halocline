@@ -48,10 +48,10 @@ What ships:
   (`model.cpp:1566-1574`) untouched, which is the review's "keep the row set unchanged".
 - `--kv fp8` keeps selection (the FP8 kernels have no contiguous mode yet); the MTP drafter path
   (1816-1821) keeps selection. Force `Bypass` with `--kv fp8` warns and runs `Full`.
-- `HALO_MISTRAL5_FORCE`: unset = `Auto` (the shipped predicate); `full` = selection on every window;
+- `--diag-sparse-force`: unset = `Auto` (the shipped predicate); `full` = selection on every window;
   `bypass` = the contiguous path on every window, which is wrong past the threshold and is a test mode,
-  not a setting; any other value warns and runs `Auto`. The name takes the `5` from `src/models/mistral5`;
-  the older engine variables in this file are `HALO_MISTRAL_*`.
+  not a setting; any other value warns and runs `Auto`. It is a diagnostic flag, off by default. The
+  older engine variables in this file are `HALO_MISTRAL_*`.
 
 ### Host checks (ran 2026-12-18)
 
@@ -75,15 +75,15 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
 
    The kernel section asserts the contiguous mode is bitwise the identity index table and matches a double
    CPU reference. The engine section runs one fixed 12-token prompt through the real engine with
-   `HALO_MISTRAL5_FORCE=full` and `=bypass` and prints the two greedy chains; the comparison is printed,
+   `--diag-sparse-force full` and `bypass` and prints the two greedy chains; the comparison is printed,
    not asserted.
 2. Greedy identity, full against bypass (the review's "state the quality gate"). `tools/greedy_identity.py`
    takes two binaries, so wrap the same binary with the two forced modes; the tool pins `--adapt-swaps 0`
    and `--max-context 8192` itself:
 
    ```sh
-   printf '#!/bin/sh\nexec env HALO_MISTRAL5_FORCE=full %s "$@"\n'  "$PWD/build/bin/halocline" > run-full.sh
-   printf '#!/bin/sh\nexec env HALO_MISTRAL5_FORCE=bypass %s "$@"\n' "$PWD/build/bin/halocline" > run-bypass.sh
+   printf '#!/bin/sh\nexec %s --diag-sparse-force full "$@"\n'  "$PWD/build/bin/halocline" > run-full.sh
+   printf '#!/bin/sh\nexec %s --diag-sparse-force bypass "$@"\n' "$PWD/build/bin/halocline" > run-bypass.sh
    chmod +x run-full.sh run-bypass.sh
    python3 tools/greedy_identity.py ./run-full.sh ./run-bypass.sh --model PACK.halo --tokens 300 -- --spec 0
    ```
@@ -96,7 +96,7 @@ The GPU host runs these in order. Nothing here claims a speed or quality number;
 
    ```sh
    python3 tools/ppl_gate.py --model PACK.halo --base BASE.kld --chunks 100 --t 3 --out kld-full   -- --spec 0
-   HALO_MISTRAL5_FORCE=bypass python3 tools/ppl_gate.py --model PACK.halo --base BASE.kld --chunks 100 --t 3 --out kld-bypass -- --spec 0
+   python3 tools/ppl_gate.py --model PACK.halo --base BASE.kld --chunks 100 --t 3 --out kld-bypass -- --spec 0 --diag-sparse-force bypass
    python3 tools/ppl_gate.py --diff kld-full/rows.tsv kld-bypass/rows.tsv
    ```
 
