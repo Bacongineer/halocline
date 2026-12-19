@@ -63,9 +63,9 @@ Per launch means one query row in one sparse layer. Block = 256 threads, grid = 
   `red[8]` 32 B, `sval` 4 B.
 - Guard: `head_dim != 256 || k <= 0 || k > 2048` aborts (`ops.cu:463-466`).
 - K elements read per launch at k = 2048: 16 x 2048 x 256 = 8,388,608, which is 16,777,216 B.
-- V elements read per launch: the same. K plus V: 33,554,456 B, which is 32 MiB.
+- V elements read per launch: the same. K plus V: 16,777,216 elements, which is 33,554,432 B, exactly 32 MiB.
 - One token runs 8 sparse layers: 268,435,456 B of source reads.
-- Global load instructions at k = 2048: 16,777,216, because each load moves one 2-byte value.
+- Global load instructions at k = 2048: 33,554,432, because each load moves one 2-byte value.
 - The score phase reads a row with 256 scalar 2-byte loads by one thread. Lanes in one warp read rows 512 B
   apart, so lane addresses differ by 512 B. Address arithmetic alone shows each lane lands in a different
   32-byte sector. This PR draws no conclusion beyond that.
@@ -107,7 +107,9 @@ Phase 1, scores, per tile:
 
 - `g = tid % G`, `j = tile_base + tid / G`.
 - `G x C = 256` equals the block size, so every thread runs exactly one dot.
-- Threads with `j >= k` exit the phase.
+- Threads with `j >= k` skip the phase work and reach every barrier. Skipping never returns a thread before a
+  later barrier. The staged `idx[j]` reads are guarded by `j < nt` (`nt` is the rows in the tile, so `j < nt`
+  implies `base + j < kk`), which also covers the partial final tile.
 - Each dot keeps today's shape: one accumulator, `d` from 0 to 255 ascending, `q_[g][d] * bf_to_f(row[d])`,
   then one multiply by `scale`.
 
@@ -128,7 +130,9 @@ Phase 3, values, per tile:
 
 The tile staging loop:
 
-- Warp `w` stages rows `w, w + 8, w + 16, ...` of the tile. Eight warps, so 16 rows per warp at `C = 128`.
+- Warp `w` stages rows `w, w + 8, w + 16, ...` of the tile. Staging covers the rows in the tile (`r < nt`), so a
+  partial final tile stages fewer rows and no thread reads `idx` past `kk`. At `C = 128` the 256 staging slots
+  (`j < nt` pairs of `j = tid / G`) land on exactly 8 warps x 8 rows.
 - Each row takes 4 passes of 32 four-byte loads, 64 loads per thread per tile.
 - One warp instruction reads 128 contiguous bytes of one gathered row. The loads are coalesced in the usual
   sense.
@@ -143,6 +147,10 @@ These numbers decide the layout. They are address arithmetic, not measurements.
 - Value phase: 32 lanes read 32 consecutive dimensions of one row. That is 16 words, two lanes per word.
   No conflict.
 - Softmax phase: 32 lanes read 32 consecutive words. No conflict.
+- Query copy: row-major `q_[g][d]`. The two head lanes for one row read addresses 256 words apart, which map
+  to the same bank on every `d`. This is a recorded 2-way conflict. A `q_[d][g]` transpose is deferred: it
+  trades a load conflict in the score phase for a store conflict in staging, and the score phase is not the
+  measured bottleneck until an arm says otherwise.
 - Staging: warp-per-row word passes write 32 consecutive words. No conflict.
 - A 16-byte aligned pitch, that is a pitch that is a multiple of 4 words, cannot be odd. The 16-row patterns
   then lose conflict freedom. `pitch = 520 B` keeps 16 distinct banks but breaks `uint4` stores. `pitch = 528 B`
@@ -154,24 +162,30 @@ These numbers decide the layout. They are address arithmetic, not measurements.
 Shape: `G = 2` at `k = 2048`. The grid is 8 blocks. The block is 256 threads. A launch has 2,048 threads,
 down from 4,096.
 - Tiles per phase: 2048 / 128 = 16. Tile loadings per block: 32, because K and V reuse one buffer.
-- K read from global: 8 x 2048 x 256 = 4,194,304 elements, 8,388,608 B. V the same. K plus V: 16,777,216 B.
-  That is half the baseline source read.
-- One token, 8 sparse layers: 134,217,728 B of source reads, half of 268,435,456 B.
-- Global load instructions: 4,194,304, against 16,777,216 in the baseline. Four times fewer. Two factors: half
-  the elements, and 4-byte loads instead of 2-byte loads.
+- K read from global: 4 x 2048 x 256 = 2,097,152 elements, 4,194,304 B. V the same. K plus V: 8,388,608 B.
+  That is a quarter of the corrected baseline source read, 33,554,432 B.
+- One token, 8 sparse layers: 67,108,864 B of source reads, a quarter of 268,435,456 B.
+- Global load instructions: 2,097,152, against 33,554,432 in the baseline. Sixteen times fewer. Three factors:
+  each row serves `G = 2` heads, and K and V together are read once per head pair, so a row is read `2 x 2` fewer
+  times, and 4-byte loads replace 2-byte loads.
 - Staging stores to shared memory per thread per tile: 64.
-- New shared-memory loads per launch: 8,388,608 in the dot phase and 8,388,608 in the value phase.
+- New shared-memory loads per launch: 8,388,608 in the dot phase, and 12,582,912 in the value phase: 8,388,608
+  tile-word reads (`4,194,304` tile elements, each read by both head lanes of the block) plus the 4,194,304
+  `probs` reads.
 - Shared-memory loads that stay the same: 8,388,608 for `q_` reads.
-- FMA count per launch is unchanged: 8,388,608.
+- FMA count per launch is unchanged: 8,388,608 FMAs, from 16 heads x 2048 rows x 256 dimensions; the same
+  count the value phase multiplies and accumulates.
 - Register accumulators per thread: 2, plus the working set of the active phase.
 - Blocks per SM: expect 1, read back by T4.
 - Occupied SMs per launch: at most 8, down from at most 16. The design trades block count for reuse.
 
-For `G = 4`, `C = 64`: shared memory 69,876 B, grid 4 blocks, 32 tiles, K plus V read 8,388,608 B per launch.
-The block count of 4 is the reason this PR does not start there.
+For `G = 4`, `C = 64`: this layout costs `G x 8,704 B + C x 516 B` dynamic, so `G = 4, C = 64` needs 135,488 B,
+over the 101,376 B sm_89 limit. The 69,888 B figure (128 score/probability floats, 1,024 B, 2,048 B of query and
+65,792 B of tile) is the per-head-group share of the layout, not a launchable block request. A launchable `G = 4`
+variant needs its score array shrunk to the rows a block owns, which is a different kernel. Not this PR.
 
-For `G = 1`, `C = 256`: this is the current kernel plus staging. Shared memory would need 132,096 B, above the
-sm_89 limit. Rejected. It buys nothing anyway.
+For `G = 1`, `C = 256`: this is the current kernel plus staging. Shared memory would be 8,192 + 1,024 +
+256 x 516 = 141,312 B, above the sm_89 limit. Rejected. It buys nothing anyway.
 
 ## Numerics contract
 
@@ -193,7 +207,10 @@ Consequences:
 - Any variant that changes one of the four invariants must run the KLD gate. The frozen base is in
   `branches/halo-mistral/scripts/KLD_BASE.md`. That includes online softmax with rescaling, per-tile partial
   sums, and any cross-block sum.
-- A bitwise kernel change also means `--kv fp8` output cannot change, since that path is untouched.
+- A bitwise kernel change also means `--kv fp8` output cannot change, since the fp8 variant is untouched. The
+  FP8 label misses one path though: `mtp_step` calls `sparse_attn` with its BF16 MTP KV cache even under
+  `--kv fp8` (`model.cpp:1820`); only the target sparse layer switches to `sparse_attn_fp8` (`model.cpp:2023`). So
+  the tile path does run for MTP rows under fp8, and the bitwise change covers that path; it is not untouched.
 
 ## Alternatives and why this PR does not take them
 
@@ -221,10 +238,13 @@ Consequences:
 Order matters. Step 3 must not start before step 2 is green.
 
 **Exact launch and resource math to implement.** Template the kernel on `G` and `C`, in the style of
-`decode_mma_window_kernel<HD, R, Q4>` (`src/kernels/cuda/gqa_attn.cu:601`). Ship `G = 2, C = 128` first. Its
+`decode_mma_window_kernel<HD, R, Q4>` (`src/kernels/cuda/gqa_attn.cu:601`). Ship `G = 2, C = 128` as the one
+fast path for every k the model runs: 1..2048. Its
 launch is 8 blocks of 256 threads. It uses 84,480 B of dynamic shared memory. Expect one block per SM. At
-k = 2048 each phase runs 16 tiles. Add `G = 4, C = 64` only if the isolated arm asks for it: 4 blocks, 69,876 B shared, 32 tiles. Keep
-the current kernel for small `k`, so its SASS stays byte-identical. The launcher keeps the guard and adds:
+k = 2048 each phase runs 16 tiles. There is no per-call branch between kernels and no operator knob: the
+launcher serves the model geometry and refuses excluded geometry at launch (CONTRIBUTING, "One fast path"). The
+old single-head kernel stays in the object, byte-identical, as the gpu parity test's bitwise reference through a
+test-only entry. The launcher keeps the guard and adds:
 `heads % G == 0`, `256 % G == 0`, and `C == 256 / G`. The signature of `sparse_attn` does not change, so
 `model.cpp:1820` and `model.cpp:2023` need no edit.
 
@@ -233,10 +253,13 @@ the current kernel for small `k`, so its SASS stays byte-identical. The launcher
    `CMakeLists.txt:191-195`: `add_executable`, `target_include_directories`,
    `target_link_libraries(... model_mistral5 ${_gpu_runtime_target})`, `halo_gpu_test(NAME ...)`, then
    `set_tests_properties(... PROPERTIES TIMEOUT 120)`. It is a `gpu` label test, so it needs a GPU lease.
-2. Write Control 0 and run it on unchanged code. Control 0 pins today's `sparse_attn`: a CPU transcription of
-   the four invariants. Compare it bitwise against the GPU output for `k` of 1, 64, 128, 256 and 2048. It must
-   pass on the untouched tree. If it does not pass, the transcription is wrong. Fix the transcription, not the
-   kernel.
+2. Write Control 0 and run it on unchanged code. Control 0 pins today's `sparse_attn` with two references. The
+   bitwise reference is the current GPU kernel itself, launched through the test-only entry: the tile path must
+   match it exactly, because CPU `expf` and FMA contraction can differ from CUDA output, so a CPU transcription
+   cannot carry a bitwise claim. The CPU transcription of the four invariants runs as a double-precision
+   reference with a documented 16 ULP tolerance. Compare at `k` of 1, 64, 128, 256 and 2048, and cover the
+   partial final tile. It must pass on the untouched tree. If it does not pass, the transcription is wrong. Fix
+   the transcription, not the kernel.
 3. Write Control 1, the discriminating control: the same fixture must give bitwise equal output from
    `sparse_attn` (current path) and the new grouped path. State its status honestly: it is written, not
    observed to fail. Its first run is a build failure, because the grouped entry does not exist yet. Do not
@@ -246,11 +269,18 @@ the current kernel for small `k`, so its SASS stays byte-identical. The launcher
 6. Run Control 2, the poison control, in a scratch copy: change the tile row guard to drop the last selected
    row. Require Control 1 to go red. Revert the poison. This proves Control 1 can fail, so its green state
    means something.
-7. Run the standard gates. Build for sm_89 with `-DWERROR=ON`. Run `tools/halocline/sass_gate.py`. Run the CPU
-   suite and the GPU suite. Run greedy identity REF against NEW with default BF16 KV.
+7. Run the standard gates. Build for sm_89 with `-DWERROR=ON`. Run `tools/halocline/sass_gate.py` and record
+   per-function `cuobjdump -sass` hashes for `ops.cu` under `gates/`: the old kernel's functions stay
+   byte-identical, and only the tile kernel's functions may differ. Run the CPU
+   suite and the GPU suite. Run greedy identity REF against NEW with default BF16 KV. `greedy_identity.py`
+   forces `--spec 0` for mistral5 and never calls the MTP `sparse_attn` path, so add an old-vs-new run with
+   `-- --spec 4` to cover it.
 8. Record the isolated decode arms in `branches/halo-mistral/evals/<date>/shared-kv-tiles/`, with the
-   `kProfSparseAttn` bucket as the isolated hook. This document states no result. The implementer records what
-   the card says.
+   `kProfSparseAttn` bucket as the isolated hook. A/B arms run ABBA in one session with power limit, expert
+   tiers pinned in both arms, and the card's power limit recorded. Report each kernel as a microbench line: µs
+   per call and achieved GB/s against the staged bytes (8,388,608 B per launch at k = 2048), and `halocline-bench`
+   decode as ms per window and passes per second, not tok/s. This document states no result. The implementer
+   records what the card says.
 
 **First failing control.** Control 1, as defined above. It is the control that decides the change. It is red at
 the moment it is added, and the reason is a missing symbol. Step 2 is the control that runs on unchanged code.
@@ -260,7 +290,8 @@ observed to fail in this pass, because nothing ran.
 **Tests.**
 
 - T1, bitwise parity across `k`. Test 1, 2, 63, 64, 127, 128, 129, 255, 256, 257, 511, 513, 1023, 1024, 1025,
-  2047 and 2048.
+  2047 and 2048. The partial-tile cases are 63, 127, 129, 255, 257, 511, 513, 1025, 2047: each runs a final tile
+  with `nt < C`.
 - T2, position shapes: unsorted positions, duplicate positions, positions with a gap, and the highest position
   allowed by `max_ctx`. Duplicate positions must each contribute. A de-duplicating implementation must fail
   here.
@@ -293,8 +324,9 @@ observed to fail in this pass, because nothing ran.
    threshold number.
 8. The work needs a second shared-memory buffer, a new allocation, or a change to a VRAM accounting function to
    pass. Reject the mixed change. That is the two-kernel route, and it is a separate PR.
-9. The change needs a per-call branch on `k` to avoid a regression. That is acceptable, but then the threshold
-   value is an operator decision and this document does not set it.
+9. A regression tempts a per-call branch on `k`. Rejected: that is the two-path design CONTRIBUTING refuses.
+   Keep one fast path, record the arm numbers, and open the threshold question as a separate decision with
+   measurements attached.
 
 ## Claims this PR does not make
 
@@ -306,17 +338,20 @@ observed to fail in this pass, because nothing ran.
 - No measured result of any kind. Every number here comes from constants in the tree, plus arithmetic.
 - No quality claim beyond bitwise equality, and that claim is carried by tests, not by this document.
 
-## Decisions needed before build
+## Decisions
 
-1. Which `k` values use the grouped path, and whether small `k` keeps the current kernel. The default proposal
-   is: keep the current kernel below the threshold, and set the threshold from the isolated arm.
-2. Whether to ship `G = 2` only, or `G = 2` and `G = 4` behind the same template.
-3. Whether the SASS gate re-baseline for the mistral5 ops object belongs in this commit or the follow-up commit.
+1. Which `k` values use the grouped path: every `k` the model runs, 1..2048. One fast path; excluded geometry
+   is refused at launch. The old kernel stays only as the parity test's reference.
+2. `G = 2, C = 128` ships. `G = 4, C = 64` is not launchable in this layout (135,488 B dynamic), so it needs a
+   different kernel, not just another template instantiation.
+3. The SASS re-baseline for the mistral5 ops object lands in the same commit as the kernel, with the
+   per-function hashes recorded in `gates/`.
 
-## Blockers in this design pass
+## Status of this pass
 
-- `#133` is not identifiable in the tree. The boundary section states what can be stated from the code.
-- Commit `20d1888` is confirmed only as the clone head in `.git/logs/HEAD`. Git objects were not inspected, and
-  no git command was permitted.
-- No command was permitted, so no test ran, nothing was compiled, and no measurement exists. Every statement
-  about a future test is a plan, not an observation.
+- Implemented: the tile kernel, the launcher with the single fast path, the test-only reference entry, the gpu
+  parity test, and the header constants. `SHARED-KV-TILES.md` arithmetic follows the constants in the tree.
+- Not yet run: the gpu parity test, microbench lines, SASS hashes, ABBA decode arms and the greedy runs. They
+  need the exclusive GPU window. `kProfSparseAttn` is the isolated hook; `greedy_identity.py` needs the added
+  `-- --spec 4` run to reach the MTP call site.
+- New engine log lines go through `halo::log`, not `std::fprintf(stderr)`.
