@@ -1,14 +1,28 @@
-# Price a single MTP draft against longer windows
+# Compare one MTP draft with longer windows
 
-Design only. [llama.cpp #35025](https://github.com/ggml-org/llama.cpp/pull/35025) reports a workload where one draft beat three on Metal. That result does not predict Ada performance. The existing no-draft profile in #126 provides a control, not a window selection policy.
+[llama.cpp #35025](https://github.com/ggml-org/llama.cpp/pull/35025) reports a workload where one draft beat three on Metal. That result does not predict Ada performance.
 
-### Implementation plan
+## What the engine does today
 
-- Compare `--spec 0`, `--spec 2` and `--spec 4` before changing policy. Halocline counts the anchor in the window. `--spec 2` therefore permits one draft, not two.
-- Instrument `Session::draft_begin` and the verifier separately. Record requested drafts, actual drafts, accepted prefixes, rejected rows and committed tokens. Include state restoration in the cost.
-- Compare total elapsed time per committed token, not acceptance alone. Separate prose, structured output and repetitive text.
-- If workloads favor different widths, prototype a request-local cap on the draft count. Use recent completed windows and require a sustained difference before switching. Keep explicit user limits and context bounds.
+The engine already sizes each draft window per round. `halo::spec::DraftPolicy` (src/spec/draft_policy.cpp) learns two things as a session runs: the round time of each window size, and the chance that each of the drafter's positions is accepted. `DraftPolicy::window` takes the width whose expected tokens per millisecond is the largest (src/spec/draft_policy.cpp:154-169), and the request loop applies it at `draft_window()` (src/program/serve/session_engine.cpp:429-432). `--spec 4` is a cap on that width, not a fixed window, so running `--spec 0/2/4` does not compare fixed widths.
 
-### Acceptance checks
+Halocline counts the anchor in the window. A window of N rows carries the anchor plus up to N-1 drafts, and `drafts_ahead` caps what a round asks the drafter for at `max_window()-1`, at least 2 (src/program/serve/session_engine.cpp:31). With the Mistral 5 4-row cap, a round requests 2 or 3 drafts and keeps the third as spare. The policy picks among 1, 2, 3 and 4; a 4-row window is reachable, and its extra row is paid for before it is tested.
 
-Check greedy identity through rejection and end-of-context cases. Report cache placement because disabling drafting can release expert slots. Keep defaults unchanged until matched comparisons show a repeatable benefit.
+A rejected window does not restore at the round that rejected it. `settle` rolls the rejected rows' state back at the start of the next window's `decode_window` (src/models/mistral5/model.cpp:1143, 1456-1479), so the round timer charges that work to the next window.
+
+## Measure
+
+Two tools, both already wired:
+
+- `--draft-window N` forces every draft window to exactly N rows. The policy still observes every round, so a forced run ends with the same policy state as the auto run paired with it. Prompt lookup is off while it is on. It applies to a solo request; a batched slot keeps its policy.
+- `--draft-log FILE` writes one line per window: `W T a from_sfx lead window tail draft n_requested n_drawn c0..`. The `window` column opens with the settle that rolls the PREVIOUS window's rejected rows back, so a rejection's cost appears in the next line, not in the line of the round that caused it. `draft` is the previous round's draft-begin-to-draft-end span, and `n_requested` and `n_drawn` separate what a round asked the drafter for from what it got. `halo bench` reads the first six fields as before.
+
+Compare the forced widths 1, 2, 3 and 4 against the same prompts, then compare them with the policy's own choices (`--draft-window` off). Compare total elapsed time per committed token, not acceptance alone; the log's `window` column is not the cost of one window unless the previous round's rejections are counted too. Separate prose, structured output and repetitive text. `n_requested` and `n_drawn` separate a drafter's limit from the policy's choice, so a drafter that draws 3 cannot be read as a width-4 win. Report cache placement with the timing: disabling drafting can release expert slots, and the counters at `done_counts` show the shift.
+
+## Change
+
+If workloads favor different widths, prototype a request-local cap on the draft count. Use recent completed windows and require a sustained difference before switching. Keep explicit user limits and context bounds. Keep defaults unchanged until matched comparisons show a repeatable benefit.
+
+## Acceptance checks
+
+Check greedy identity through rejection and end-of-context cases. Check the log's counts against the engine's own draft counters, so a widened window cannot be recorded as a narrow one. Keep the batch slot path unforced and say so in the results, so a forced run is never read as a batched one.
