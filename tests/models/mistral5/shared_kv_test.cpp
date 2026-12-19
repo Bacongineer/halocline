@@ -145,8 +145,9 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
         const double r = d / denom;
         if (r > max_rel) max_rel = r;
     }
-    std::printf("%s k=%d: tile vs frozen kernel bitwise identical; tile vs CPU transcription worst %.0f ULP, "
-                "max abs %.3e, max rel %.3e\n", label, k, worst, max_abs, max_rel);
+    std::printf("%s k=%d tile vs frozen kernel: max abs 0, max rel 0 (bitwise identical)\n", label, k);
+    std::printf("%s k=%d tile vs CPU transcription: worst %.0f ULP, max abs %.3e, max rel %.3e\n", label, k, worst,
+                max_abs, max_rel);
     if (worst > worst_overall) worst_overall = worst;  // reported once at the end
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
