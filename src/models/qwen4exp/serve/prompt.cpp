@@ -117,9 +117,11 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
             loan_lim = std::min<int64_t>(loan_lim, std::max<int64_t>(0, runtime_.src.resident_lent_slots() -
                                                                          (runtime_.xcache.full_slots() - runtime_.xcache.slots())));
     }
+    // Keep chunk selection independent of prefix length. All parts read within [0, n - 1).
+    const int64_t prefix_cells = n - 1;
     if (loan_lim != std::numeric_limits<int64_t>::max() && !runtime_.pf_parts.empty() && runtime_.pf_parts[0].first >= 0) {
         const int64_t lc = std::max<int64_t>(256, engine_local::biggest_chunk(cap, [&](int64_t t) {
-            return runtime_.part_slots(runtime_.pf_parts[0], t) <= loan_lim;
+            return runtime_.part_slots(runtime_.pf_parts[0], t, prefix_cells) <= loan_lim;
         }));
         cap = std::min(cap, lc);
     }
@@ -139,8 +141,6 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
     }
     bool any = false;
     const int ring_now = (int) halo::prefill::Prefill::ring_slots_for(want);
-    // Keep chunk selection independent of prefix length. All parts read within [0, n - 1).
-    const int64_t prefix_cells = n - 1;
     for (PfPart& p : runtime_.pf_parts) {
         if (p.first < 0) continue;
         const int64_t slots = runtime_.part_slots(p, want, prefix_cells);
