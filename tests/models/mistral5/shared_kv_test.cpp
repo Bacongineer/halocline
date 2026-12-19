@@ -40,8 +40,10 @@ constexpr int kDim = 256;
 constexpr int kMaxK = 2048;
 // Documented ULP tolerance of the fp32 CPU transcription against GPU output: the score dots contract
 // differently (nvcc fuses FMA, the CPU build may not), expf may differ by 1 ULP per call, and every later
-// sum inherits the drift. 16 ULP bounds the chain at k = 2048 on these fixtures; the bitwise verdict comes
-// from the GPU-kernel comparison, not from this one.
+// sum inherits the drift. The bound is set against a control: running the same CPU transcription twice on
+// bitwise-equal data reproduces itself exactly (0 elements off), so the CPU leg carries only the GPU-side
+// drift; on these fixtures that drift stays inside 16 ULP at every k. The bitwise verdict comes from the
+// GPU-kernel comparison, not from this one.
 constexpr float kUlpTolerance = 16.0f;
 
 uint16_t to_bf(float x) {
@@ -123,7 +125,7 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
     std::vector<float> cpu(got.size());
     cpu_sparse_attn(f.q, f.kc, f.vc, idx, k, cpu);
     size_t off = 0;
-    for (size_t i = 0; i < got.size(); ++i) off += within_ulp(ref[i], cpu[i]) ? 0 : 1;
+    for (size_t i = 0; i < got.size(); ++i) off += within_ulp(got[i], cpu[i]) ? 0 : 1;
     CHECK(off == 0);
     if (off) std::printf("%s k=%d: %zu/%zu exceed %g ULP against the CPU reference\n", label, k, off, got.size(),
                          kUlpTolerance);
