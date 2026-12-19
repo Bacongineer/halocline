@@ -78,11 +78,12 @@ int main(int argc, char** argv) {
                         const bool ok = Prefill::layout_fits(g, ss, T, src, &used, &cap);
                         ++cases;
                         if (cap >= used) worst_headroom = std::min<uint64_t>(worst_headroom, cap - used);
-                        if (!ok) {
+                        const uint64_t planned = Prefill::bytes_needed(g, ss, T);
+                        if (!ok || cap != planned || (src && used != planned)) {
                             ++fails;
-                            std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu\n",
+                            std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu, planned %llu\n",
                                         mode.c_str(), kv_mode, (long long) stream_min, ring, (long long) T, (int) src,
-                                        (unsigned long long) used, (unsigned long long) cap);
+                                        (unsigned long long) used, (unsigned long long) cap, (unsigned long long) planned);
                         }
                     }
                 }
