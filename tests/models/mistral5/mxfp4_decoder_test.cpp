@@ -338,6 +338,8 @@ int main() {
             if (bits(clamped_relu2(got_new)) != bits(clamped_relu2(got_old))) ++w1_epi_diff;
             double terms = 0.0;
             const double ref = dot_row_ref(codes, scales, 384, x.data(), &terms);
+            check(std::isfinite(got_new) && std::isfinite(ref) && std::isfinite(terms),
+                  "w1 ordinary row and double reference are finite");
             w1_err.add(got_new, ref, terms);
         }
         check(w1_lane_diff == 0 && w1_total_diff == 0,
@@ -360,6 +362,8 @@ int main() {
             if (bits(got_new) != bits(got_old)) ++w2_total_diff;
             double terms = 0.0;
             const double ref = dot_row_ref(codes, scales, 2048, x.data(), &terms);
+            check(std::isfinite(got_new) && std::isfinite(ref) && std::isfinite(terms),
+                  "w2 ordinary row and double reference are finite");
             w2_err.add(got_new, ref, terms);
         }
         check(w2_lane_diff == 0 && w2_total_diff == 0,
