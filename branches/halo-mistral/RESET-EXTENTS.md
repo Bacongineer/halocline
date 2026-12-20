@@ -137,8 +137,8 @@ ctest --test-dir build -R 'mistral5_(verify_state|fp8_cache|draft_vocab|expert_g
 (`ctest --test-dir build -N -L gpu -R reset_extents` lists it). The maintainer's 21:29 card run passed it: the
 poisoned-rows fixture requires the dirty interval zero and the guard rows intact.
 
-### Pending on the card
+### Session checks
 
-1. The next response against a fresh session, including draft rejection and an image-to-text transition, and the
-   reset time and request latency across fixed and varying context sizes. No speed number is claimed here: the run
-   that would earn one does not exist yet.
+The [text replay](evals/2026-12-19/reset-text/) covers draft rejection and repeated resets.
+The [image replay and timer](evals/2026-12-19/reset-image/) cover the transition from image to text and two context capacities.
+The timer measures the current implementation, not a speedup over the parent.
