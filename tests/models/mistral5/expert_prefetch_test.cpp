@@ -206,24 +206,38 @@ int main() {
         check_shape(calls, "the 8 GiB walk keeps every read inside the chunk size");
     }
 
+    // A read can fail while teardown requests cancellation. Do not credit the failed tail.
+    {
+        std::stop_source src;
+        std::vector<Call> calls;
+        FakeRead read{&calls};
+        read.ok_calls = 1;
+        read.stop_at = 1;
+        read.src = &src;
+        const auto covered = prefetch_experts(src.get_token(), kPrefetchChunkBytes + 17, read);
+        check(src.stop_requested(), "the failed tail requested cancellation");
+        check(calls.size() == 2 && calls[1].offset == kPrefetchChunkBytes && calls[1].count == 17,
+              "the failed tail was requested once at the chunk boundary");
+        check(covered == kPrefetchChunkBytes, "a failed tail does not count even when stopped");
+    }
+
     // the loader's teardown (model.cpp's ~Model): the owner request_stop()s its jthread, then join()s it, while the
     // walk is inside a read.  The read waits until the stop is asked, so the interleaving is pinned: main sees the
     // first read enter, asks for the stop (what ~Model does to the jthread it owns), then joins.  The walk covers
     // that one read, sees the stop at the top of the next turn and returns; the join gives main the final counts.
     {
-        std::stop_source src;
         std::atomic<uint64_t> reads{0};
         uint64_t covered = 0;
         {
-            std::jthread t([&src, &reads, &covered] {
-                covered = prefetch_experts(src.get_token(), 8 * kPrefetchChunkBytes, [&](uint64_t, size_t) {
+            std::jthread t([&reads, &covered](std::stop_token stop) {
+                covered = prefetch_experts(stop, 8 * kPrefetchChunkBytes, [&](uint64_t, size_t) {
                     if (reads.fetch_add(1) == 0)
-                        while (!src.stop_requested()) std::this_thread::yield();
+                        while (!stop.stop_requested()) std::this_thread::yield();
                     return true;
                 });
             });
             while (reads.load() == 0) std::this_thread::yield();
-            src.request_stop();
+            check(t.request_stop(), "the owner requested cancellation through the reader thread");
             t.join();
         }
         check(reads.load() == 1, "the walk left its first read on the stop and entered no second one before joining");

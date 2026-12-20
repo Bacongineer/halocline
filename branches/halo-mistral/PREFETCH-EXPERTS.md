@@ -7,3 +7,15 @@ The reader uses a fixed buffer and does not pin memory. The operating system can
 The loader rejects this option with expert pinning. Startup fails if the reader cannot open the pack, seek to the section or start its thread. A subsequent read failure stops the reader and logs a warning. The normal mapping still serves inference. Model teardown requests cancellation and waits for the current read before releasing the mapping.
 
 Build with tests and run the host suite: `cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5 -DBUILD_TESTING=ON`, then `ctest --test-dir build-89 -R mistral5_expert_prefetch_test`. `BUILD_TESTING` is `OFF` by default (`CMakeLists.txt:16`), so without the flag the test target does not exist. The test checks the chunk walk, cancellation, a failed read and the teardown join on the CPU. It does not establish a speed gain or GPU output identity.
+
+## 2026-12-20 correction: build the host test before running CTest
+
+This sequence supersedes the instructions in the preceding paragraph. The original sequence omitted the build step. Run these commands from the repository root.
+
+```sh
+cmake -S . -B build-89 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5 -DBUILD_TESTING=ON
+cmake --build build-89 --target mistral5_expert_prefetch_test
+ctest --test-dir build-89 -R '^mistral5_expert_prefetch_test$' --no-tests=error --output-on-failure
+```
+
+The CPU test uses simulated reads to check chunk boundaries, failed reads, cancellation and the thread join during teardown. It does not load a pack or destroy a real model. It does not establish a speed gain or GPU output identity.
