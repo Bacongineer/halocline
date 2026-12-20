@@ -56,6 +56,8 @@ Verifier::~Verifier() {
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& e : projection_exec_)
+        if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
     for (auto& kv : solo_sets_) {
         for (auto& e : kv.second.exec)
@@ -183,14 +185,16 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t HS = (uint64_t) halo::kernels::NG_HIST * halo::kernels::ple_hc_dim();
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
     const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
+    const bool ple_on = ss.ple.ready();
 
     // ---- mapped staging
+    const uint64_t step_words = T * halo::kernels::kStepCount + 1;   // batch indexer decision after the active rows
     bool ok = mapped(T * 4, (void**) &h_tok_, (void**) &m_tok_) &&
-              mapped(T * halo::kernels::kStepCount * 4, (void**) &h_step_, (void**) &m_step_) &&
+              mapped(step_words * 4, (void**) &h_step_, (void**) &m_step_) &&
               mapped(T * (NH + NKV + IQ) * 4, (void**) &h_pos_, (void**) &m_pos_) &&
               mapped((2 + T) * 4 + 16, (void**) &h_commit_, (void**) &m_commit_) &&
               mapped(64, (void**) &h_pend_, (void**) &m_pend_) &&
-              mapped(T * N * 4, (void**) &h_ple_, (void**) &m_ple_) &&
+              (!ple_on || mapped(T * N * 4, (void**) &h_ple_, (void**) &m_ple_)) &&
               mapped(T * 4 + 16, (void**) &h_out_, (void**) &m_out_) &&
               mapped(T * 4 + 16, (void**) &h_q_, (void**) &m_q_) &&
               mapped(T * 4 + 16, (void**) &h_qp_, (void**) &m_qp_) &&
@@ -230,9 +234,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 
     // ---- the device arena: the same sequence counted, then carved
     auto carve = [&](Bump& b) {
-        tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(T * halo::kernels::kStepCount);
+        tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(step_words);
         pos_ = b.take<int32_t>(T * (NH + NKV + IQ)); commit_ = b.take<int32_t>(2 + T);
-        ple_ = b.take<float>(T * N); emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
+        if (ple_on) ple_ = b.take<float>(T * N);
+        emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
         mixed_ = b.take<float>(T * N); bo_ = b.take<float>(T * N);
         inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
@@ -261,12 +266,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         // A proxy can skip scoring and leave its logits untouched, so keep those separate.
         const bool proxy = head_ != nullptr && head_->vproxy() != nullptr;
         // PLE uses staging for key projection, then for the gated and normalized rows.
-        const uint64_t ple_q8_bytes = halo::kernels::native_q8_1_bytes((int) N, (int) T);
-        const uint64_t ple_bytes = 2 * T * HC * N * sizeof(float);
+        const uint64_t ple_q8_bytes = ple_on ? halo::kernels::native_q8_1_bytes((int) N, (int) T) : 0;
+        const uint64_t ple_bytes = ple_on ? 2 * T * HC * N * sizeof(float) : 0;
         staging_ = b.take<uint8_t>(std::max({qsa.used - b.used, gdn.used - b.used, stage_bytes, ple_q8_bytes, ple_bytes,
                                              proxy ? 0 : logit_count * sizeof(float)}));
-        ple_q8_ = staging_;
-        ple_win_ = reinterpret_cast<float*>(staging_);
         head_logits_ = proxy ? b.take<float>(logit_count) : reinterpret_cast<float*>(staging_);
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
@@ -284,8 +287,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             vhead_scratch_ = b.take<uint8_t>(halo::kernels::q80p_vhead_scratch_bytes());
             head_keep_d_ = b.take<int32_t>(1);
         }
-        hist_snap_ = b.take<float>(T * HS);
-        ple_key_ = b.take<float>(T * HC * N); ple_val_ = b.take<float>(T * N);
+        if (ple_on) {
+            hist_snap_ = b.take<float>(T * HS);
+            ple_win_ = reinterpret_cast<float*>(staging_);
+            ple_key_ = b.take<float>(T * HC * N); ple_val_ = b.take<float>(T * N);
+            ple_q8_ = staging_;
+        }
     };
     Bump count;
     carve(count);

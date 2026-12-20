@@ -80,7 +80,8 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     const uint64_t b = (a + (uint64_t) S * std::max<int64_t>(nQ, 1) * TS * 4 + 255) & ~255ull;
     const uint64_t b2 = (b + (uint64_t) max_t_ * sizeof(halo::kernels::SegRow) + 255) & ~255ull;
     const uint64_t b3 = (b2 + (uint64_t) (halo::kernels::kQsaSegMaxRows + 8) * sizeof(QsaSeg) + 255) & ~255ull;
-    const uint64_t b4 = (b3 + (uint64_t) S * sizeof(float*) + 255) & ~255ull;
+    const bool ple_on = ss_->ple.ready();
+    const uint64_t b4 = ple_on ? (b3 + (uint64_t) S * sizeof(float*) + 255) & ~255ull : b3;
     if (cudaMalloc(&d, b4 + (uint64_t) std::max<int64_t>(nQ, 1) * S * sizeof(QsaSegSlot)) != cudaSuccess) {
         err = "verify: the batch buffers do not fit";
         return false;
@@ -91,11 +92,15 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     segb_ = (halo::kernels::SegRow*) ((uint8_t*) d + b);
     d_qrows_ = (QsaSeg*) ((uint8_t*) d + b2);
     d_qsegs_ = d_qrows_ + halo::kernels::kQsaSegMaxRows;
-    d_ple_slots_ = (float**) ((uint8_t*) d + b3);
-    {   // static per-slot pointers: the PLE histories and, per QSA layer, the slots' caches and indexer state
+    if (ple_on) {
+        d_ple_slots_ = (float**) ((uint8_t*) d + b3);
         std::vector<float*> ph((size_t) S);
         for (int64_t i = 0; i < S; ++i) ph[(size_t) i] = slots[(size_t) i]->ple_hist;
         cudaMemcpy(d_ple_slots_, ph.data(), (size_t) S * sizeof(float*), cudaMemcpyHostToDevice);
+    } else {
+        d_ple_slots_ = nullptr;
+    }
+    {   // per QSA layer, the slots' caches and indexer state
         d_qslots_.assign((size_t) nQ, nullptr);
         QsaSegSlot* dev = (QsaSegSlot*) ((uint8_t*) d + b4);
         for (int64_t l = lb_; l < le_; ++l) {
