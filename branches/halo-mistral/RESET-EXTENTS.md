@@ -142,3 +142,13 @@ poisoned-rows fixture requires the dirty interval zero and the guard rows intact
 The [text replay](evals/2026-12-19/reset-text/) covers draft rejection and repeated resets.
 The [image replay and timer](evals/2026-12-19/reset-image/) cover the transition from image to text and two context capacities.
 The timer measures the current implementation, not a speedup over the parent.
+
+### Correction to reset recovery and timing (2026-12-20)
+
+A failed reset preserves both incoming bounds, even if they were zero.
+A successful position-zero retry clears the flag and both bounds in the same session.
+The reset adds a stream synchronization. The later sampling or prompt synchronization still runs.
+The [timing record](evals/2026-12-19/reset-image/) does not isolate the cost of this extra wait.
+
+This branch defines `Session::raise_dirty_bounds` but has no restore caller.
+The host test checks the marks, not dispatch from `restore_cells` in a combined build with #142.

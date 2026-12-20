@@ -75,11 +75,18 @@ def check(directory, label, cap):
             t, d, us = spans[index]
             assert 0 < float(us) < float('inf')
             if index:
-                assert len(prompt[index-1]) <= int(t) <= cap and 0 < int(d) <= cap
+                previous = len(prompt[index - 1])
+                if not (previous <= int(t) <= cap and previous - 1 <= int(d) <= cap):
+                    raise ValueError(f'{label}: insufficient prompt coverage or capacity exceeded: {t}, {d}')
             hashes.append(hashlib.sha256(b''.join(tokens)).hexdigest())
             index += 1
             tokens.clear()
-    assert index == len(prompt) and not tokens and hashes[1] == hashes[3] == hashes[5] and hashes[0] == hashes[4]
+    # records.txt, arm 0. Equal arms alone cannot detect a common output regression.
+    a = '523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c'
+    b = 'bb1cab84ec6b4e0b4ef6519ecfc6c4c0bee59ab3e9c25ca8eca8832a59190375'
+    c = 'afe8a988efc24b1007b31f0e32f1d424bb3fc83a619f58b96e61d5921557566a'
+    if tokens or hashes != [a, b, c, b, a, b]:
+        raise ValueError(f'{label}: timed replies differ from records.txt')
     return slots, hashes, spans
 
 

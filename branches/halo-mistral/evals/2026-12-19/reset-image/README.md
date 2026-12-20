@@ -47,3 +47,14 @@ python3 "$E/imagecheck.py" build/bin/halocline "$VISION" image-results
 python3 "$E/time_reset.py" build timer
 python3 "$E/time_reset.py" run timer "$PACK" timing-results
 ```
+
+## Correction to the timing checks (2026-12-20)
+
+The original timer compared arms with each other. It could miss the same wrong reply in every arm.
+`time_reset.py` now checks each reply against the ordered hashes in [arm 0](records.txt#L26-L38).
+To compare prefixes with the [text replay](../reset-text/), use the first 16 `T` lines of each reply, including newlines.
+The full hashes of the longer A and B replies cannot establish prefix equality.
+
+Each reset after the first must cover the previous prompt, not the incoming prompt.
+The target bound must cover every prompt row. The drafter bound must cover at least all but the last row.
+The last row can lack its next token during prefill. Neither bound may exceed the context capacity.
