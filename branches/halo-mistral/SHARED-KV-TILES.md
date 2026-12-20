@@ -414,3 +414,54 @@ python3 tools/greedy_identity.py REF_BIN NEW_BIN --model PACK -- --spec 4
 
 The first command reported `tile vs frozen bitwise identical` for every k and `0` failures, with the
 tile-vs-CPU max abs below 1e-5 and max rel below 1e-3 on every arm.
+
+## Corrections to the 2026-12-19 shared K/V record
+
+These source counts supersede the design estimates above. They do not measure DRAM traffic, bank transactions or SASS instructions.
+
+### Launch and reads at k = 2048
+
+`src/models/mistral5/model.cpp:59,83-85` gives the model dimensions. `src/models/mistral5/kernels/ops.cu:584-603` launches `heads / G` blocks of 256 threads.
+With 16 heads and G = 2, the grid has 8 blocks and 2,048 threads. The reference uses 16 blocks and 4,096 threads.
+Each block processes 16 tiles per phase. Each of 8 warps stages 16 rows per full tile, not 8 rows.
+Each lane stages 4 words per row, or 64 words per full tile per phase. Only `r < nt` stages a partial tile.
+
+| Source quantity per launch | Per-head reference | Tile |
+|---|---:|---:|
+| K elements | 8,388,608 | 4,194,304 |
+| K bytes | 16,777,216 | 8,388,608 |
+| K plus V bytes | 33,554,432 | 16,777,216 |
+| K plus V source loads | 16,777,216 × 2 B | 4,194,304 × 4 B |
+| K plus V bytes across 8 sparse layers per token | 268,435,456 | 134,217,728 |
+| Benchmark bytes including query and output | 33,587,200 | 16,809,984 |
+
+K and V each require `blocks × k × head_dim` BF16 elements (`ops.cu:302-362,395-419,464-482`). Each block gathers them separately.
+Grouping halves the source bytes. Packing two elements per word also halves the source load count per byte. The combined load count falls fourfold, not sixteenfold.
+`tests/models/mistral5/shared_kv_test.cpp:173-187` adds 32,768 B for FP32 query and output. It excludes indices and tile padding.
+
+The dot loop reads 8,388,608 staged K elements and 8,388,608 query floats. Both head lanes read the same K element for a row and dimension.
+The value loop reads V before the head loop and probabilities inside it (`ops.cu:475-479`).
+The value phase therefore has 4,194,304 V reads plus 8,388,608 probability reads, or 12,582,912 source accesses.
+Each phase performs 8,388,608 FMAs, or 16,777,216 in total.
+
+### Shared memory per block
+
+`include/halo/models/mistral5/kernels.hpp:79-83` gives `G × (2048 + 256) × 4 + C × 516` dynamic bytes.
+The row pitch includes one padding word. A single buffer serves K and then V.
+
+| G | C | Dynamic bytes |
+|---:|---:|---:|
+| 2 | 128 | 84,480 |
+| 4 | 64 | 69,888 |
+| 1 | 256 | 141,312 |
+
+Only (2, 128) ships. Capacity alone does not exclude (4, 64). These are block requests, not fractions of a grid allocation.
+`ops.cu:371-378,436-455` declares only `red[8]` as static shared storage. It uses 32 B. The maximum uses `q_[0]` and each thread computes its reciprocal.
+The declared total is 84,512 B. Subtracting it from the cited 101,376 B limit leaves 16,864 B before allocation rounding.
+`shared_kv_test.cpp:152-163` checks the dynamic request and device limit, not static usage or occupancy.
+
+### Timing scope
+
+The [2026-12-19 evaluation](evals/2026-12-19/shared-kv-tiles/README.md) distinguishes the historical kernel means from derived decode rates.
+The reported GB/s uses the benchmark bytes above, not K/V alone. The ABBA run disabled window logging and drafting.
+Its mean window times and passes/s are estimates from aggregate data. Neither the cause of the slow first row nor an MTP speedup follows from those files.
