@@ -395,8 +395,8 @@ int main() {
     }
 
     // the chunker at the production pair (2048 entries, 32 scratch blobs).  256 rows is not a verify window: it is
-    // the block a full prefill has.  It is here only to show that the 2048-entry bound splits a plan; the grouped
-    // kernels for that shape are prefill_parity_test's, unchanged by this PR.
+    // the block a full prefill has. This tests the entry bound, not kernel parity at 256 rows.
+    // prefill_parity_test compares grouped MXFP4 at four rows.
     {
         const int rows = 256;
         std::mt19937 rng(2024);
@@ -551,6 +551,7 @@ int main() {
         check_invariants(cold_m, rcold, one_chunk, "W4b cold");
         check(one_chunk.starts.size() == 1,
               "W4b cold: one chunk, not two (" + std::to_string(one_chunk.starts.size()) + ")");
+        if (one_chunk.starts.size() != 1) return 1;
         check(one_chunk.counts[0] == 40 && one_chunk.bypass[0] == 30 && one_chunk.scratch_used[0] == 30,
               "W4b cold: 40 entries stream " + std::to_string(one_chunk.bypass[0]) + " experts with " +
                   std::to_string(one_chunk.scratch_used[0]) + " blobs");
@@ -579,16 +580,16 @@ int main() {
               "W4b warm-up: two blocks over ten ids fill the layer and then reuse it");
         const BlockRun two = run_grouped_block(hot, rhot, ids, T, w);
         check_invariants(hot, rhot, two, "W4b two-chunk");
-        const int second_count = two.counts.size() > 1 ? two.counts[1] : -1;
-        const int second_bypass = two.bypass.size() > 1 ? two.bypass[1] : -1;
-        check(two.starts.size() == 2 && two.counts[0] == 32 && second_count == 8,
-              "W4b: two chunks of 32 and 8 entries, got " + std::to_string(two.counts.size()) + " chunks with " +
-                  std::to_string(two.counts[0]) + " and " + std::to_string(second_count));
-        check(two.bypass[0] == 32 && second_bypass == 8,
-              "W4b: bypass experts 32 and 8, got " + std::to_string(two.bypass[0]) + " and " +
-                  std::to_string(second_bypass));
+        if (two.starts.size() != 2) {
+            check(false, "W4b: expected two chunks, got " + std::to_string(two.starts.size()));
+            return 1;
+        }
+        const int second_count = two.counts[1];
+        check(two.counts[0] == 32 && second_count == 8, "W4b: two chunks of 32 and 8 entries");
+        check(two.bypass[0] == 32 && two.bypass[1] == 8, "W4b: bypass experts 32 and 8");
         check(two.scratch_used[0] == 32 && two.scratch_used[1] == 8,
               "W4b: 32 and 8 scratch blobs bound, so the copy guard at model.cpp:1663 never refuses");
+        if (failures != 0) return 1;
         int hot_resident = 0;
         bool cached_only = true;
         for (int e = 0; e < kExperts; ++e) {

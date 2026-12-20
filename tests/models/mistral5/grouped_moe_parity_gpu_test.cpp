@@ -420,16 +420,16 @@ int main() {
               "W4b two blocks over ten ids fill the layer, then reuse it");
         const PlannedBlock two = plan_block(f, mirror, ids, T);
         check_block(f, mirror, two, "W4b");
-        const int second_count = two.counts.size() > 1 ? two.counts[1] : -1;
-        const int second_bypass = two.bypass.size() > 1 ? two.bypass[1] : -1;
-        check(two.starts.size() == 2 && two.counts[0] == 32 && second_count == 8,
-              "W4b two chunks of 32 and 8 entries, got " + std::to_string(two.counts[0]) + " and " +
-                  std::to_string(second_count));
-        check(two.bypass[0] == 32 && second_bypass == 8,
-              "W4b the chunker splits at 32 and 8 streamed experts, got " + std::to_string(two.bypass[0]) + " and " +
-                  std::to_string(second_bypass));
+        // W5 and W6 index both tables and their scratch entries.
+        if (two.starts.size() != 2) {
+            check(false, "W4b: expected two chunks, got " + std::to_string(two.starts.size()));
+            return 1;
+        }
+        check(two.counts[0] == 32 && two.counts[1] == 8, "W4b: two chunks of 32 and 8 entries");
+        check(two.bypass[0] == 32 && two.bypass[1] == 8, "W4b: bypass experts 32 and 8");
         check(two.scratch_used[0] == 32 && two.scratch_used[1] == 8,
               "W4b 32 and 8 scratch blobs bound, so the copy guard at model.cpp:1663 never refuses");
+        if (failures != 0) return 1;
         per_row_reference(f, ids, T, w);
         run_chunks(f, two, two.tables, T, w);
         check(compare_answers(f, T) == ReadbackResult::equal, "W4b the two-chunk window is bitwise the per-row answer");
