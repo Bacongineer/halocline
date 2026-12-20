@@ -345,3 +345,15 @@ as a new defect when the prefill arms already show it.
 
 Residual risks: end-to-end churn is uncontrolled; the cache counters are outside the contract; and the mirror is a
 fixture copy, not the production state machine.
+
+## 12. Paired parity check, 2026-12-20
+
+Use the [run record and reproduction steps](evals/2026-12-20/verify-dispatch/README.md) instead of the partial build in section 9.
+Build both GPU targets before the paired check. Both passed on the same tree without skips.
+The [earlier combined run](https://github.com/T-Crypt/halocline/pull/143#issuecomment-7875026881) reported only the grouped test for this PR.
+
+The 256-row case checks host planning only. The grouped MXFP4 comparison in `prefill_parity_test.cpp:101-175` uses four rows.
+The host fixture covers both W4b layouts. The GPU fixture covers the hot split.
+Both reject an unexpected chunk count before indexing the tables.
+The GPU alias control requires different bits after successful synchronization and both output copies.
+A CUDA error now fails the test.
