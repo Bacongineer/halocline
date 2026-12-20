@@ -413,9 +413,14 @@ std::vector<float> cpu_commit(const std::vector<float>& st0, const float* h, con
     return r;
 }
 
-double max_err(const float* a, const float* b, size_t n) {
+double max_err(const float* a, const float* b, size_t n, double* max_abs = nullptr) {
     double m = 0;
-    for (size_t i = 0; i < n; ++i) m = std::max(m, std::fabs((double) a[i] - b[i]) / (1.0 + std::fabs((double) b[i])));
+    for (size_t i = 0; i < n; ++i) {
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return HUGE_VAL;
+        const double e = std::fabs((double) a[i] - b[i]);
+        if (max_abs) *max_abs = std::max(*max_abs, e);
+        m = std::max(m, e / (1.0 + std::fabs((double) b[i])));
+    }
     return m;
 }
 
@@ -490,6 +495,7 @@ bool parity_seg(cudaStream_t s) {
             d += cmp_f("step_norm seg", y_r, y_s, (size_t) R * ZV, ma);
             // the CPU reference, per segment
             double ec = 0, ey = 0;
+            double ac = 0, ay = 0, as = 0;
             for (int k = 0; k < nseg; ++k) {
                 const size_t r0 = row0[k];
                 const std::vector<float> sl(st0[k].begin() + layer * SF, st0[k].begin() + (layer + 1) * SF);
@@ -498,8 +504,8 @@ bool parity_seg(cudaStream_t s) {
                                          down(g_r + r0 * HV, (size_t) T[k] * HV), down(b_r + r0 * HV, (size_t) T[k] * HV),
                                          T[k]);
                 const std::vector<float> hs = down(h_r + r0 * C, (size_t) T[k] * C), ys = down(y_s + r0 * ZV, (size_t) T[k] * ZV);
-                ec = std::max(ec, max_err(hs.data(), c.h.data(), c.h.size()));
-                ey = std::max(ey, max_err(ys.data(), c.y.data(), c.y.size()));
+                ec = std::max(ec, max_err(hs.data(), c.h.data(), c.h.size(), &ac));
+                ey = std::max(ey, max_err(ys.data(), c.y.data(), c.y.size(), &ay));
             }
             // the commit: the current kernel per segment on a copy of the states against the segment kernel
             const int CNL = 2;
@@ -583,7 +589,7 @@ bool parity_seg(cudaStream_t s) {
                     const std::vector<float> c = cpu_commit(sl, hL.data() + (lr + r0) * C, qL.data() + (lr + r0) * C,
                                                             gL.data() + (lr + r0) * HV, bL.data() + (lr + r0) * HV, keep[k]);
                     const std::vector<float> got = down(sbase[k] + l * SF, SF);
-                    es = std::max(es, max_err(got.data(), c.data(), SF));
+                    es = std::max(es, max_err(got.data(), c.data(), SF, &as));
                 }
             }
             if (trial == 0 && nseg == 8) {
@@ -606,6 +612,7 @@ bool parity_seg(cudaStream_t s) {
             for (int k = 0; k < nseg; ++k) std::printf("%d%s", keep[k], k + 1 < nseg ? "," : "");
             std::printf("}: vs current kernels %s; CPU max rel err conv %.2g recurrence %.2g commit %.2g\n",
                         d == 0 ? "bitwise" : "DIFF", ec, ey, es);
+            std::printf("  CPU max abs err conv %.9g recurrence %.9g commit %.9g\n", ac, ay, as);
             ok = ok && d == 0 && ec < 1e-4 && ey < 1e-3 && es < 1e-3;
             for (int k = 0; k < nseg; ++k) { CK(cudaFree(sbase[k])); CK(cudaFree(sref[k])); }
             for (void* p : {(void*) d_qkv, (void*) d_z, (void*) d_x, (void*) d_rows, (void*) h_r, (void*) g_r, (void*) b_r,
