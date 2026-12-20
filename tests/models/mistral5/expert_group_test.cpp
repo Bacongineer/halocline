@@ -305,6 +305,45 @@ int main() {
         catch (const std::invalid_argument&) { threw = true; }
         check(threw, "an expert id outside the range is refused");
     }
+    {
+        constexpr int E = 512;
+        std::vector<int32_t> ids(80);
+        std::iota(ids.begin(), ids.end(), 0);
+        const auto p = build_expert_group_plan(ids.data(), 8, 10, E);
+        std::vector<uint8_t> cached(E, 0), seen(E, 1);
+        std::fill_n(cached.begin(), 9, 1);
+        std::vector<uint64_t> heat(E, 0);
+        add_expert_group_heat(p, heat.data(), E);
+        const auto resident = select_resident_experts(p, cached.data(), heat.data(), E, 10);
+        check(resident[0] && !cached[9] && resident[9] && !resident[10], "keep hits and admit expert 9");
+        const auto ordered = reorder_expert_group_plan_for_cache(p, resident.data(), heat.data(), E);
+        const auto chunks = chunk_expert_group_plan(ordered, resident.data(), E, 2048, 32);
+        check(chunks.size() == 3 && chunks.back().start == 74 && chunks.back().count == 6,
+              "the third chunk still needs the six misses beyond the hint cap");
+        std::vector<int32_t> hints;
+        hints.reserve(kPrefetchHintBlobs);
+        const auto capacity = hints.capacity();
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints == std::vector<int32_t>(ids.begin() + 10, ids.begin() + 74) && hints.capacity() == capacity,
+              "hint only the first 64 streamed experts without growing the reserved vector");
+
+        ExpertGroupPlan repeated;
+        repeated.group_expert = {19, 9, 19, 12, 14};
+        plan_grouped_prefetch(hints, repeated, resident.data(), seen.data(), E, 2);
+        check(hints == std::vector<int32_t>({19, 12}), "a repeated group consumes no extra hint");
+
+        for (const int cap : {0, 1}) {
+            ExpertGroupPlan bad;
+            bad.group_expert = {10, -1};
+            bool refused = false;
+            try {
+                plan_grouped_prefetch(hints, bad, resident.data(), seen.data(), E, cap);
+            } catch (const std::invalid_argument&) {
+                refused = true;
+            }
+            check(refused, cap == 0 ? "refuse an invalid id with zero hints" : "refuse an invalid id after the cap");
+        }
+    }
     if (failures != 0) return 1;
     std::printf("all expert group tests passed\n");
     return 0;

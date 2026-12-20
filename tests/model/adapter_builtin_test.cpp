@@ -43,6 +43,22 @@ int main() {
 #else
     expect("qwen35", false);
 #endif
+#ifdef HALO_MODEL_MISTRAL5
+    expect("mistral5", true);
+    if (const auto* m = model::find_adapter("mistral5")) {
+        const auto o = m->make_options();
+        check(!o->prefetch_misses && !model::LoadRequest{}.prefetch_misses, "read-ahead defaults off");
+        char program_name[] = "halo", flag[] = "--prefetch-misses", next[] = "--spec";
+        char* argv[] = {program_name, flag, next};
+        int i = 1, code = 0;
+        model::FlagArgs args(3, argv, i);
+        check(m->parse_flag(flag, args, *o, code) && code == 0 && i == 1 && o->prefetch_misses,
+              "Mistral read-ahead takes no value and preserves the next flag");
+        check(!m->make_options()->prefetch_misses, "the next start defaults to demand reads");
+    }
+#else
+    expect("mistral5", false);
+#endif
     check(model::adapter_names().size() == built, "registering twice keeps one adapter per name");
     // DeepSeek was removed from the tree, not left out of this build: it is an unknown architecture
     check(model::find_adapter("deepseek41") == nullptr &&

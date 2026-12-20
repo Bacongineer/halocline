@@ -38,14 +38,12 @@ inline void plan_grouped_prefetch(std::vector<int32_t>& out, const ExpertGroupPl
         throw std::invalid_argument("prefetch_hint: bad geometry");
     out.clear();
     for (int e = 0; e < n_experts; ++e) seen[e] = 0;
-    if (max_hints == 0) return;
-    int taken = 0;
     for (const int32_t e : plan.group_expert) {
         if (e < 0 || e >= n_experts) throw std::invalid_argument("prefetch_hint: expert id outside range");
+        if (out.size() == (size_t) max_hints) continue;
         if (resident[(size_t) e] != 0 || seen[(size_t) e] != 0) continue;
         seen[(size_t) e] = 1;
         out.push_back(e);
-        if (++taken == max_hints) break;
     }
 }
 

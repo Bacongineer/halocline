@@ -13,3 +13,7 @@ The limit bounds the hint count only. It does not bound the block's reads: a blo
 The engine skips these requests for pinned mappings. The single-row path does not use the grouped plan. The operating system can ignore a request. Hints can add system calls and disk traffic even when the pages already reside in memory.
 
 Run `ctest --test-dir build-89 -R mistral5_expert_group_test` to check selection on the CPU. This test does not establish a speed gain or GPU output identity.
+
+The planner checks every expert ID, even when the hint limit is zero or the list is full. The group test checks both cases. It also checks that the final chunk retains the misses beyond the hint limit.
+
+The [reported decode comparison](https://github.com/T-Crypt/halocline/pull/127#issuecomment-7875450349) showed no gain. It did not compare cold starts with and without hints. For that comparison, check the actual slots per layer in the engine log. Mistral sizes the cache from free VRAM, so `--expert-cache` alone does not fix placement.
