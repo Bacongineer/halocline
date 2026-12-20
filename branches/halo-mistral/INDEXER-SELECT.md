@@ -71,3 +71,40 @@ ctest --test-dir build-89 -R '^mistral5_indexer_select_test$' --output-on-failur
 ## Difference from PR #132 and PR #133
 
 PR #132 skips short prefixes and PR #133 tiles score rows. This plan changes how one row is read during selection. It overlaps PR #133 in `indexer.cu`, `model.cpp` and `CMakeLists.txt`.
+
+## 2026-12-20: staged selection only
+
+These corrections supersede conflicting instructions above. Keep both score producers unchanged. Exclude fusion. Use `k = 2048` and `p = 16384` in the examples.
+
+### Dispatch and storage
+
+Declare the scratch interface in `kernels.hpp:54-57`. Update `mtp_step`, `forward_rows` and test callers (`model.cpp:1818,2013`, `indexer_test.cpp:107`). Dispatch each row by `n = n_base + row * n_inc`.
+
+- For `n <= k`, call the unchanged selector.
+- For `k < n <= p`, stage 1 writes sorted winners' indices directly at `out_idx + row*k`.
+- For `n > p`, skip empty chunks. Keep each chunk's best `min(k, chunk_len)` keys using `topk_order_key(score, chunk_start + i)`. Every discarded key has k larger keys within its chunk. Stage 2 selects and sorts the global winners by descending key before decoding indices.
+
+Reserve k slots per chunk. Only the last nonempty chunk can contribute fewer than k keys. Each stage 2 pass scans `M = floor(n/p)*k + min(k,n%p)` keys per long row. Omit the count array.
+
+Check ceiling division, products and sums for overflow before allocation in both VRAM estimates and session setup (`model.cpp:120-135,981-1002,1020-1021`). Use `owned_` cleanup (`model.cpp:908`). At `max_ctx = 262144`, keys need `8*16*2048*8 = 2097152` bytes.
+
+Request `16384*4 = 65536` dynamic bytes for scores. The separate static scratch totals 17424 bytes before padding (`indexer.cu:90-94`). Check the attribute result. Compare actual combined usage with the device's opt-in block limit. Stop if occupancy at 512 threads is zero.
+
+For `n > p`, logical reads total `4*n + 72*M` bytes across both stages. Intermediate writes add `8*M` bytes. The estimate of nine extra read bytes per score assumes full chunks. A separate short-row launch adds one launch to a mixed batch. These are not measurements.
+
+### Reference cases and negative controls
+
+Ranges `[a,b)` start at zero-based position a and exclude b. Expect increasing positions within ties.
+
+- Original `ties_across_chunks`: at `n = 24576`, expect `[16384,18432)`. Only one chunk supplies winners.
+- Cross-chunk tie: at `n = 32768`, score `[15360,19456)` as 1 and everything else as 0. Expect `[15360,17408)`.
+- Signed zero: at `n = 16386`, score `[0,2047)` as 1 and the remainder as -1. Set positions 16383 and 16384 to -0.0 and +0.0 respectively. Expect `[0,2047)` then 16383, even after swapping signs.
+- Repeat `multi_row` with both `n_base = 16380` and `n_base = 2044`. Give each row's last valid position score 1, earlier positions 0 and padding 2. Expect `n-1` then `[0,min(k,n)-1)`. Check untouched output suffixes and unchanged score bytes.
+
+Compare ordered indices against the CPU sort before and after implementation (`indexer_test.cpp:93-98,112`). Stop on any baseline mismatch. Check both the test and the selector. Require each registered test to pass without skips using `--no-tests=error`.
+
+Apply these faults separately in test copies. Require each comparison to fail:
+
+- Favor higher indices during local truncation. `ties_at_boundary` then retains `[14336,16384)` instead of `[0,2048)`.
+- Break stage 2 ties by chunk-local position instead of full position. In `signed_zero`, position 16384 then beats 16383.
+- Dispatch every row using the first row's length. The first row longer than p then loses its last position.
