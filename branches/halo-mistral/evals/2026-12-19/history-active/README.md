@@ -1,7 +1,7 @@
 # history-active with MTP active
 
 The row parity test passed. All greedy replies matched. This does not establish bitwise projection parity.
-The frozen Mistral BF16 quality gate and the matched profile remain open.
+The [ABBA check](../../2026-12-20/history-draft/) had a cold opening control. The frozen Mistral BF16 quality gate remains open.
 
 Release sm_89, RTX 4090, driver 620.85.02, 450 W. Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV.
 Each engine had 124 expert slots per layer. `halocline.service` stayed inactive during these Berth checks.
