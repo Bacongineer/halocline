@@ -4,11 +4,11 @@
 
 ### State at this branch
 
-`update_mtp_history_batched` runs the whole tile in one pass and is the path text prefill takes (`prefill_chunk`, before the per-row `update_mtp_history` fallback). Tile size: `kMtpHistoryTile` = 8 rows, one constant for the `mtp_hist_*` buffer sizes in `init` and for the loop. Eight is `bf16_proj_rows`' own token tile: the kernel processes `kNT` = 8 rows per block (`src/models/mistral5/kernels/proj_rows.cu:26,141`), so a tile of eight fills one token block and the projection computes no padding row. Below eight the kernel's `t < n_tok` guard skips the missing rows, so an uneven last tile is valid. The norm and store kernels put one row per block, so their row count only adds blocks. The tile reads the chunk's hidden rows from the session `hid_` buffer, which `forward_rows` fills for every row when `need_hidden` is set, so callers pass no hidden pointer. It keeps the pending tail row from the previous chunk and writes the new tail, so the order matches the per-row path row for row.
+When drafting is active, `prefill_chunk` selects `update_mtp_history_batched` or `update_mtp_history` before it writes history. A failed tile can leave partial writes. Prefill reports the error without replay. Tile size: `kMtpHistoryTile` = 8 rows, one constant for the `mtp_hist_*` buffer sizes in `init` and for the loop. Eight is `bf16_proj_rows`' own token tile: the kernel processes `kNT` = 8 rows per block (`src/models/mistral5/kernels/proj_rows.cu:26,141`), so a tile of eight fills one token block and the projection computes no padding row. Below eight the kernel's `t < n_tok` guard skips the missing rows, so an uneven last tile is valid. The norm and store kernels put one row per block, so their row count only adds blocks. The tile reads the chunk's hidden rows from the session `hid_` buffer, which `forward_rows` fills for every row when `need_hidden` is set, so callers pass no hidden pointer. It keeps the pending tail row from the previous chunk and writes the new tail, so the order matches the per-row path row for row.
 
-Excluded, each returning false before any tile work, so those rows keep the per-row kernels:
+These paths do not use the tile:
 
-- `--kv fp8`: the FP8 sparse and indexer caches keep their per-row stores.
+- `--kv fp8`: the MTP sparse K/V cache stays BF16. The MTP indexer uses FP8. Both keep their per-row stores.
 - An MXFP8 pack on any tile projection (`mtp_weights_are_bf16`): those weights route to `mxfp8_proj`, which the tile does not call.
 - Image embeddings: `prefill_embeddings` keeps `update_mtp_history_embed`.
 - Single-token drafting and verification settlement: unchanged.
@@ -29,13 +29,15 @@ The kernel parity test is written and ran on the card (`ca76bb7`): `tests/models
 - Result on the card: each rows kernel is bitwise equal to the per-row kernel it replaces (`rmsnorm_vec`, `layernorm_vec`, `embed_row` + `rmsnorm_vec` on both halves, `store_sparse_kv`, `store_indexer_k`). Against a double-precision CPU reference: max abs 9.722e-07, max rel 6.187e-06. `rmsnorm_rows` run on row 3 alone gives the same bits as row 3 of the eight-row tile. The store case writes a tile at `p0 = 3`, continues with two more rows at `3 + 8`, and checks the stored cells are the bf16 rounding of k and v.
 - Row counts in the fixture: the rows kernels run a full eight-row tile, and `rmsnorm_rows` also runs a single-row tile, which serves as the position check. No tile of two to seven rows runs. The store kernels run full eight-row tiles, and `store_sparse_kv_rows` also runs a two-row continuation at `p0 = 3 + 8`.
 
-Recorded on the card (2026-12-19, RTX 4090 450 W; rows under `branches/halo-mistral/evals/2026-12-19/mtp-history/`):
+The [kernel report](https://github.com/T-Crypt/halocline/pull/138#issuecomment-7873593149) predates the cache initialization and index epsilon fixes. The [ABBA files](evals/2026-12-19/mtp-history/) cover only `--spec 0`. Neither that control nor the greedy check below exercises the tile.
 
 - Microbench (mean of 500 calls after 20 warmup, CUDA events): `rmsnorm_rows` 4.62 us/call, 43.9 GB/s (per-row path 35.36 us); `layernorm_rows` 4.02 us/call, 2.2 GB/s (31.15 us); `embed_rmsnorm2_rows` 7.80 us/call, 45.7 GB/s (88.97 us); `store_sparse_kv_rows` 2.44 us/call, 10.1 GB/s (19.43 us); `store_indexer_k_rows` 2.33 us/call, 2.6 GB/s (17.85 us).
 - Greedy identity old against new (`--spec 0 --expert-cache 500`, 300 tokens): `GREEDY IDENTICAL`, 900/900; slot lines match, both arms 130 slots per layer (3640 slots, 11.33 GiB).
 - ABBA decode: REF 52.274 vs NEW 52.278 tok/s (spreads 0.068% / 0.040%); prefill 134.04 vs 134.67 engine tok/s (+0.47%, overlapping spread). No difference beyond spread. Rows under `branches/halo-mistral/evals/2026-12-19/mtp-history/`.
 - KLD: blocked on this host; the frozen mistral5 KLD base (`mistral5-bf16-trunk-base.kld`) is absent (staged on aphotic).
-- Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1581-1590`). Two kernels, so the tile is not bitwise equal to the per-row history: the KLD gate against the frozen BF16 base is part of the acceptance, next to greedy identity with the expert tiers pinned.
+- Numerics: the tile runs `d.linear`, `d.wk`, `d.wv` and `d.idx_wk` through `kernels::bf16_proj_rows`, while the per-row path reaches the same shapes through `hk::bf16_proj`, because `proj()` only takes the row kernel above eight tokens (`model.cpp:1581-1590`). `proj_rows.cu` and `native_bf16.cu` use the same FMA and reduction order. Different names do not prove different results. With `HALO_MISTRAL_TC=1`, the per-row path can round activations, including those for a pending tail.
+
+The [active comparison](evals/2026-12-19/history-active/) matched greedy tokens but not draft counts. The [drafting run](evals/2026-12-20/history-draft/) had a cold opening control. Neither record proves tile execution or a speed gain. The Mistral quality adapter forces `--spec 0`. The frozen-base gate measures trunk quality, not draft history.
 
 Still open, listed for the card window:
 

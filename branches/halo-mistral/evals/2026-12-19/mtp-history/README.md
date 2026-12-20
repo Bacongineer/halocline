@@ -1,5 +1,7 @@
 # MTP history tile decoding ABBA (2026-12-19, host RTX 4090 450 W)
 
+**No-draft control only.** All four files report `spec=0` and zero drafts. These runs bypass the tile. See the [drafting comparison](../../2026-12-20/history-draft/) for the limits of the active runs.
+
 REF base `20d1888` (`buildbase`, sha 299f7565) vs NEW head `53983aa5` (`build138`, sha b8f0b0ea); Mistral-5-Nano-MXFP4-mtp pack; `halocline-bench -p 1024 -t conv --seed 7 -r 1 -o json --no-windows -- --spec 0 --expert-cache 500`; both arms 130 slots/layer (3640 slots); order A B B A.
 
 | Run | Arm | decode tok/s | decode_ms | ms/window (derived) | prefill engine tok/s |
