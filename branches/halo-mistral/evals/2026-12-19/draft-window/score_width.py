@@ -57,6 +57,9 @@ def parse(prefix, width):
             assert all(float(x) <= 1 for x in prob)
             expected = (width - 1 if width else min(3, max(2, prev))) if i else 0
             assert ask == expected and got <= ask and (not width or t <= width)
+            # This short study has ample context and an active four-row MTP head.
+            if i and width and (got != expected or t != width):
+                raise ValueError(f'{prefix}: forced width {width} not exercised at window {i}')
             assert i + accepted < len(tokens)
             assert float(dec) == 0
             reject = a + 1 < t and i + 1 < len(windows)
@@ -86,18 +89,21 @@ def score(root, order):
     print('arm width prompt slots tokens finish decode_ms ms/token T1 T2 T3 T4 lookups requested drawn accepted offered restores restore_ms ids_sha256')
     arms = [parse(root / str(i), w) for i, w in enumerate(order)]
     if order[0] == -1:
+        if any(row[1:3] != ref[1:3] for row, ref in zip(arms[1], arms[0], strict=True)):
+            raise ValueError('greedy output differs from the no-MTP control')
         arms = arms[1:]
         order = order[1:]
     assert len(arms) == 8
     for idx, name in enumerate(['prose', 'json', 'repeat']):
-        same = len({a[idx][:3] for a in arms}) == 1
+        if len({a[idx][:3] for a in arms}) != 1:
+            raise ValueError(f'{name}: placement or greedy output differs')
         for start in [0, 4]:
             block = arms[start:start + 4]
             assert order[start:start + 4] == [0, order[start + 1], order[start + 1], 0]
             a, b, c, d = [row[idx][3] for row in block]
             control = statistics.mean([a, d])
             forced = statistics.mean([b, c])
-            print('ABBA', name, order[start + 1], 'same' if same else 'DIFFERENT',
+            print('ABBA', name, order[start + 1], 'same',
                   *(f'{v:.4f}' for v in [a, b, c, d, control, forced, 100 * (forced / control - 1)]))
     return arms
 
