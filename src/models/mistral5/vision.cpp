@@ -7,19 +7,12 @@
 // against cv2 on upscales and real images still needs the reference venv with opencv.
 #include "vision.hpp"
 
-#include "halo/vision/preprocess.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
+// vision_core supplies the decoder. Pixtral needs RGBA for the white composite.
 #define STBI_NO_STDIO
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_ONLY_BMP
-#define STBI_ONLY_GIF
 #include "vision/stb_image.h"
 
 namespace halo::models::mistral5::vision {
