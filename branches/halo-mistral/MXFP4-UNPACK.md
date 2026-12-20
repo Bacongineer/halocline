@@ -4,7 +4,9 @@ State (2026-12-19, branch `m5-mxfp4-unpack`): implemented in `e2m1x2_f32`, wired
 loops, checked on the host CPU, and passed on the card in the maintainer's 21:29 run. The SASS record is under
 `gates/mxfp4-unpack/`. The 21:29 run passed `mistral5_prefill_parity_test` (gate 3: 1536 checked, max rel(terms)
 4.07e-08), `narrow_bf16_parity`, `mistral5_fp8_cache_gpu_test`, `mistral5_indexer_test` and `mistral5_router_test`.
-Greedy identity, microbench, ABBA and KLD are still pending.
+The [standalone card replay](evals/2026-12-19/unpack-active/) matched three greedy replies with drafting active.
+The [W2 check](evals/2026-12-19/unpack-active/finite.md) now rejects unexpected nonfinite results.
+The profile and the comparison below without drafting remain open. No KLD result is available.
 
 ## Plan (as submitted at 20d1888)
 
@@ -205,7 +207,8 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
    4.07e-08. They are gated as `halo_gpu_test`, so a cardless `ctest` skips them with exit 77 rather than
    false-passing.
 
-4. Bitwise-unchanged engine output, with the expert tiers pinned (CONTRIBUTING item 3). Pending:
+4. The [standalone replay](evals/2026-12-19/unpack-active/) covers `--spec 4` at equal expert capacity.
+   The following comparison without drafting remains open:
 
        python3 tools/greedy_identity.py <previous build>/halocline build/halocline --model <mistral5 pack> -- --spec 0
 
@@ -215,6 +218,5 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
 
 ## Not done
 
-Greedy identity, microbench, ABBA and KLD have not run. The claim that the kernels' output bits are unchanged now
-rests on the card parity pass recorded above. No kernel time, no KLD or PPL figure, no `halocline-bench` row. The
-`kBlobBytes` warning in `mxfp4.cu` is left where it is.
+Greedy token identity on the three prompts does not establish equal logits or speed.
+The microbench, ABBA and KLD remain open. The `kBlobBytes` warning in `mxfp4.cu` remains.

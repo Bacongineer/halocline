@@ -259,7 +259,7 @@ int main() {
         cudaMemcpy(got.data(), dpart, got.size() * 4, cudaMemcpyDeviceToHost);
         double abs_max = 0.0, rel_max = 0.0;
         int nonfinite = 0, checked = 0;
-        bool tol_ok = true;
+        bool classes_ok = true, tol_ok = true;
         for (int slot = 0; slot < n_entry; ++slot) {
             const float* hslot = h.data() + (size_t) slot * hidden;
             for (int r = 0; r < latent; ++r) {
@@ -268,6 +268,9 @@ int main() {
                 double terms = 0.0;
                 const double ref = m5m::dot_row_ref(codes, scs, 2048, hslot, &terms);
                 const float g = got[(size_t) slot * latent + (size_t) r];
+                // Only the edge rows contain scale 255. Its 2^128 factor overflows float, not double.
+                const bool expect_finite = std::memchr(scs, 255, 128) == nullptr;
+                if (std::isfinite(g) != expect_finite || !std::isfinite(ref) || !std::isfinite(terms)) classes_ok = false;
                 if (!std::isfinite(g)) {
                     ++nonfinite;
                     continue;
@@ -282,6 +285,7 @@ int main() {
         }
         std::printf("     gate3 random w2 vs double: checked %d, inf/nan %d, max abs %.4g, max rel(terms) %.3g\n", checked,
                     nonfinite, abs_max, rel_max);
+        check(classes_ok, "gate3 W2 finite and overflow rows match their scale classes");
         check(tol_ok, "gate3 random w2 partials within 1e-5 of the double reference (sum-of-terms bound)");
         cudaFree(dblob); cudaFree(dh); cudaFree(dpart); cudaFree(dblobptr); cudaFree(dent);
     }
