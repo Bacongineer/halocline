@@ -10,6 +10,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -76,6 +77,7 @@ int main() {
     using namespace halo::models::mistral5::kernels;
     std::mt19937 rng(4242);
     std::uniform_real_distribution<float> dist(-2.f, 2.f);
+    double max_abs = 0.0, max_rel = 0.0, gpu_abs = 0.0, gpu_rel = 0.0;
 
     // rows {1,2,5,8}, causal starts {1,17,300}, strides {1,2}: against per-row indexer_scores, bit for bit.
     for (int rows : {1, 2, 5, 8})
@@ -95,34 +97,66 @@ int main() {
                 check(cudaMalloc((void**) &dref, score_bytes) == cudaSuccess, "malloc ref");
                 check(cudaMalloc((void**) &drows, score_bytes) == cudaSuccess, "malloc rows");
                 check(cudaMalloc((void**) &dk, kc.size() * 2) == cudaSuccess, "malloc kc");
-                cudaMemcpy(dq, q.data(), q.size() * 4, cudaMemcpyHostToDevice);
-                cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice);
-                cudaMemcpy(dk, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice);
+                check(cudaMemcpy(dq, q.data(), q.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "copy q");
+                check(cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "copy w");
+                check(cudaMemcpy(dk, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess, "copy keys");
                 std::vector<float> pre((size_t) rows * kStride, kSentinel);
-                cudaMemcpy(dref, pre.data(), score_bytes, cudaMemcpyHostToDevice);
-                cudaMemcpy(drows, pre.data(), score_bytes, cudaMemcpyHostToDevice);
+                check(cudaMemcpy(dref, pre.data(), score_bytes, cudaMemcpyHostToDevice) == cudaSuccess, "seed ref");
+                check(cudaMemcpy(drows, pre.data(), score_bytes, cudaMemcpyHostToDevice) == cudaSuccess, "seed tile");
                 for (int r = 0; r < rows; ++r)
                     indexer_scores(dq + (size_t) r * 512, dw + (size_t) r * 4, 0.044194173824159216f, dk,
                                    n_base + r * n_inc, 4, 128, dref + (size_t) r * kStride, nullptr);
                 indexer_scores_rows(dq, dw, 512, 4, 0.044194173824159216f, dk, n_base, n_inc, rows, 4, 128, drows,
                                     kStride, nullptr);
-                cudaDeviceSynchronize();
+                check(cudaDeviceSynchronize() == cudaSuccess, "score sync");
                 std::vector<float> ref((size_t) rows * kStride), got((size_t) rows * kStride);
-                cudaMemcpy(ref.data(), dref, score_bytes, cudaMemcpyDeviceToHost);
-                cudaMemcpy(got.data(), drows, score_bytes, cudaMemcpyDeviceToHost);
+                check(cudaMemcpy(ref.data(), dref, score_bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "read ref");
+                check(cudaMemcpy(got.data(), drows, score_bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "read tile");
                 bool ok_written = true, ok_space = true;
                 for (int r = 0; r < rows; ++r)
                     for (int s = 0; s < kStride; ++s) {
                         const float a = ref[(size_t) r * kStride + s], b = got[(size_t) r * kStride + s];
                         if (s < n_base + r * n_inc) {
                             if (!same_bits(a, b)) ok_written = false;
+                            double cpu = 0.0;
+                            for (int h = 0; h < 4; ++h) {
+                                double dot = 0.0;
+                                for (int d = 0; d < 128; ++d) {
+                                    const double key = halo::kernels::f32_from_bf16(kc[s * 128 + d]);
+                                    dot += q[r * 512 + h * 128 + d] * key;
+                                }
+                                cpu += std::max(0.0, dot) * w[r * 4 + h];
+                            }
+                            cpu *= kIdxScale;
+                            const double err = std::abs(cpu - b), delta = std::abs(double(a) - b);
+                            check(std::isfinite(b) && err < 1e-4, "tile vs double reference");
+                            max_abs = std::max(max_abs, err);
+                            gpu_abs = std::max(gpu_abs, delta);
+                            if (cpu != 0.0) max_rel = std::max(max_rel, err / std::abs(cpu));
+                            if (a != 0.f) gpu_rel = std::max(gpu_rel, delta / std::abs(a));
                         } else if (!same_bits(b, kSentinel))
                             ok_space = false;
                     }
                 check(ok_written, "indexer_scores_rows equals per-row indexer_scores bit for bit");
                 check(ok_space, "indexer_scores_rows writes nothing beyond each row's causal length");
+                if (rows == 8 && n_base == 300 && n_inc == 1) {
+                    // Keep the same token and causal prefix while moving it across tile positions.
+                    for (int first = 1; first < rows; ++first) {
+                        check(cudaMemcpy(drows, pre.data(), score_bytes, cudaMemcpyHostToDevice) == cudaSuccess,
+                              "seed suffix");
+                        indexer_scores_rows(dq + first * 512, dw + first * 4, 512, 4, kIdxScale, dk, n_base + first,
+                                            1, rows - first, 4, 128, drows, kStride, nullptr);
+                        check(cudaMemcpy(got.data(), drows, score_bytes, cudaMemcpyDeviceToHost) == cudaSuccess,
+                              "read suffix");
+                        for (int r = first; r < rows; ++r)
+                            check(std::memcmp(got.data() + (r - first) * kStride, ref.data() + r * kStride,
+                                              kStride * sizeof(float)) == 0, "suffix scores and causal padding");
+                    }
+                }
                 cudaFree(dq); cudaFree(dw); cudaFree(dref); cudaFree(drows); cudaFree(dk);
             }
+    std::printf("random scores: max abs/rel (relative excludes zero references): CPU %.9g/%.9g GPU %.9g/%.9g\n",
+                max_abs, max_rel, gpu_abs, gpu_rel);
 
     // ties and large finite keys: duplicated key vectors tie exactly, huge-but-finite bf16 keys stay deterministic;
     // identical score bits must reach the unchanged top-k through identical ordered indices.
@@ -133,6 +167,7 @@ int main() {
         std::vector<uint16_t> kc((size_t) n_max * 128);
         for (float& v : q) v = dist(rng);
         for (float& v : w) v = dist(rng);
+        std::fill_n(q.begin(), 512, 0.f);  // All positions tie across the first row's cutoff.
         for (uint16_t& v : kc) v = halo::kernels::bf16_from_f32(dist(rng));
         for (int d = 0; d < 128; ++d) {  // two positions with identical keys tie at any weight
             kc[(size_t) 7 * 128 + d] = kc[(size_t) 19 * 128 + d];
@@ -151,9 +186,9 @@ int main() {
         check(cudaMalloc((void**) &dk, kc.size() * 2) == cudaSuccess, "tie malloc kc");
         check(cudaMalloc((void**) &dref_idx, (size_t) rows * k * 4) == cudaSuccess, "tie malloc ref idx");
         check(cudaMalloc((void**) &drows_idx, (size_t) rows * k * 4) == cudaSuccess, "tie malloc rows idx");
-        cudaMemcpy(dq, q.data(), q.size() * 4, cudaMemcpyHostToDevice);
-        cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice);
-        cudaMemcpy(dk, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice);
+        check(cudaMemcpy(dq, q.data(), q.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "tie copy q");
+        check(cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "tie copy w");
+        check(cudaMemcpy(dk, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess, "tie copy keys");
         for (int r = 0; r < rows; ++r)
             indexer_scores(dq + (size_t) r * 512, dw + (size_t) r * 4, 0.044194173824159216f, dk, n_base + r * n_inc,
                            4, 128, dref + (size_t) r * kStride, nullptr);
@@ -161,13 +196,16 @@ int main() {
                             nullptr);
         indexer_topk(dref, rows, kStride, n_base, n_inc, k, dref_idx, nullptr);
         indexer_topk(drows, rows, kStride, n_base, n_inc, k, drows_idx, nullptr);
-        cudaDeviceSynchronize();
+        check(cudaDeviceSynchronize() == cudaSuccess, "tie sync");
         std::vector<float> ref((size_t) rows * kStride), got((size_t) rows * kStride);
         std::vector<int32_t> ref_idx((size_t) rows * k), rows_idx((size_t) rows * k);
-        cudaMemcpy(ref.data(), dref, score_bytes, cudaMemcpyDeviceToHost);
-        cudaMemcpy(got.data(), drows, score_bytes, cudaMemcpyDeviceToHost);
-        cudaMemcpy(ref_idx.data(), dref_idx, (size_t) rows * k * 4, cudaMemcpyDeviceToHost);
-        cudaMemcpy(rows_idx.data(), drows_idx, (size_t) rows * k * 4, cudaMemcpyDeviceToHost);
+        check(cudaMemcpy(ref.data(), dref, score_bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "tie ref");
+        check(cudaMemcpy(got.data(), drows, score_bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "tie tile");
+        check(cudaMemcpy(ref_idx.data(), dref_idx, ref_idx.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
+              "tie ref indices");
+        check(cudaMemcpy(rows_idx.data(), drows_idx, rows_idx.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
+              "tie tile indices");
+        for (int i = 0; i < k; ++i) check(rows_idx[i] == i, "lower positions win the cutoff tie");
         bool ok_bits = true;
         for (int r = 0; r < rows && ok_bits; ++r)
             for (int s = 0; s < n_base + r * n_inc; ++s)
