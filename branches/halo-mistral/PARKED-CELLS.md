@@ -31,3 +31,9 @@ The [card run](evals/2026-12-19/park-resume/run-record.txt) at `9a39b65` exercis
 `cells_bytes` estimates the sparse payload. The RAM counter also includes running states, token IDs, checkpoints and buffer directories. The run record reconciles both counts. This check does not cover disk persistence, images, FP8 or MTP.
 
 [records.txt](evals/2026-12-19/park-resume/records.txt) shows 52.4 ms for the switch back to A through prompt processing. This includes parking B, restoring A (1.5 ms) and reading four more tokens. The switch to B took 6.9 ms through prompt processing, including 1.4 ms for the checkpoint restore. `request_restore.cpp` starts `r0` before parking. `request_prefill.cpp` measures `prompt_ms` from that point. These single observations exclude decode and do not establish a speed gain.
+
+### Timing correction (2026-12-20)
+
+The prompt times in [records.txt](evals/2026-12-19/park-resume/records.txt) include parking and RAM image restoration. A’s 52.4 ms includes prefill for three of four new tokens. The first decode window processes the last prompt token for both A and B.
+
+B’s 6.9 ms includes the checkpoint mount. `request_restore.cpp` stops the 1.4 ms image timer before that mount.

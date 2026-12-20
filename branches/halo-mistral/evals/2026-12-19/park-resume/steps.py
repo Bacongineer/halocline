@@ -42,13 +42,17 @@ def read(output, label):
             tokens.append(line.split()[1])
         elif line.startswith("DONE "):
             fields = line.split()
-            if not tokens or len(tokens) != int(fields[1]) or fields[6:8] != ["0", "0"]:
+            if len(fields) != 16 or not tokens or len(tokens) != int(fields[1]) or fields[6:8] != ["0", "0"]:
+                raise ValueError(line)
+            if int(fields[14]) != int(fields[2]) - int(fields[8]):
                 raise ValueError(line)
             done.append((fields[5], int(fields[8])))
             replies.append(tokens)
             tokens = []
         elif line.startswith("CONV "):
-            cache.append(dict(field.split("=") for field in line.split()[1:]))
+            cache.append((len(done), dict(field.split("=") for field in line.split()[1:])))
+    if tokens:
+        raise ValueError("unfinished reply")
     return replies, done, cache
 
 
@@ -63,9 +67,14 @@ def check(output):
         raise ValueError(f"wrong finish or reuse: {done}")
     if not (first[0] == replies[0] == replies[5] and fresh[0] == replies[2] == replies[6]):
         raise ValueError("greedy continuation differs")
-    if [int(c["restored"]) for c in cache if "restored" in c] != [113, 34] or int(cache[-1]["evictions"]) < 2:
-        raise ValueError("missing RAM restores or evictions")
-    if [int(c["bytes"]) for c in cache[:2]] != [64492832, 63847208]:
+    # Each CONV precedes its request's DONE. The final live reuse must emit no restore.
+    events = [(i, int(c.get("restored", -1)), int(c["evictions"])) for i, c in cache]
+    if events != [(1, -1, 0), (2, -1, 0), (2, 113, 0), (3, -1, 0),
+                  (3, 34, 0), (4, -1, 1), (5, -1, 2)]:
+        raise ValueError(f"wrong RAM events by request: {events}")
+    if any(int(c["parked"]) != 1 for _, c in cache):
+        raise ValueError("expected one parked conversation")
+    if [int(c["bytes"]) for _, c in cache[:2]] != [64492832, 63847208]:
         raise ValueError("check the cache accounting and ABI against run-record.txt")
     print("Fresh, parked and live continuations match. Cancellation, eviction and byte checks passed.")
 

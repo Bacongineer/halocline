@@ -29,3 +29,10 @@ The checkpoint object uses 184 bytes. Each layer uses 216 bytes plus three 24-by
 Total = 2*R + 4*(n+m) + 10240*n + 184 + 8*(216 + 3*24), with m checkpoint positions.
 A: n=113, m=97, total=64492832 bytes. B: n=50, m=34, total=63847208 bytes.
 These are RAM cache counters, not process RSS. The test keeps the memory guard active.
+
+Timing correction (2026-12-20)
+The prompt times in records.txt include parking and RAM image restoration.
+A used 52.4 ms through prefill for three of four new tokens.
+B used 6.9 ms through the prompt phase, including the checkpoint mount.
+The 1.4 ms image timer stopped before that mount.
+The first decode window processed the last prompt token for each request.
