@@ -286,16 +286,18 @@ void per_row_warm(Fixture& f, ExpertCacheMirror& mirror, const std::vector<int32
     check(seen == cudaSuccess, "the per-row warm-up queued its copies");
 }
 
-// Both answers back, compared bit for bit.
-bool answers_match(Fixture& f, int T) {
+enum class ReadbackResult { equal, different, error };
+
+ReadbackResult compare_answers(Fixture& f, int T) {
     std::vector<float> ref((size_t) T * kLatent), got((size_t) T * kLatent);
-    if (cudaDeviceSynchronize() != cudaSuccess) return false;
-    if (cudaMemcpy(ref.data(), f.out_ref, ref.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess) return false;
-    if (cudaMemcpy(got.data(), f.out_group, got.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess) return false;
-    bool ok = true;
+    if (cudaDeviceSynchronize() != cudaSuccess) return ReadbackResult::error;
+    if (cudaMemcpy(ref.data(), f.out_ref, ref.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
+        return ReadbackResult::error;
+    if (cudaMemcpy(got.data(), f.out_group, got.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
+        return ReadbackResult::error;
     for (size_t i = 0; i < got.size(); ++i)
-        if (!same_bits(ref[i], got[i])) ok = false;
-    return ok;
+        if (!same_bits(ref[i], got[i])) return ReadbackResult::different;
+    return ReadbackResult::equal;
 }
 
 std::vector<int32_t> window_ids(int base, int T) {
@@ -350,7 +352,8 @@ int main() {
         check_block(f, cold, c, name + " W1");
         per_row_reference(f, ids, T, w);
         run_chunks(f, c, c.tables, T, w);
-        check(answers_match(f, T), name + ": W1 the grouped window is bitwise the per-row answer");
+        check(compare_answers(f, T) == ReadbackResult::equal,
+              name + ": W1 the grouped window is bitwise the per-row answer");
 
         ExpertCacheMirror row_mirror(kExperts, kMaxSlots);
         for (int row = 0; row < 2; ++row) {
@@ -361,7 +364,7 @@ int main() {
         check_block(f, row_mirror, rw, name + " W2");  // I6: a grouped block straight after per-row rows
         per_row_reference(f, ids, T, w);
         run_chunks(f, rw, rw.tables, T, w);
-        check(answers_match(f, T), name + ": W2 per-row blocks first change no output bit");
+        check(compare_answers(f, T) == ReadbackResult::equal, name + ": W2 per-row blocks first change no output bit");
 
         ExpertCacheMirror hot(kExperts, kMaxSlots);
         const std::vector<int32_t> tier = window_ids(68, kMaxWindow);  // 40 experts, disjoint from the block's ids
@@ -376,7 +379,7 @@ int main() {
         check(gw.admitted == 0 && gw.evicted == 0, name + ": W3 the hotter residents held every slot");
         per_row_reference(f, ids, T, w);
         run_chunks(f, gw, gw.tables, T, w);
-        check(answers_match(f, T), name + ": W3 grouped blocks first change no output bit");
+        check(compare_answers(f, T) == ReadbackResult::equal, name + ": W3 grouped blocks first change no output bit");
 
         ExpertCacheMirror churn(kExperts, 12);
         const std::vector<int32_t> anchor = cycled_ids(48, 10, 2 * kTopk);      // ids 48..57, two rows
@@ -399,7 +402,7 @@ int main() {
         check_block(f, churn, cw, name + " W4 measured");
         per_row_reference(f, ids, T, w);
         run_chunks(f, cw, cw.tables, T, w);
-        check(answers_match(f, T), name + ": W4 cache churn changes no output bit");
+        check(compare_answers(f, T) == ReadbackResult::equal, name + ": W4 cache churn changes no output bit");
     }
 
     // ---- W4b and W5: the production chunk split on a 10-slot layer, and W6: placement -------------------------
@@ -429,7 +432,7 @@ int main() {
               "W4b 32 and 8 scratch blobs bound, so the copy guard at model.cpp:1663 never refuses");
         per_row_reference(f, ids, T, w);
         run_chunks(f, two, two.tables, T, w);
-        check(answers_match(f, T), "W4b the two-chunk window is bitwise the per-row answer");
+        check(compare_answers(f, T) == ReadbackResult::equal, "W4b the two-chunk window is bitwise the per-row answer");
         // W5: the scratch index resets between chunks, so chunk 2 binds index 0 to a different expert and its blob
         // copy replaces what chunk 1 left there.  A stale hb[i] would show up as a bit mismatch above.
         check(two.tables[0].scratch_expert[0] != two.tables[1].scratch_expert[0],
@@ -446,7 +449,8 @@ int main() {
         moved[1].blob_ptrs[1] = spare;
         per_row_reference(f, ids, T, w);
         run_chunks(f, two, moved, T, w);
-        check(answers_match(f, T), "W6 the same expert blob at a second base gives the same bits");
+        check(compare_answers(f, T) == ReadbackResult::equal,
+              "W6 the same expert blob at a second base gives the same bits");
     }
 
     // ---- the negative control, part B: two entries of different experts share one blob -----------------------
@@ -462,12 +466,14 @@ int main() {
                   std::to_string(clean.bypass[0]) + ")");
         per_row_reference(f, ids, T, w);
         run_chunks(f, clean, clean.tables, T, w);
-        check(answers_match(f, T), "alias control: the clean run matches before the alias is introduced");
+        check(compare_answers(f, T) == ReadbackResult::equal,
+              "alias control: the clean run matches before the alias is introduced");
         // the same plan, but entry 1 of the chunk reads entry 0's blob: two different experts share one blob
         std::vector<MirrorChunkTable> aliased = clean.tables;
         aliased[0].blob_ptrs[1] = aliased[0].blob_ptrs[0];
         run_chunks(f, clean, aliased, T, w);
-        check(!answers_match(f, T), "alias control: the suite detects two experts sharing one blob");
+        check(compare_answers(f, T) == ReadbackResult::different,
+              "alias control: the suite detects two experts sharing one blob");
     }
 
     if (failures != 0) return 1;
