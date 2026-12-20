@@ -27,3 +27,19 @@ What that attempt got wrong, so the next one starts from facts:
 The budget that makes the idea worth building: the window keeps at most `kMaxWindow - 1` = 3 journaled rows, 32 layers and 16,992 floats per row and layer, which is 6.22 MiB. Replacing the three extra snapshot slots costs nothing to store and saves three copies of 30.19 MiB per window. The first attempt asked for 20.7 MiB because it sized 16 rows of 20 layers.
 
 A correct attempt needs, in this order: a journal laid out by the engine's own `kGdpLayers`; a replay that restores the pre-window snapshot and re-runs convolution and the three GDP updates for the retained rows in their original order without repeating expert routing or MTP history; the same journal read on every partial branch of `settle`; and the prefix comparison in Checks on the card, because a journal that is written but never read passes every host test.
+
+### Budget correction and replay checks (2026-12-20)
+
+The journal needs storage. Only a four-row window avoids three intermediate snapshots. These calculations use `src/models/mistral5/model.cpp` at `79d392a`, not performance measurements.
+
+- One GDP and convolution snapshot pair occupies 30.1875 MiB (`model.cpp:58-82,130-141`). The size in bytes is `32 × (24 × 64 × 128 + 3 × 16896) × 4`.
+- Each layer needs `3072 + 9216 + 4608 + 24 + 72` floats per journal row (`model.cpp:1910-1924`). Reserve `3 × 32 × 16992 × 4` bytes (6.22 MiB).
+- For `draft && spec >= 2`, replace four snapshot pairs with one pair and the journal (`model.cpp:1025-1029`). Apply the same change to `session_fixed_vram_bytes`. The fixed payload decreases by 84.34 MiB after rounding.
+
+For width `T > 1`, keep slot zero and journal only rows `0` through `T - 2` (`model.cpp:1137-1150,1927-1938`). Journal writes replace `T - 1` intermediate snapshots. Full acceptance uses the live state, so the final row needs no record.
+
+- Check that width one bypasses capture. For widths two, three and four, expect one, two and three journal rows respectively.
+- Check that `row * kGdpLayers + layer` gives each record a distinct index within the allocation.
+- Compare every retained prefix on the card against the slot schedule in `tests/models/mistral5/verify_state_test.cpp`. Check recurrent state, convolution history, next-step logits and the next draft.
+- To prove replay reads the journal, keep two rows from a four-row window. Change one raw Q value in journal row one before replay. Require that value in the newest history entry (`src/models/mistral5/kernels/ops.cu:142-145`). Repeat from the original inputs with only row two changed. Require identical history to the unmodified run.
+- After each acceptance outcome, call `settle` again. Require no further journal reads. Check the same invariant after reset and external state restoration.
