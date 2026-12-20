@@ -27,7 +27,7 @@ inline constexpr int64_t kPageSize = 1;  // one position per cell
 constexpr size_t kv_plane_bytes(int head_dim, int64_t positions) {
     return positions < 0 ? 0 : (size_t) positions * (size_t) head_dim * 2;
 }
-// Both planes and the indexer rows of one sparse layer, BF16.
+// Both BF16 planes of one sparse layer. The index rows count separately.
 constexpr size_t kv_bytes(int head_dim, int64_t positions) {
     return 2 * kv_plane_bytes(head_dim, positions);
 }
@@ -39,10 +39,7 @@ constexpr size_t cells_bytes(int layers, int head_dim, int idx_dim, int64_t posi
     return positions < 0 ? 0 : (size_t) layers * (kv_bytes(head_dim, positions) + scale_bytes(idx_dim, positions));
 }
 
-// True when `k` describes a parked image this session can read back at `positions`. `Kv` is the store's
-// ConversationKv or a transcription of the fields named here, so the host test can pass its own. A shorter or
-// longer image, another format, a page size above one, a pooled block, or a truncated buffer is not this image:
-// the caller refuses it and the conversation is read again.
+// A stored image may exceed the requested prefix. Each buffer must cover that prefix.
 template <class Kv>
 constexpr bool image_matches(const Kv& k, int head_dim, int idx_dim, int64_t positions) {
     return k.format == kFormat16Bit && k.cells >= positions && k.heads == kHeads && k.head_dim == head_dim &&
