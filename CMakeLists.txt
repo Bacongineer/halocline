@@ -20,6 +20,10 @@ option(WERROR "Treat compiler warnings as errors" OFF)
 # tree finds serve/, data/ and its sibling programs in the source and build trees it came from; on, only beside itself
 # (<prefix>/bin) and in <prefix>/lib/halocline. tools/package_release.py wants a portable build.
 option(HALO_PORTABLE "Compile in no absolute source or build paths (release builds)" OFF)
+# Test-only: build the GPU parity test that drives the 16 x 256 indexer through the decode and prefill chains on
+# synthetic tensors, and let the meta check accept a 16 x 256 pack for the synthetic end-to-end run.  Off by default;
+# there is no runtime knob, and a normal build still refuses the shape by name.
+option(HALO_TEST_16X256_CHAIN "Build the 16 x 256 chain test and accept the 16 x 256 pack in meta for tests" OFF)
 # __FILE__ and debug paths relative to the source tree in every build, so no machine's paths reach a binary
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>
                     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>)
@@ -144,6 +148,9 @@ add_library(model_qwen4exp STATIC src/models/qwen4exp/adapter.cpp src/models/qwe
 target_include_directories(model_qwen4exp PRIVATE ${_gpu_include_directories})
 target_include_directories(model_qwen4exp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/program/tokenizer)
 target_link_libraries(model_qwen4exp PUBLIC model tokenizer serve_shared model_qwen4exp_engine engine_session grammar model_qwen4exp_prefill spec ${_gpu_runtime_target})
+if(HALO_TEST_16X256_CHAIN)
+  target_compile_definitions(model_qwen4exp PRIVATE HALO_TEST_16X256_CHAIN=1)
+endif()
 endif()
 
 
@@ -227,11 +234,17 @@ if(BUILD_TESTING)
   add_executable(gguf_split_test tests/core/gguf_split_test.cpp)
   target_include_directories(gguf_split_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(gguf_split_test PRIVATE artifact model)
+  if(HALO_TEST_16X256_CHAIN)
+    target_compile_definitions(gguf_split_test PRIVATE HALO_TEST_16X256_CHAIN=1)
+  endif()
   halo_cpu_test(NAME gguf_split_test COMMAND gguf_split_test)
   # the adapter registry: lookup by architecture, geometry from metadata, the DeepSeek skeleton (synthetic)
   add_executable(adapter_registry_test tests/model/adapter_registry_test.cpp)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(adapter_registry_test PRIVATE model)
+  if(HALO_TEST_16X256_CHAIN)
+    target_compile_definitions(adapter_registry_test PRIVATE HALO_TEST_16X256_CHAIN=1)
+  endif()
   halo_cpu_test(NAME adapter_registry_test COMMAND adapter_registry_test)
   # a start refused for its settings exits with the distinct code, over a real CPU-only refusal path
   add_executable(start_refusal_test tests/program/start_refusal_test.cpp)
@@ -246,6 +259,10 @@ if(BUILD_TESTING)
   add_executable(stage_rates_test tests/models/qwen4exp/stage_rates_test.cpp)
   target_include_directories(stage_rates_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   halo_cpu_test(NAME stage_rates_test COMMAND stage_rates_test)
+  # the host step table: segmented scoring reads every query when any step's cache is wider than its selection
+  add_executable(qsa_needs_index_query_test tests/models/qwen4exp/qsa_needs_index_query_test.cpp)
+  target_include_directories(qsa_needs_index_query_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME qsa_needs_index_query_test COMMAND qsa_needs_index_query_test)
   # the draft layer's router pairs: 512/top-10 and 256/top-8 accepted, any other pair refused by name
   add_executable(mtp_router_test tests/models/qwen4exp/mtp_router_test.cpp)
   target_include_directories(mtp_router_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -1035,6 +1052,27 @@ add_executable(qsa_scores_parity tests/models/qwen4exp/kernels/qsa_scores_parity
 target_include_directories(qsa_scores_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_scores_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME qsa_scores_parity COMMAND qsa_scores_parity 20)
+
+# the 16 x 256 indexer: CPU double reference checks, and the GPU parity of scores, top-k and appends
+add_executable(qsa_indexer_16x256_ref_test tests/models/qwen4exp/kernels/qsa_indexer_16x256_ref_test.cpp)
+target_include_directories(qsa_indexer_16x256_ref_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
+halo_cpu_test(NAME qsa_indexer_16x256_ref_test COMMAND qsa_indexer_16x256_ref_test)
+
+add_executable(qsa_indexer_16x256_parity tests/models/qwen4exp/kernels/qsa_indexer_16x256_parity.cpp)
+target_include_directories(qsa_indexer_16x256_parity PRIVATE ${_gpu_include_directories}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
+target_link_libraries(qsa_indexer_16x256_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME qsa_indexer_16x256_parity COMMAND qsa_indexer_16x256_parity)
+set_tests_properties(qsa_indexer_16x256_parity PROPERTIES SKIP_RETURN_CODE 77)
+if(HALO_TEST_16X256_CHAIN)
+  add_executable(qsa_16x256_chain_parity tests/models/qwen4exp/kernels/qsa_16x256_chain_parity.cpp)
+  target_include_directories(qsa_16x256_chain_parity PRIVATE ${_gpu_include_directories}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
+  target_link_libraries(qsa_16x256_chain_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME qsa_16x256_chain_parity COMMAND qsa_16x256_chain_parity)
+  set_tests_properties(qsa_16x256_chain_parity PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 endif()
 add_executable(dequant_f16_parity tests/kernels/dequant_f16_parity.cpp)
 target_include_directories(dequant_f16_parity PRIVATE ${_gpu_include_directories})
@@ -1066,7 +1104,7 @@ endif()
 # INT8 KV storage vs a host reference and vs the FP16 path (GPU, synthetic, no model).
 add_executable(kv_q8_parity tests/models/qwen4exp/kernels/kv_q8_parity.cpp)
 target_include_directories(kv_q8_parity PRIVATE ${_gpu_include_directories})
-target_link_libraries(kv_q8_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+target_link_libraries(kv_q8_parity PRIVATE model_qwen4exp_kernels model_qwen4exp_prefill ${_gpu_runtime_target})
 halo_gpu_test(NAME kv_q8_parity COMMAND kv_q8_parity)
 
 # Decode attention for a few queries vs qsa_decode_attn_batch + the gate, bitwise (GPU, synthetic, no model).
@@ -1561,6 +1599,7 @@ if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
   # the prompt path's routed-entry histogram against a host count
   add_executable(prefill_route_count_test tests/models/qwen4exp/prefill/prefill_route_count_test.cpp)
+  target_include_directories(prefill_route_count_test PRIVATE src)
   target_link_libraries(prefill_route_count_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
   halo_gpu_test(NAME prefill_route_count_test COMMAND prefill_route_count_test)
   set_tests_properties(prefill_route_count_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
@@ -1571,6 +1610,12 @@ if(BUILD_TESTING)
     halo_gpu_test(NAME prefill_layout_${_mode} COMMAND prefill_layout_test ${_mode})
     set_tests_properties(prefill_layout_${_mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   endforeach()
+  # a stale residency entry (a slot past the cache's live end) is refused by the fused expert path before any launch
+  add_executable(prefill_fused_refusal_test tests/models/qwen4exp/prefill/prefill_fused_refusal_test.cpp)
+  target_include_directories(prefill_fused_refusal_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(prefill_fused_refusal_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
+  halo_gpu_test(NAME prefill_fused_refusal_test COMMAND prefill_fused_refusal_test)
+  set_tests_properties(prefill_fused_refusal_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   # MMQ for the K-quant experts against the FP16 dequant + cuBLAS path and a double-precision reference (--bench: timings)
   add_executable(prefill_mmq_iq1s_test tests/cuda/prefill_mmq_iq1s_test.cpp)
   target_link_libraries(prefill_mmq_iq1s_test PRIVATE model_qwen4exp_prefill mmq kernels ${_gpu_runtime_target})
@@ -1727,6 +1772,10 @@ if(BUILD_TESTING)
   add_executable(iq_avx2_test tests/kernels/cpu/iq_avx2_test.cpp)
   target_link_libraries(iq_avx2_test PRIVATE kernels_cpu platform)
   halo_cpu_test(NAME iq_avx2_test COMMAND iq_avx2_test)
+  # the host-side geometry guard and row-tile pick of bf16_gemv_fp32_mmvf_multi_if (header only, no GPU)
+  add_executable(mmvf_multi_if_guard_test tests/kernels/cpu/mmvf_multi_if_guard_test.cpp)
+  target_include_directories(mmvf_multi_if_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME mmvf_multi_if_guard_test COMMAND mmvf_multi_if_guard_test)
   add_executable(iq4nl_evex_test tests/kernels/cpu/iq4nl_evex_test.cpp)
   target_link_libraries(iq4nl_evex_test PRIVATE kernels_cpu platform)
   halo_cpu_test(NAME iq4nl_evex_test COMMAND iq4nl_evex_test)
