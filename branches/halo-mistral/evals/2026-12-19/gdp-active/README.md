@@ -1,7 +1,7 @@
 # gdp-active with MTP active
 
 The GDP window test passed. All greedy replies matched. The engine reported draft offers in every reply.
-The earlier spec-zero profile bypassed multi-row verification. A matched active profile remains open.
+The earlier spec-zero profile bypassed multi-row verification. The [active ABBA screen](../../2026-12-20/gdp-draft/) compares fresh engines with drafting enabled.
 
 Release sm_89, RTX 4090, driver 620.85.02, 450 W. Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV.
 Each engine had 124 expert slots per layer. `halocline.service` stayed inactive during these Berth checks.
