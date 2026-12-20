@@ -14,7 +14,6 @@ namespace {
 using ::halo::kernels::bf16_from_f32;
 using ::halo::kernels::f32_from_bf16;
 
-constexpr int kBlobBytes = 3342336;
 constexpr int kW1Bytes = 4096 * 384;
 constexpr int kW1Scales = 4096 * 24;
 constexpr int kW2Off = kW1Bytes + kW1Scales;

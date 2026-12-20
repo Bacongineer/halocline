@@ -13,13 +13,8 @@
 #include <cmath>
 #include <cstring>
 
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
+// vision_core supplies the decoder. Pixtral requests RGBA for compositing on white.
 #define STBI_NO_STDIO
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_ONLY_BMP
-#define STBI_ONLY_GIF
 #include "vision/stb_image.h"
 
 namespace halo::models::mistral5::vision {
