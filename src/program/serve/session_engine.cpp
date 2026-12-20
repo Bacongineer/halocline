@@ -404,7 +404,16 @@ public:
         void finish() {}
         bool ok() const { return true; }
     };
-    Flow decode_begin() { return Flow::proceed; }
+    Flow decode_begin() {
+        if (!halo::core::diagnostics().draft_log.empty()) {
+            draft_log_ = rt_.draft_log();
+            if (!draft_log_) {
+                std::printf("ERR cannot open the draft log\n");
+                return Flow::error;
+            }
+        }
+        return Flow::proceed;
+    }
     void seed_tiers() {}
     void decode_state_begin() {
         draws_ = 0;
@@ -419,7 +428,6 @@ public:
     }
     void decode_stats_begin() {
         counts0_ = rt_.session().expert_counts();
-        draft_log_ = halo::core::diagnostics().draft_log.empty() ? nullptr : rt_.draft_log();
         if (draft_log_ != nullptr) {
             std::fprintf(draft_log_, "R temp=%g S=%d\n", (double) req_temperature, max_window());
             std::fflush(draft_log_);
@@ -474,6 +482,7 @@ public:
         req_sp.counter = draws_;
         const halo::model::Result r = rt_.session().decode_window(d);
         if (!r.ok()) error_ = r.message;
+        if (draft_log_ && r.ok()) decode_restore_ms_ = rt_.session().last_restore_ms();
         return r.ok();
     }
     bool window_failed() const { return false; }
@@ -517,12 +526,13 @@ public:
         n_draft_ = 0;
         dms_ = 0.0;
         requested_drafts_ = 0;
+        draft_restore_ms_ = 0;
         if (!will_draft || max_window() < 2) return true;
         const int forced = halo::core::diagnostics().draft_window;
         const int n = forced > 0 ? forced - 1 : drafts_ahead(T, max_window());
         if (n < 1) return true;
         requested_drafts_ = n;
-        const Clock::time_point d0 = Clock::now();
+        const Clock::time_point d0 = draft_log_ ? Clock::now() : Clock::time_point{};
         if (halo::model::Result r = rt_.session().draft_begin(outv[(size_t) a], p + a + 1, n); !r.ok()) {
             if (r.status == halo::model::Status::NotImplemented) return true;
             runtime_.err = r.message;
@@ -534,21 +544,21 @@ public:
             runtime_.err = r.message;
             return false;
         }
-        dms_ = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+        if (draft_log_) {
+            dms_ = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+            draft_restore_ms_ = rt_.session().last_restore_ms();
+        }
         return true;
     }
     bool draft_fatal() const { return false; }
     void window_timing(int T, int a, bool from_sfx, Clock::time_point round0, Clock::time_point tw0, Clock::time_point tw1, Clock::time_point) {
         if (draft_log_ == nullptr) return;
         const auto msd = [](Clock::time_point x, Clock::time_point y) { return std::chrono::duration<double, std::milli>(y - x).count(); };
-        // W T a from_sfx lead window tail draft n_requested n_drawn c0..: the first nine fields describe this
-        // window. lead is the time until the verify launch, window the verify itself (it opens with the settle that
-        // rolls the rejected rows of the PREVIOUS window back, so a rejection's cost sits in the next line), tail
-        // the commit and output, and draft the draft_begin-to-draft_end span of the drafts verified in this window
-        // (0.000 when it ran no drafts). n_requested and n_drawn are that round's counts. The chance values
-        // follow, so an old reader keeps its six fields and reads none of the counts.
-        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f %.3f %d %d", T, a, from_sfx ? 1 : 0, msd(round0, tw0),
-                     msd(tw0, tw1), msd(tw1, Clock::now()), last_dms_, last_requested_drafts_, last_drawn_drafts_);
+        // The draft counts describe the inputs to this window. Restore times belong to the calls that ran here:
+        // decode can settle the previous window, and starting the next draft can settle this one.
+        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f %.3f %d %d %.6f %.6f", T, a, from_sfx ? 1 : 0,
+                     msd(round0, tw0), msd(tw0, tw1), msd(tw1, Clock::now()), last_dms_, last_requested_drafts_,
+                     last_drawn_drafts_, decode_restore_ms_, draft_restore_ms_);
         for (float c : window_conf_) std::fprintf(draft_log_, " %.4f", (double) c);
         std::fputc('\n', draft_log_);
     }
@@ -650,6 +660,8 @@ private:
     int last_requested_drafts_ = 0;   // the timed window's draft counts, before draft_next starts the next round
     int last_drawn_drafts_ = 0;
     double last_dms_ = 0.0;
+    float decode_restore_ms_ = 0;
+    float draft_restore_ms_ = 0;
     FILE* draft_log_ = nullptr;
     halo::model::ModelSession::ExpertCounts counts0_;
     std::string error_;

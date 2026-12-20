@@ -1,5 +1,32 @@
 # Compare one MTP draft with longer windows
 
+## Restore diagnostics (2026-12-19)
+
+This section supersedes the call order and log format in the original study plan below. The width study remains open.
+
+`--draft-log FILE` enables CUDA events for the Mistral session. The solo request log uses this format:
+
+```text
+W T a from_sfx lead window tail draft n_requested n_drawn decode_restore_ms draft_restore_ms c0..
+```
+
+`T` counts verified rows, including the anchor. The `window` column measures elapsed time, not width. The draft span and counts describe the proposals for this window. The two restore fields describe work in this round:
+
+- `decode_restore_ms` measures a rollback in `decode_window` before verification. It can restore state from the previous window.
+- `draft_restore_ms` measures a rollback in `draft_begin` before the next draft. It can restore state from the current window.
+
+`settle` records events around `slot_to_state` on the session stream. They bracket the GDP and convolution copies, not history updates or all of `settle`. The session reads the events after the existing stream synchronization in `decode_window` or `draft_end`. A call without a restore reports zero. The fields overlap the host spans. Do not add them to the round time. Logging adds event and file I/O overhead. The bench reader still uses the first six fields.
+
+For a forced solo run, use a fresh log and the same prompt and placement as the control. Compare its protocol output with the control from the unmodified policy:
+
+```sh
+python3 branches/halo-mistral/evals/2026-12-19/draft-window/check.py CONTROL.out FORCED.out FORCED.log WIDTH
+```
+
+The checker expects one greedy generation with `--spec 4` and no prompt lookup. It checks draft-side attribution and allows the output limit to truncate the last window. The `mistral5_draft_restore_test` fixture rejects rows before each caller. It checks both restore times and checks for zero after full acceptance or prior settlement. See [the run record](evals/2026-12-19/draft-window/run-record.txt) for the commands and results.
+
+## Original study plan
+
 [llama.cpp #35025](https://github.com/ggml-org/llama.cpp/pull/35025) reports a workload where one draft beat three on Metal. That result does not predict Ada performance.
 
 ## What the engine does today

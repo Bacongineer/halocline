@@ -88,10 +88,11 @@ public:
     }
 
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
-        (void) code;
         if (a == "--spec") {
             o.spec = std::atoi(args.next("--spec"));
             o.spec_given = true;
+        } else if (a == "--draft-log") {
+            halo::core::diagnostics().draft_log = args.next("--draft-log");
         } else if (a == "--draft-window") {
             const std::string text = args.next("--draft-window");
             char* end = nullptr;

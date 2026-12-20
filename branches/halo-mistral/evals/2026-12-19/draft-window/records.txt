@@ -1,0 +1,62 @@
+halo mistral5: 1081 tensors, 9.46 GiB on the GPU; experts 46.22 GiB (mapped file)
+halo mistral5: draft head: rows 0..32767 of 262144 (192.0 MiB per draft step; --draft-vocab FILE for another subset)
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+halo mistral5: prefill block: 2048 rows (auto), group chunk 2048 entries, group scratch 32 blobs, prefill scratch 957.9 MiB, expert scratch 102.0 MiB
+halo mistral5: KV cache: bf16 1024/256-byte rows (83886080 bytes target, plus MTP; fp8 target kv 34603008 + idx 8650752 bytes)
+initial: no restore PASS
+decode: expect restore PASS
+draft: expect restore PASS
+already settled: no restore PASS
+full acceptance: no restore PASS
+
+170-0 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 125 slots per layer (3625 slots, 11.28 GiB)
+DONE 64 98 1672.1 1251.2 length 33 44 0 19305 21710 0 0 0.0 98 0
+
+170-4 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 125 slots per layer (3625 slots, 11.28 GiB)
+DONE 64 98 1662.6 1499.0 length 39 78 0 26704 30180 0 0 0.0 98 0
+64 identical tokens, 27 windows, 39/78 drafts, 18 restores
+R temp=0 S=4
+W 1 0 0 0.000 19.593 7.896 0.000 0 0 0.000000 0.000000
+W 4 0 0 0.000 71.892 8.748 7.895 3 3 0.000000 0.047200 0.4466 0.5630 0.1138
+W 4 3 0 0.000 45.269 0.007 2.509 3 3 0.000000 0.000000 0.9998 0.5981 0.9703
+
+8192-0 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+DONE 64 98 2333.7 2478.7 length 38 63 0 23559 26230 0 0 0.0 98 0
+
+8192-1 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+DONE 64 98 1618.5 1423.7 length 0 0 0 16562 17920 0 0 0.0 98 0
+64 identical tokens, 64 windows, 0/0 drafts, 0 restores
+R temp=0 S=4
+W 1 0 0 0.000 19.469 0.003 0.000 0 0 0.000000 0.000000
+W 1 0 0 0.000 20.243 0.002 0.000 0 0 0.000000 0.000000
+
+8192-2 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+DONE 64 98 1665.7 1289.7 length 29 35 0 17802 20230 0 0 0.0 98 0
+64 identical tokens, 36 windows, 29/35 drafts, 6 restores
+R temp=0 S=4
+W 1 0 0 0.000 19.493 3.608 0.000 0 0 0.000000 0.000000
+W 2 0 0 0.000 42.890 2.950 3.608 1 1 0.000000 0.045344 0.4466
+W 2 1 0 0.000 32.094 0.005 1.303 1 1 0.000000 0.000000 0.5817
+
+8192-3 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+DONE 64 98 1671.5 1369.7 length 36 56 0 21391 24360 0 0 0.0 98 0
+64 identical tokens, 29 windows, 36/56 drafts, 15 restores
+R temp=0 S=4
+W 1 0 0 0.000 19.550 6.535 0.000 0 0 0.000000 0.000000
+W 3 0 0 0.000 57.382 6.257 6.534 2 2 0.000000 0.045888 0.4466 0.5630
+W 3 2 0 0.000 40.524 0.008 1.769 2 2 0.000000 0.000000 0.9998 0.5981
+
+8192-4 T-lines SHA256 2645056dfd547e8791c3cb6772edb60b158c1f4cb2a202d3ef7af0ec206bc393
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+DONE 64 98 1659.8 1503.8 length 39 78 0 26672 30180 0 0 0.0 98 0
+64 identical tokens, 27 windows, 39/78 drafts, 18 restores
+R temp=0 S=4
+W 1 0 0 0.000 19.567 7.925 0.000 0 0 0.000000 0.000000
+W 4 0 0 0.000 71.881 8.784 7.924 3 3 0.000000 0.044576 0.4466 0.5630 0.1138
+W 4 3 0 0.000 45.182 0.008 2.497 3 3 0.000000 0.000000 0.9998 0.5981 0.9703
