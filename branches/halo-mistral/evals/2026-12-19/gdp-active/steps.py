@@ -25,8 +25,14 @@ _, case, stdout, stderr = sys.argv
 if "124 slots per layer (3596 slots" not in Path(stderr).read_text():
     sys.exit("different expert placement")
 lines = Path(stdout).read_bytes().splitlines(keepends=True)
-if not any(b"kv=bf16" in line and b"drafter=mtp" in line for line in lines):
-    sys.exit("expected BF16 KV and MTP")
+if lines.count(b"READY 8192 stop\n") != 1:
+    sys.exit("expected one READY for context 8192")
+info = [field for line in lines if line.startswith(b"INFO ") for field in line.split()[1:]]
+for expected_field in (b"kv=bf16", b"drafter=mtp", b"spec=4", b"lookup=0", b"context=8192"):
+    key = expected_field.split(b"=")[0] + b"="
+    if [field for field in info if field.startswith(key)] != [expected_field]:
+        sys.exit(f"expected one {expected_field.decode()}")
+
 index = 0
 tokens = []
 for line in lines:
@@ -35,8 +41,10 @@ for line in lines:
     if line.startswith(b"T "):
         tokens.append(line)
     if line.startswith(b"DONE "):
-        prompt, limit, expected = requests[index]
         row = line.split()
+        if index >= len(requests) or len(row) != 16:
+            sys.exit(f"unexpected DONE: {line!r}")
+        prompt, limit, expected = requests[index]
         if not (int(row[1]) == len(tokens) == limit and int(row[2]) == int(row[14]) == len(prompt)
                 and row[5] == b"length" and 0 <= int(row[6]) <= int(row[7]) and int(row[7]) > 0 and row[8] == b"0"):
             sys.exit(line.decode())

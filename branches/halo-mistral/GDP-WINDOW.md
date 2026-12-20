@@ -455,3 +455,16 @@ Stop and report to the issue tracker when one of these happens.
    moves) and an end-to-end number from `halocline-bench` (ms per decode window and passes per second, not
    only tok/s).
 9. An unrelated edit is needed in `model.cpp` for the code to compile. Report it. Do not include it silently.
+
+## 8. Launch count correction (2026-12-20 snapshot, `3ea3ca7`)
+
+Sections 1 and 4 describe three kernel types, not three launches. The window path makes five launches per GDP layer:
+
+- `conv4_silu_window` runs separately for q, k and v.
+- `gdp_recurrence_window` runs once.
+- `rmsnorm_gated_groups_window` runs once.
+
+Each launch covers the full window. This count excludes projections and the pre-window snapshot.
+The recurrence synchronizes after loading shared state and again inside the row loop.
+See `src/models/mistral5/model.cpp:1924-1936` and `src/models/mistral5/kernels/ops.cu:457-480,490-600,654-662`.
+The [drafting screen](evals/2026-12-20/gdp-draft/) measures decode time, not launch counts or isolated kernel speed.

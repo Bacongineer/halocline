@@ -270,3 +270,10 @@ Added on `halo-mistral-vision` (build `/var/tmp/halo-mistral-vision-build`, no G
   not a true BF16 model. The current MXFP8 engine path is arm W (weight-only: E4M3 codes dequantized with per-32
   E8M0 scales against fp32 activations); arm WA (dynamic block-32 E4M3 activation quantization) is not implemented.
   Do not delete bases, rows.tsv, logs, or eval artifacts.
+
+## GDP verification windows (2026-12-20 snapshot, `3ea3ca7`)
+
+The earlier per-row GDP description still applies to prefill and single-row decode.
+For stateful verification of two to four rows, each GDP layer uses [five launches](GDP-WINDOW.md#8-launch-count-correction-2026-12-20-snapshot-3ea3ca7).
+Convolution runs separately for q, k and v. Recurrence and gated norm each run once per window.
+The kernels save intermediate state for partial acceptance. Slot zero retains the pre-window snapshot.

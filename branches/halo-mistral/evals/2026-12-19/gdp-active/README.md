@@ -56,3 +56,10 @@ T 609a6f01c5fb1b21122b7a50052cd301928935b08094ce24a6f6b72c44c139b9
 mistral5_gdp_window_test
 all gdp window parity tests passed
 ```
+
+## Device profile (2026-12-19)
+
+The [device test output](device-test.txt) includes the kernel profile for `4252f39` at 450 W.
+Each time covers a four-row stage. The convolution stage launches q, k and v separately.
+The window kernels write intermediate slots. The per-token timing omits the separate slot copies.
+The rates use logical bytes from `tests/models/mistral5/gdp_window_test.cpp`, not hardware counters.
