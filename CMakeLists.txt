@@ -156,6 +156,12 @@ add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mis
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
 target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core ${_gpu_runtime_target} ${_gpu_blas_target})
 if(BUILD_TESTING)
+  add_executable(mistral5_vision_decode_test tests/models/mistral5/vision_decode_test.cpp)
+  target_include_directories(mistral5_vision_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(mistral5_vision_decode_test PRIVATE model_mistral5 warnings)
+  halo_cpu_test(NAME mistral5_vision_decode_test COMMAND mistral5_vision_decode_test)
+  set_tests_properties(mistral5_vision_decode_test PROPERTIES TIMEOUT 60)
+
   # --draft-vocab's file: strictly ascending int32 ids inside the vocabulary, every other shape a named refusal (host only)
   # --kv fp8 cache formats: E4M3 rounding, per-group power-of-two scales, 528/132-byte rows and byte math (host only)
   add_executable(mistral5_fp8_cache_test tests/models/mistral5/fp8_cache_test.cpp)
