@@ -353,6 +353,7 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
     __syncthreads();
     const float inv = 1.0f / red[0];
     for (int j = tid; j < kk; j += 256) probs[j] = ss[j] * inv;
+    __syncthreads();  // Every warp reads probabilities written by other warps.
 
     float acc = 0.f;
     for (int j = 0; j < kk; ++j) {

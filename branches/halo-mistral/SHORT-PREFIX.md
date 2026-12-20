@@ -34,8 +34,10 @@ What ships:
   `Bypass` on BF16 caches, the window runs no `indexer_scores`, no `indexer_scores_fp8` and no
   `indexer_topk`, and calls `sparse_attn` with `idx == nullptr`: `sparse_attn_kernel`
   (`kernels/ops.cu:301`) visits cache positions `0..nk-1` in order instead of an index table
-  (`kernels.hpp:63-66`). Everything else in the mixer runs unchanged, including the `sa_wq/sa_wk/sa_wv`
-  and `idx_wqb/idx_wk/idx_wproj` projections and every per-row cache write. The threshold is
+  (`kernels.hpp:63-66`). The kernel ends the shared-memory probability write with a block barrier before
+  any thread reads a probability written by another warp. Everything else in the mixer runs unchanged,
+  including the `sa_wq/sa_wk/sa_wv` and `idx_wqb/idx_wk/idx_wproj` projections and every per-row cache
+  write. The threshold is
   `kSparseTopK = 2048` (`model.cpp:85`); there is no 64 constant in this path.
 - The claim, narrowed honestly: the bypass skips the selection kernels and the index-table reads. It does
   not skip attention, and it never did: the mixer's output needs an attention result, and feeding a zeroed
@@ -53,13 +55,17 @@ What ships:
   not a setting; any other value warns and runs `Auto`. It is a diagnostic flag, off by default. The
   older engine variables in this file are `HALO_MISTRAL_*`.
 
-### Host checks (ran 2026-12-18)
+### Host checks (2026-12-20)
 
-- `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5 -DBUILD_TESTING=ON` with the ccache launchers.
-- `cmake --build build --target model_mistral5 halocline mistral5_sparse_bypass_test mistral5_sparse_bypass_gpu_test mistral5_prefill_parity_test -j 3` — exit 0.
-- `ctest --test-dir build -R '^mistral5_sparse_bypass_test$' --output-on-failure` — 1/1 passed
-  (`tests/models/mistral5/sparse_bypass_test.cpp`: parse rows and the predicate rows at thresholds 64 and 2048).
-- The two `-L gpu` tests compiled and were not run: the worker host must not touch the GPU.
+- `cmake -S . -B /tmp/p132-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=mistral5 -DBUILD_TESTING=ON`
+  with the ccache launchers.
+- `cmake --build /tmp/p132-build --target mistral5_sparse_bypass_test mistral5_sparse_bypass_gpu_test -j 6` — exit 0.
+  With `-DWERROR=ON` the build stops on the existing `vision.cpp` STB unused-function and `mxfp4.cu`
+  `kBlobBytes` warnings that prerequisite #223 fixes separately.
+- `ctest --test-dir /tmp/p132-build -R '^mistral5_sparse_bypass_test$' --no-tests=error --output-on-failure` — 1/1 passed
+  (`tests/models/mistral5/sparse_bypass_test.cpp`: parse rows and the predicate rows at thresholds 64 and 2048,
+  including context 2047, the two-row window crossing at 2047 and the nine-row window crossing at 2040).
+- `mistral5_sparse_bypass_gpu_test` compiled and was not run: the worker host must not touch the GPU.
 
 ### Card gates (partially run; exact commands)
 
@@ -72,11 +78,15 @@ The GPU host runs these in order. Recorded card results and the still-open gates
    ./build/mistral5_sparse_bypass_gpu_test PACK.halo
    ```
 
-   The kernel section asserts the contiguous mode is bitwise the identity index table and matches a double
-   CPU reference. The engine section runs one fixed 12-token prompt through the real engine with
-   `--diag-sparse-force full` and `bypass` and prints the two greedy chains; the comparison is printed,
-   not asserted. Recorded on the card: section 1 passes (`sparse_attn` contiguous against the double CPU
-   reference: max abs 3.4e-8, max rel 1.355e-5).
+   The kernel section runs at `kPositions` 1, 37, 257, 2047 and 2048. At each it checks the CUDA API
+   returns, finite outputs, bitwise equality of the contiguous mode with the identity index table,
+   `indexer_topk` returning the reverse score order for strictly increasing scores, and agreement of
+   contiguous and ranked attention within 1e-4 abs/rel against a double CPU reference. The engine
+   section runs one fixed 12-token prompt through the real engine with `--diag-sparse-force full` and
+   `bypass` and prints the two greedy chains; the comparison is printed, not asserted. The recorded
+   card run was at 37 positions before the block barrier: section 1 passed (`sparse_attn` contiguous
+   against the double CPU reference: max abs 3.4e-8, max rel 1.355e-5). The barrier and the expanded
+   positions are not yet run on the card.
 2. Greedy identity, full against bypass (the review's "state the quality gate"). `tools/greedy_identity.py`
    takes two binaries, so wrap the same binary with the two forced modes; the tool pins `--adapt-swaps 0`
    and `--max-context 8192` itself:
@@ -116,11 +126,12 @@ The GPU host runs these in order. Recorded card results and the still-open gates
    pinned is still open.
 5. SASS record (CPU only, recorded in `gates/m5-short-prefix/`): per-object and per-function hashes from
    `tools/halocline/sass_gate.py` over the nine `model_mistral5` CUDA objects, base 20d1888 (`buildbase`)
-   against head 4dd4b9b (`build132`), CUDA 13.5, sm_89, Release. `sass-object-compare.txt` reports
-   `8 identical, 1 differ, 0 gone, 0 new`: only `ops.cu.o` changes (`04a551c1bd95ef59 -> 5831f453d6748af5`).
+   against the branch head with the block barrier (`/tmp/p132-build`), CUDA 13.5, sm_89, Release.
+   `sass-object-compare.txt` reports `8 identical, 1 differ, 0 gone, 0 new`: only `ops.cu.o` changes
+   (`04a551c1bd95ef59 -> 8b5e6c4ea460fa37`).
    `sass-compare.txt` reports `49 identical, 1 differ, 0 gone, 0 new`: only `sparse_attn_kernel` in
-   `ops.cu.o` changes (`59d880219aff21d2 -> 06292100bfc12dda`). The other eight objects hash the same as
-   at the base, so the header comment change reached no other object.
+   `ops.cu.o` changes (`59d880219aff21d2 -> b6a67428c7157947`); the other eight objects hash the same
+   as at the base.
 
 ### Gate corrections for PR #132 (2026-12-20)
 

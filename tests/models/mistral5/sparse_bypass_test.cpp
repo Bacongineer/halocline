@@ -45,8 +45,12 @@ int main() {
     check_skip(0, 1, 64, true, "p=0 n=1, the first row");
 
     // The engine's real threshold, kSparseTopK = 2048 (model.cpp): the same rows one window away from the cap.
+    check_skip(2046, 1, 2048, true, "context 2047");
     check_skip(2046, 2, 2048, true, "p=2046 n=2, p+n=2048, at kSparseTopK");
     check_skip(2047, 1, 2048, true, "p=2047 n=1, context 2048, at kSparseTopK");
+    check_skip(2047, 2, 2048, false, "rank both rows when the second crosses the cap");
+    check_skip(2039, 9, 2048, true, "nine rows end at the cap");
+    check_skip(2040, 9, 2048, false, "rank the whole nine-row prefill window");
     check_skip(2048, 1, 2048, false, "p=2048 n=1, context 2049, one past kSparseTopK");
 
     if (failures != 0) return 1;

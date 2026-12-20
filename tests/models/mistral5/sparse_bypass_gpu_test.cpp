@@ -46,10 +46,10 @@ bool same_bits(float a, float b) {
 
 constexpr int kHeads = 16;
 constexpr int kHeadDim = 256;
-constexpr int kPositions = 37;  // a short prefix well under kSparseTopK
 constexpr float kScale = 1.0f / 16.0f;
 
 // Section 1: the kernel's contiguous mode against the identity index table and a double CPU reference.
+template <int kPositions>
 void kernel_section() {
     using namespace halo::models::mistral5::kernels;
     std::mt19937 rng(4242);
@@ -88,13 +88,33 @@ void kernel_section() {
     sparse_attn(dq, dkc, dvc, didx, kPositions, kHeads, kHeadDim, kScale, dout_id, nullptr);
     sparse_attn(dq, dkc, dvc, nullptr, kPositions, kHeads, kHeadDim, kScale, dout_ct, nullptr);
     std::vector<float> got_id(q.size()), got_ct(q.size());
-    cudaDeviceSynchronize();
-    cudaMemcpy(got_id.data(), dout_id, got_id.size() * 4, cudaMemcpyDeviceToHost);
-    cudaMemcpy(got_ct.data(), dout_ct, got_ct.size() * 4, cudaMemcpyDeviceToHost);
+    check(cudaDeviceSynchronize() == cudaSuccess, "attention sync");
+    check(cudaMemcpy(got_id.data(), dout_id, got_id.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess, "identity copy");
+    check(cudaMemcpy(got_ct.data(), dout_ct, got_ct.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess, "contiguous copy");
     bool bitwise = true;
     for (size_t i = 0; i < got_id.size(); ++i) bitwise = bitwise && same_bits(got_id[i], got_ct[i]);
     check(bitwise, "contiguous mode is bitwise the identity index table");
 
+    // Increasing scores force the opposite visit order without changing the selected set.
+    std::vector<float> scores(kPositions);
+    for (int j = 0; j < kPositions; ++j) scores[j] = (float) j;
+    constexpr int cap = 2048;
+    int32_t* ranked = nullptr;
+    check(cudaMalloc((void**) &ranked, cap * sizeof(int32_t)) == cudaSuccess, "malloc ranked");
+    check(cudaMemcpy(dout_id, scores.data(), scores.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+          "scores copy");
+    indexer_topk(dout_id, 1, 0, kPositions, 0, cap, ranked, nullptr);
+    std::vector<int32_t> order(kPositions);
+    check(cudaMemcpy(order.data(), ranked, order.size() * sizeof(int32_t), cudaMemcpyDeviceToHost) == cudaSuccess,
+          "ranked indices copy");
+    for (int j = 0; j < kPositions; ++j) check(order[j] == kPositions - 1 - j, "rank order");
+    sparse_attn(dq, dkc, dvc, ranked, kPositions, kHeads, kHeadDim, kScale, dout_id, nullptr);
+    check(cudaMemcpy(got_id.data(), dout_id, got_id.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess, "ranked copy");
+    check(cudaFree(ranked) == cudaSuccess, "free ranked");
+
+    double rank_abs = 0.0, rank_rel = 0.0;
+    std::printf("positions %d\n", kPositions);
+    static_assert(kPositions <= cap && cap <= kHeads * kHeadDim);
     double max_abs = 0.0, max_rel = 0.0;
     for (int h = 0; h < kHeads; ++h) {
         double s[(size_t) kPositions];
@@ -117,12 +137,20 @@ void kernel_section() {
             const double got = (double) got_ct[(size_t) h * kHeadDim + d];
             const double abs = std::fabs(got - acc);
             const double rel = abs / (std::fabs(acc) > 1e-3 ? std::fabs(acc) : 1e-3);
+            const double ordered = got_id[(size_t) h * kHeadDim + d];
+            check(std::isfinite(got) && std::isfinite(ordered), "finite attention");
+            const double delta = std::fabs(got - ordered);
+            const double relative = delta / (std::fabs(ordered) > 1e-3 ? std::fabs(ordered) : 1e-3);
+            if (delta > rank_abs) rank_abs = delta;
+            if (relative > rank_rel) rank_rel = relative;
             if (abs > max_abs) max_abs = abs;
             if (rel > max_rel) max_rel = rel;
         }
     }
     std::printf("sparse_attn contiguous vs CPU double reference: max abs %.3e, max rel %.3e\n", max_abs, max_rel);
     check(max_rel < 1e-4 && max_abs < 1e-4, "contiguous mode matches the double CPU reference");
+    std::printf("contiguous vs ranked: max abs %.3e, max rel %.3e\n", rank_abs, rank_rel);
+    check(rank_rel < 1e-4 && rank_abs < 1e-4, "contiguous mode matches ranked attention within tolerance");
 
     cudaFree(dq); cudaFree(dkc); cudaFree(dvc); cudaFree(didx); cudaFree(dout_id); cudaFree(dout_ct);
 }
@@ -189,7 +217,11 @@ int main(int argc, char** argv) {
         std::printf("skip: no GPU\n");
         return 77;
     }
-    kernel_section();
+    kernel_section<1>();
+    kernel_section<37>();
+    kernel_section<257>();
+    kernel_section<2047>();
+    kernel_section<2048>();
 
     const char* env = std::getenv("HALO_MISTRAL5_PACK");
     const std::string pack = argc > 1 ? argv[1] : env ? env : "";
