@@ -61,3 +61,30 @@ Stop if the helper needs plan arithmetic or a kernel edit. Stop if output bits d
 - Add `-DHALO_MODELS=mistral5` to that configure command.
 - Build with `ninja -C build-89 mistral5_expert_group_test`.
 - Run `ctest --test-dir build-89 -R '^mistral5_expert_group_test$' --output-on-failure`.
+
+## 2026-12-20: Select residents before assigning pointers
+
+This design replaces the victim scan, its tests and the dependency on #143. This PR changes only this proposal.
+
+The grouped path already frees enough slots for all selected residents (`model.cpp:1602-1629`). A second eviction would indicate inconsistent maps.
+
+For each cached layer, use one placement step per block or row, including MTP rows:
+
+1. Save initial membership for hit counts and ties. Count every selection once before ranking, including misses. Saturate heat at `UINT64_MAX` on both paths without overflow.
+2. Call `select_resident_experts` on the complete block or row. Prefer higher heat, then cached experts, then lower expert IDs. Remove the stamps and clock.
+3. Clear both mappings for departing experts. Keep retained experts in place. Assign newcomers in ascending ID order to the lowest free slots. Update both maps.
+4. Assign pointers only after placement. For single rows, preserve selection order and use separate scratch blobs for nonresident selections. Queue copies on `stream_` before use. Preserve grouped chunking and the uncached path.
+
+### Two consecutive misses
+
+Fill a ten-slot cache with IDs 0 through 9 in matching slots at heat 100 with increasing stamps. Start IDs 10 and 11 at zero. Request `[10,11,2,3,4,5,6,7,8,9]`.
+
+The stamp rule evicts 0 and 1. The proposed per-miss scan evicts 0, then overwrites 10 with 11 before dispatch. Both maps can still agree.
+
+Require unchanged residents and distinct scratch blobs for 10 and 11. At dispatch, check that each pointer still names the requested expert. Expect heat 1 for both misses, 101 for IDs 2 through 9 and 100 for IDs 0 and 1.
+
+### Implementation checks
+
+Exercise shared placement in `mistral5_expert_group_test`. Check both maps, free slots, ties and mixed block and row traffic. Start at `UINT64_MAX - 1`. Count two uses in a block, then one in a single row. Require `UINT64_MAX` after each update. Add `--no-tests=error` to the host command above.
+
+`prefill_parity_test.cpp` checks kernels, not placement. Require identical output bits through actual cache updates and greedy identity against the previous build. Measure decode and prefill costs at fixed placement before adoption.
