@@ -1207,13 +1207,13 @@ public:
             const int n = std::min(prefill_rows_, r.n_tokens - at);
             const int64_t p = r.pos + at;
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
-            // Draft history runs batched (review: bf16_proj_rows only, tiles of 8 rows). The tile calls no
-            // proj(), so HALO_MISTRAL_TC cannot switch it to tc_proj. update_mtp_history_batched returns false
-            // before any tile work for --kv fp8 and for an MXFP8 pack on any tile projection
-            // (mtp_weights_are_bf16); both keep the per-row kernels, so both are excluded from the first version.
-            if (draft_ && !(update_mtp_history_batched(r.tokens + at, p, n) ||
-                            update_mtp_history(r.tokens + at, p, n)))
-                return fail("mistral5: the drafter history failed");
+            if (draft_) {
+                // Select before dispatch. A failed tile may already have written history cells.
+                const bool batched = !kv_fp8_ && mtp_weights_are_bf16();
+                const bool ok = batched ? update_mtp_history_batched(r.tokens + at, p, n)
+                                        : update_mtp_history(r.tokens + at, p, n);
+                if (!ok) return fail("mistral5: the drafter history failed");
+            }
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
             at += n;
             if (r.progress) r.progress(at);
@@ -1792,11 +1792,8 @@ private:
     // The MTP layer's history row: only the attention K/V and indexer K caches are written.
     // Batched draft-history update (branches/halo-mistral/MTP-HISTORY.md): one pass over a tile of rows.
     // The tile calls the bf16 row kernels directly for d.linear, d.wk, d.wv and d.idx_wk - proj() and its
-    // tensor-core path are excluded, so the tile cannot round activations under HALO_MISTRAL_TC=1. MXFP8
-    // weight packs and the FP8 KV path are excluded in the first version: both return false before the
-    // tile, so those rows keep the per-row kernels. Tile size 8 rows.
-    // The tile reads the MTP projections as BF16 weights; MXFP8 packs go to the per-row kernels, which
-    // route them to mxfp8_proj (review 7842985008: packs and --kv fp8 are excluded from the first version).
+    // tensor-core path are excluded, so the tile cannot round activations under HALO_MISTRAL_TC=1.
+    // Prefill keeps FP8 KV and MXFP8 tile projections on the per-row path. Tile size: 8 rows.
     bool mtp_weights_are_bf16() {
         const std::vector<const uint16_t*> w = {m_->mtp.linear, m_->mtp.wk, m_->mtp.wv, m_->mtp.idx_wk};
         for (const uint16_t* p : w)
@@ -1808,8 +1805,6 @@ private:
         const Model& m = *m_;
         using namespace kernels;
         const MtpW& d = m.mtp;
-        if (kv_fp8_) return false;
-        if (!mtp_weights_are_bf16()) return false;
         constexpr int kTile = kMtpHistoryTile;  // the tile buffers are sized to it, and prefill_rows_ is at least 8
         const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
         if (tail_pending && !mtp_history_row(tokens[0], tail_, pos - 1)) return false;

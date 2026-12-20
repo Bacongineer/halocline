@@ -49,6 +49,7 @@ void note(double got, double want) {
 constexpr int kH = 3072;
 constexpr int kRows = 8;
 constexpr float kEps = 1e-5f;
+constexpr float kIdxEps = 1e-6f;
 
 void rmsnorm_case(std::mt19937& rng) {
     std::normal_distribution<float> nd(0.f, 1.f);
@@ -110,8 +111,9 @@ void layernorm_case(std::mt19937& rng) {
     ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "ln copy x");
     ck(cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice), "ln copy w");
     ck(cudaMemcpy(db, b.data(), b.size() * 2, cudaMemcpyHostToDevice), "ln copy b");
-    layernorm_rows(dx, dw, db, n, kRows, kEps, drows, nullptr);
-    for (int r = 0; r < kRows; ++r) layernorm_vec(dx + (size_t) r * n, dw, db, n, kEps, dper + (size_t) r * n, nullptr);
+    layernorm_rows(dx, dw, db, n, kRows, kIdxEps, drows, nullptr);
+    for (int r = 0; r < kRows; ++r)
+        layernorm_vec(dx + (size_t) r * n, dw, db, n, kIdxEps, dper + (size_t) r * n, nullptr);
     ck(cudaDeviceSynchronize(), "ln sync");
     std::vector<float> rows(x.size()), per(x.size());
     ck(cudaMemcpy(rows.data(), drows, x.size() * 4, cudaMemcpyDeviceToHost), "ln rows out");
@@ -128,7 +130,7 @@ void layernorm_case(std::mt19937& rng) {
             const double d = (double) x[(size_t) r * n + i] - mean;
             var += d * d;
         }
-        const double inv = 1.0 / std::sqrt(var / (double) n + (double) kEps);
+        const double inv = 1.0 / std::sqrt(var / (double) n + (double) kIdxEps);
         for (int i = 0; i < n; ++i)
             note((double) rows[(size_t) r * n + i],
                  ((double) x[(size_t) r * n + i] - mean) * inv * (double) halo::kernels::f32_from_bf16(w[(size_t) i]) +
@@ -219,6 +221,10 @@ void store_case(std::mt19937& rng) {
         ck(cudaMalloc(&dvcr, vc.size() * 2), "sk vcr");
         ck(cudaMemcpy(dk, k.data(), k.size() * 4, cudaMemcpyHostToDevice), "sk c k");
         ck(cudaMemcpy(dv, v.data(), v.size() * 4, cudaMemcpyHostToDevice), "sk c v");
+        ck(cudaMemcpy(dkc, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice), "sk seed kc");
+        ck(cudaMemcpy(dvc, vc.data(), vc.size() * 2, cudaMemcpyHostToDevice), "sk seed vc");
+        ck(cudaMemcpy(dkcr, kcr.data(), kcr.size() * 2, cudaMemcpyHostToDevice), "sk seed kcr");
+        ck(cudaMemcpy(dvcr, vcr.data(), vcr.size() * 2, cudaMemcpyHostToDevice), "sk seed vcr");
         store_sparse_kv_rows(dkc, dvc, 3, dk, dv, hd, kRows, nullptr);            // one tile at p0 = 3
         store_sparse_kv_rows(dkc, dvc, 3 + kRows, dk, dv, hd, 2, nullptr);       // continuation: two more rows
         for (int r = 0; r < kRows + 2; ++r) {
@@ -254,6 +260,8 @@ void store_case(std::mt19937& rng) {
         ck(cudaMalloc(&dkc, kc.size() * 2), "ik kc");
         ck(cudaMalloc(&dkcr, kc.size() * 2), "ik kcr");
         ck(cudaMemcpy(dk, k.data(), k.size() * 4, cudaMemcpyHostToDevice), "ik c k");
+        ck(cudaMemcpy(dkc, kc.data(), kc.size() * 2, cudaMemcpyHostToDevice), "ik seed kc");
+        ck(cudaMemcpy(dkcr, kcr.data(), kcr.size() * 2, cudaMemcpyHostToDevice), "ik seed kcr");
         store_indexer_k_rows(dkc, 2, dk, hd, kRows, nullptr);
         for (int r = 0; r < kRows; ++r) store_indexer_k(dkcr, 2 + r, dk + (size_t) r * hd, hd, nullptr);
         ck(cudaDeviceSynchronize(), "ik sync");
@@ -340,10 +348,10 @@ void microbench() {
         ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "mb ln c x");
         ck(cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice), "mb ln c w");
         ck(cudaMemcpy(db, b.data(), b.size() * 2, cudaMemcpyHostToDevice), "mb ln c b");
-        const double tile_us = time_us([&] { layernorm_rows(dx, dw, db, n, kRows, kEps, dout, nullptr); });
+        const double tile_us = time_us([&] { layernorm_rows(dx, dw, db, n, kRows, kIdxEps, dout, nullptr); });
         const double per_us = time_us([&] {
             for (int r = 0; r < kRows; ++r)
-                layernorm_vec(dx + (size_t) r * n, dw, db, n, kEps, dper + (size_t) r * n, nullptr);
+                layernorm_vec(dx + (size_t) r * n, dw, db, n, kIdxEps, dper + (size_t) r * n, nullptr);
         });
         report("layernorm_rows", tile_us, 2.0 * kRows * n * 4 + 2.0 * n * 2, per_us);
         cudaFree(dx); cudaFree(dw); cudaFree(db); cudaFree(dout); cudaFree(dper);
