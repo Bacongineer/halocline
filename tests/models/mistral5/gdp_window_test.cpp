@@ -8,6 +8,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -356,6 +357,79 @@ void compare_slot0(const SlotBufs& slots, const std::vector<float>& gdp0, const 
     expect_same_host(slots.conv, conv0, name);
 }
 
+void check_double(const Inputs& in, const PathBufs& got) {
+    using halo::kernels::f32_from_bf16;
+    using Vec = std::vector<double>;
+    auto report = [](const char* stage, const Vec& ref, const float* dev) {
+        const auto actual = download(dev, ref.size(), stage);
+        double absolute = 0, relative = 0;
+        for (size_t i = 0; i < ref.size(); ++i) {
+            const double err = std::abs(ref[i] - actual[i]);
+            check(std::isfinite(err), stage);
+            absolute = std::max(absolute, err);
+            relative = std::max(relative, err / std::max(std::abs(ref[i]), 1e-12));
+        }
+        std::printf("%s vs double: max abs %.9g max rel (floor 1e-12) %.9g\n", stage, absolute, relative);
+    };
+    auto conv = [&](const std::vector<float>& raw, const std::vector<uint16_t>& w, int offset, int channels) {
+        Vec result(raw.size());
+        for (int i = 0; i < channels; ++i) {
+            for (int t = 0; t < kMaxT; ++t) {
+                double sum = 0;
+                for (int j = 0; j < 4; ++j) {
+                    const int row = t + j - 3;
+                    const double x = row < 0 ? in.hist[offset + (row + 3) * channels + i] : raw[row * channels + i];
+                    sum += x * f32_from_bf16(w[4 * i + j]);
+                }
+                result[t * channels + i] = sum / (1 + std::exp(-sum));
+            }
+        }
+        return result;
+    };
+    Vec q = conv(in.qraw, in.qw, 0, kQCh);
+    Vec k = conv(in.kraw, in.kw, kQHist, kKCh);
+    const Vec v = conv(in.vraw, in.vw, kQHist + kKHist, kVCh);
+    report("conv q", q, got.qconv);
+    report("conv k", k, got.kconv);
+    report("conv v", v, got.vconv);
+    auto normalize = [](double* x, double scale) {
+        double sum = 1e-6;
+        for (int d = 0; d < kKdim; ++d) sum += x[d] * x[d];
+        for (int d = 0; d < kKdim; ++d) x[d] *= scale / std::sqrt(sum);
+    };
+    Vec state(in.state.begin(), in.state.end()), out(in.gate.size()), gated(out.size());
+    for (int r = 0; r < kMaxT * kHeads; ++r) {
+        const int h = r % kHeads;
+        normalize(q.data() + r * kKdim, 1 / std::sqrt(double(kKdim)));
+        for (int j = 0; j < kHouse; ++j) normalize(k.data() + (r * kHouse + j) * kKdim, 1);
+        const double dl = double(in.decay[r]) + f32_from_bf16(in.dt_bias[h]);
+        const double decay = std::exp(-std::exp(double(f32_from_bf16(in.a_log[h]))) * std::log1p(std::exp(dl)));
+        double sum = 0;
+        for (int i = 0; i < kVdim; ++i) {
+            double* s = state.data() + (h * kVdim + i) * kKdim;
+            for (int d = 0; d < kKdim; ++d) s[d] *= decay;
+            for (int j = 0; j < kHouse; ++j) {
+                const int b = r * kHouse + j;
+                const double* key = k.data() + b * kKdim;
+                double pred = 0;
+                for (int d = 0; d < kKdim; ++d) pred += s[d] * key[d];
+                const double delta = (v[b * kVdim + i] - pred) / (1 + std::exp(-double(in.beta[b])));
+                for (int d = 0; d < kKdim; ++d) s[d] += delta * key[d];
+            }
+            const int p = r * kVdim + i;
+            for (int d = 0; d < kKdim; ++d) out[p] += s[d] * q[r * kKdim + d];
+            const double z = in.gate[p];
+            gated[p] = out[p] * z / (1 + std::exp(-z));
+            sum += gated[p] * gated[p];
+        }
+        for (int i = 0; i < kVdim; ++i)
+            gated[r * kVdim + i] *= f32_from_bf16(in.onorm[h * kVdim + i]) / std::sqrt(sum / kVdim + kEps);
+    }
+    report("recurrence", out, got.gdp_out);
+    report("state", state, got.state);
+    report("gated norm", gated, got.gated);
+}
+
 void run_abort_checks(const char* exe) {
     struct Case {
         const char* flag;
@@ -607,6 +681,7 @@ int main(int argc, char** argv) {
         compare_run(ref_pb, win_pb, kMaxT, "one-layer T=4");
         compare_slots(ref_slots, win_slots, kMaxT, "one-layer T=4");
         compare_slot0(win_slots, win_gdp0, win_conv0, "one-layer T=4");
+        check_double(in, win_pb);
 
         // Window-width independence: T = 2 on the same prefix of the T = 4 run.
         SlotBufs t2_slots;
@@ -635,6 +710,46 @@ int main(int argc, char** argv) {
                            "T=2 live conv history matches T=4 slot 2 bitwise");
         compare_slots(win_slots, t2_slots, 2, "T=2 prefix");
         compare_slot0(t2_slots, t2_gdp0, t2_conv0, "T=2 prefix");
+
+        // Replay rows 1..3 at positions 0..2 from the old chain's post-row-0 state.
+        Inputs tail = in;
+        tail.hist = download(ref_slots.conv + ref_slots.conv_stride, kConvLayer, "history after row 0");
+        tail.state = download(ref_slots.gdp + ref_slots.gdp_stride, kGdpLayer, "state after row 0");
+        auto shift = [](std::vector<float>& x) { x.erase(x.begin(), x.begin() + x.size() / kMaxT); };
+        shift(tail.qraw);
+        shift(tail.kraw);
+        shift(tail.vraw);
+        shift(tail.beta);
+        shift(tail.decay);
+        shift(tail.gate);
+        DevInputs suffix;
+        suffix.alloc(tail);
+        PathBufs replay;
+        replay.alloc(tail);
+        SlotBufs saved;
+        saved.alloc(1);
+        saved.init({&tail});
+        run_window_chain(suffix, replay, saved, 0, 3);
+        check(cudaDeviceSynchronize() == cudaSuccess, "T=3 suffix sync");
+        PathBufs expected = ref_pb;
+        expected.qconv += kQCh;
+        expected.kconv += kKCh;
+        expected.vconv += kVCh;
+        expected.gdp_out += kOutStride;
+        expected.gated += kOutStride;
+        compare_run(expected, replay, 3, "T=3 suffix");
+        compare_slot0(saved, tail.state, tail.hist, "T=3 suffix");
+        for (int s = 1; s < 3; ++s) {
+            expect_same_device(saved.gdp + s * saved.gdp_stride, ref_slots.gdp + (s + 1) * ref_slots.gdp_stride,
+                               kGdpLayer, "T=3 shifted GDP slot");
+            expect_same_device(saved.conv + s * saved.conv_stride, ref_slots.conv + (s + 1) * ref_slots.conv_stride,
+                               kConvLayer, "T=3 shifted conv slot");
+        }
+        expect_poison_device(saved.gdp + 3 * saved.gdp_stride, kGdpLayer, "T=3 unused GDP slot");
+        expect_poison_device(saved.conv + 3 * saved.conv_stride, kConvLayer, "T=3 unused conv slot");
+        saved.free();
+        replay.free();
+        suffix.free();
 
         din.free();
         ref_slots.free();
