@@ -75,3 +75,14 @@ Steady-state numbers are the median of per-pair medians over tokens 64..256; cap
 
 Decision criteria per the design doc: reject if graph launches, or expert-cache capacity lost to graph memory,
 offset the savings. No speed claim.
+
+## Corrections (2026-12-20)
+
+Each D G G D group starts a fresh engine process for each run, not one per group.
+The example uses 350 W. The recorded run used 450 W (`run/summary.json`).
+Use a fresh output directory instead of `run/`.
+The runner now checks each launch against the initial measured limit, even without `--power-limit-w`.
+
+Arm 4 compares pooled medians, not isolated capture time.
+Arm 5 subtracts D’s memory increase since READY from G’s increase since READY.
+The repository contains the summary and table, not the engine or protocol logs.

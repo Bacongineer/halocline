@@ -510,7 +510,7 @@ def engine_session(run_id: str, tc: int, arm: str, args: argparse.Namespace, out
     env = make_env(tc)
     gpu_idle_check(run_id)
     mem_before = gpu_mem_used_mib()
-    power_before = gpu_power_text()
+    power_before, limit = check_power_limit(args.power_limit_w)
     eng = Engine(
         run_id,
         str(args.engine),
@@ -539,7 +539,7 @@ def engine_session(run_id: str, tc: int, arm: str, args: argparse.Namespace, out
             "mem_after_ready_mib": mem_ready,
             "power_text_before": power_before,
             "power_text_after_ready": power_ready,
-            "power_limit_w_live": parse_power_limit(power_before),
+            "power_limit_w_live": limit,
         }
         yield eng, meta
     finally:
@@ -926,6 +926,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         ptext, plimit = check_power_limit(a.power_limit_w)
+        a.power_limit_w = plimit
         summary["power_limit_text_initial"] = ptext
         summary["power_limit_w_live_initial"] = plimit
         reference: dict[int, list[int]] = {}

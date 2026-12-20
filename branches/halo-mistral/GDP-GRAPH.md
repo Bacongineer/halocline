@@ -61,3 +61,12 @@ The card run is recorded at commit `2c5d15e` (script run at `649b006`) in
 and reset and fresh-session streams match; steady-state ms/token is D 25.503 vs G 25.242 (tc0) and D 38.432 vs
 G 38.270 (tc1); capture cost is -1.736 ms (tc0) and -2.359 ms (tc1); graph memory is +4.0 MiB; capture lines are
 G 32 and D 0 every run. The mistral host suite passes 6/6 without a card. No speed claim.
+
+## Corrections (2026-12-20)
+
+`Session::init` allocates the captured buffers, not `ensure_capacity`. `disable_graphs()` clears the CUDA last-error slot.
+It cannot recover from kernel checks that abort the process.
+
+The implementation permits FP8 KV, but the recorded run used only BF16 KV.
+Greedy agreement does not prove identical recurrent state, convolution history or logits.
+The first-decode difference does not isolate capture time.
