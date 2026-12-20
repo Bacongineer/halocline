@@ -1,0 +1,59 @@
+fresh
+INFO logit_bias=262144 context=8192 spec=4 mtp_max=0 lookup=0 engine=0.5.2
+INFO eos_ids=2
+INFO text_prompt=1
+INFO quant=Mistral-5-Nano-95B-A7B-Preview gpus=0000:01:00.0 kv=bf16 gpu_weight_bytes=10154505222 host_weight_bytes=0 host_embedding_bytes=0 drafter=mtp media_max_tokens=3080 media_max_frames=0
+READY 8192 stop
+DONE 48 35 923.1 760.9 length 32 34 0 14087 15290 0 0 0.0 35 0
+T sha256 5deda48bc98c4a8ecf235a67be4c3b78ac956a659e2fa90c1d078aeba5ce2d3e
+halo mistral5: vision encoder ready: Pixtral 30 layers, 2048 hidden, BF16 mapped from the pack
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+switch
+INFO logit_bias=262144 context=8192 spec=4 mtp_max=0 lookup=0 engine=0.5.2
+INFO eos_ids=2
+INFO text_prompt=1
+INFO quant=Mistral-5-Nano-95B-A7B-Preview gpus=0000:01:00.0 kv=bf16 gpu_weight_bytes=10154505222 host_weight_bytes=0 host_embedding_bytes=0 drafter=mtp media_max_tokens=3080 media_max_frames=0
+READY 8192 stop
+ENC OK 36 6 6 1041
+DONE 30 71 4554.5 1424.3 stop 13 16 0 7600 9580 0 0 0.0 71 0
+T sha256 8b30a19ffdc549fa1e7182950d306f7fbcfea4d08260e840a058df704b152812
+final ids 35 12799 2
+DONE 48 35 703.1 858.0 length 22 22 0 12961 14250 0 0 0.0 35 0
+T sha256 5deda48bc98c4a8ecf235a67be4c3b78ac956a659e2fa90c1d078aeba5ce2d3e
+halo mistral5: vision encoder ready: Pixtral 30 layers, 2048 hidden, BF16 mapped from the pack
+halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+SVE1 sha256 fbe2e0ca080fb4caa894cf7ee6415d57621fb8e33cdb174d0367a07674436dca
+arm 0 capacity 8192 halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+T sha256 523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c
+RESET_ROWS_US 0 0 41.378 request_ms 10688.137462 DONE 16 98 9119.1 1568.9 length 5 15 0 6481 7820 0 0 0.0 98 0
+T sha256 bb1cab84ec6b4e0b4ef6519ecfc6c4c0bee59ab3e9c25ca8eca8832a59190375
+RESET_ROWS_US 114 112 64.251 request_ms 1441.437652 DONE 16 35 982.1 459.1 length 5 5 0 4254 4680 0 0 0.0 35 0
+T sha256 afe8a988efc24b1007b31f0e32f1d424bb3fc83a619f58b96e61d5921557566a
+RESET_ROWS_US 50 49 61.526 request_ms 799.415099 DONE 16 15 383.1 416.2 length 6 8 0 4719 5220 0 0 0.0 15 0
+T sha256 bb1cab84ec6b4e0b4ef6519ecfc6c4c0bee59ab3e9c25ca8eca8832a59190375
+RESET_ROWS_US 30 27 60.394 request_ms 605.231824 DONE 16 35 319.9 285.2 length 5 6 0 4671 4960 0 0 0.0 35 0
+T sha256 523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c
+RESET_ROWS_US 50 49 60.254 request_ms 1121.597112 DONE 16 98 810.2 311.3 length 5 8 0 5070 5520 0 0 0.0 98 0
+T sha256 bb1cab84ec6b4e0b4ef6519ecfc6c4c0bee59ab3e9c25ca8eca8832a59190375
+RESET_ROWS_US 113 112 60.775 request_ms 623.012677 DONE 16 35 312.1 310.9 length 5 7 0 4914 5240 0 0 0.0 35 0
+arm 1 capacity 32768 halo mistral5: expert cache: 121 slots per layer (3509 slots, 10.92 GiB)
+RESET_ROWS_US 0 0 42.049 request_ms 2128.383934 DONE 16 98 1602.0 526.2 length 5 11 0 5406 6680 0 0 0.0 98 0
+RESET_ROWS_US 114 112 60.985 request_ms 771.785882 DONE 16 35 449.2 322.4 length 5 6 0 4500 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 60.685 request_ms 563.802912 DONE 16 15 205.4 358.2 length 9 11 0 5496 6080 0 0 0.0 15 0
+RESET_ROWS_US 33 31 61.026 request_ms 616.305563 DONE 16 35 334.9 281.2 length 5 6 0 4670 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 62.940 request_ms 1158.702155 DONE 16 98 836.6 321.9 length 5 8 0 5046 5520 0 0 0.0 98 0
+RESET_ROWS_US 113 112 62.599 request_ms 620.040169 DONE 16 35 325.8 294.1 length 5 7 0 4913 5240 0 0 0.0 35 0
+arm 2 capacity 32768 halo mistral5: expert cache: 121 slots per layer (3509 slots, 10.92 GiB)
+RESET_ROWS_US 0 0 41.409 request_ms 2120.605454 DONE 16 98 1597.0 523.4 length 5 11 0 5406 6680 0 0 0.0 98 0
+RESET_ROWS_US 114 112 62.338 request_ms 768.906651 DONE 16 35 447.3 321.4 length 5 6 0 4500 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 60.604 request_ms 545.856279 DONE 16 15 204.3 341.4 length 9 11 0 5496 6080 0 0 0.0 15 0
+RESET_ROWS_US 33 31 62.187 request_ms 614.863390 DONE 16 35 334.0 280.7 length 5 6 0 4670 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 62.649 request_ms 1156.330417 DONE 16 98 835.1 321.1 length 5 8 0 5046 5520 0 0 0.0 98 0
+RESET_ROWS_US 113 112 63.350 request_ms 618.419587 DONE 16 35 324.7 293.5 length 5 7 0 4913 5240 0 0 0.0 35 0
+arm 3 capacity 8192 halo mistral5: expert cache: 124 slots per layer (3596 slots, 11.19 GiB)
+RESET_ROWS_US 0 0 40.247 request_ms 2124.263246 DONE 16 98 1594.0 530.0 length 5 12 0 5685 6970 0 0 0.0 98 0
+RESET_ROWS_US 114 112 62.939 request_ms 765.172381 DONE 16 35 444.7 320.3 length 5 6 0 4506 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 62.578 request_ms 540.875630 DONE 16 15 201.9 338.8 length 9 11 0 5511 6080 0 0 0.0 15 0
+RESET_ROWS_US 33 31 62.378 request_ms 607.990282 DONE 16 35 329.0 278.8 length 5 6 0 4681 4960 0 0 0.0 35 0
+RESET_ROWS_US 50 49 62.488 request_ms 1142.884921 DONE 16 98 826.5 316.3 length 5 8 0 5073 5520 0 0 0.0 98 0
+RESET_ROWS_US 113 112 62.789 request_ms 612.476800 DONE 16 35 320.5 291.9 length 5 7 0 4921 5240 0 0 0.0 35 0
