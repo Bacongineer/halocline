@@ -1,6 +1,7 @@
 // tests/models/mistral5/expert_slot_cache_test.cpp - the cross-chunk scratch slot policy
 // (branches/halo-mistral/LAYERWISE-PREFILL.md). Host-only.
 #include "models/mistral5/expert_slot_cache.hpp"
+#include "models/mistral5/expert_group.hpp"
 
 #include <cstdio>
 
@@ -54,14 +55,62 @@ void remap_after_eviction() {
     check(b3.evicted == 1, "the full cache evicts through the same rule");
 }
 
-// Ties in the use stamp keep the lower slot, so the sequence is deterministic.
-void tie_keeps_lower_slot() {
+void fills_lower_slot_first() {
     ExpertSlotCache cache(3, 2);
     const int s0 = cache.bind(0).slot;
     const int s1 = cache.bind(1).slot;
     check(s0 < s1, "fills lower slots first");
     const ExpertSlotCache::Bind b = cache.bind(2);
-    check(b.evicted == 0 && b.slot == s0, "equal stamps evict the lower slot");
+    check(b.evicted == 0 && b.slot == s0, "first fill has the oldest stamp");
+}
+
+// Equal heat selects the lowest ids. Alternate two disjoint top-ten rows for the larger cases.
+void grouped_step(int rows, int experts, int limit, int slots, int expected_chunks, int expected_control) {
+    std::vector<int32_t> ids;
+    const int topk = std::min(10, experts);
+    const int hot = experts - topk + (experts == topk ? 1 : 0);
+    for (int row = 0; row < rows; ++row)
+        for (int e = topk - 1; e >= 0; --e) ids.push_back((row % (experts / topk)) * topk + e);
+    const auto plan = build_expert_group_plan(ids.data(), rows, topk, experts);
+    std::vector<uint64_t> heat(experts, 0);
+    std::vector<uint8_t> cached(experts, 0);
+    add_expert_group_heat(plan, heat.data(), experts);
+    const auto resident = select_resident_experts(plan, cached.data(), heat.data(), experts, hot);
+    for (int e = 0; e < experts; ++e)
+        check(resident[e] == (e < hot), "expected resident membership");
+    const auto ordered = reorder_expert_group_plan_for_cache(plan, resident.data(), heat.data(), experts);
+    const auto chunks = chunk_expert_group_plan(ordered, resident.data(), experts, limit, slots);
+    check(static_cast<int>(chunks.size()) == expected_chunks, "planner produced the expected boundaries");
+    ExpertSlotCache cache(experts, slots);
+    int uploads = 0, control = 0, rebinds = 0;
+    for (const auto& chunk : chunks) {
+        std::vector<int> assigned(experts, -1);
+        for (int i = chunk.start; i < chunk.start + chunk.count; ++i) {
+            const auto& use = ordered.uses[i];
+            const int e = use.expert;
+            check(ids[use.row * topk + use.sel] == e, "use retains the original selection");
+            if (resident[e]) continue;
+            if (assigned[e] < 0) ++control;
+            int slot = cache.find(e);
+            if (slot < 0) {
+                const auto binding = cache.bind(e);
+                slot = binding.slot;
+                ++uploads;
+                if (binding.evicted >= 0) ++rebinds;
+            }
+            check(assigned[e] < 0 || assigned[e] == slot, "all consumers use the same slot");
+            assigned[e] = slot;
+        }
+        for (int e = 0; e < experts; ++e) {
+            if (assigned[e] >= 0) check(cache.expert(assigned[e]) == e, "slot survives until kernel launch");
+        }
+    }
+    check(control == expected_control, "per-chunk distinct scratch expert count");
+    check(uploads == experts - hot, "only one upload per nonresident expert in the step");
+    check(rebinds == std::max(0, experts - hot - slots), "first fills are not rebinds");
+    check(cache.find(0) == -1, "resident bypasses scratch");
+    ExpertSlotCache next(experts, slots);
+    check(cache.find(experts - 1) >= 0 && next.find(experts - 1) == -1, "no reuse across steps");
 }
 
 }  // namespace
@@ -70,7 +119,13 @@ int main() {
     hit_keeps_slot();
     evicts_oldest_stamp();
     remap_after_eviction();
-    tie_keeps_lower_slot();
+    fills_lower_slot_first();
+    grouped_step(5, 5, 4, 2, 7, 8);
+    grouped_step(5, 5, 25, 2, 2, 4);
+    grouped_step(1024, 20, 2048, 32, 5, 10);
+    grouped_step(1026, 20, 2048, 32, 6, 13);
+    check(!use_grouped_moe(0, 1) && !use_grouped_moe(0, 5), "cache-off bypasses grouping");
+    check(!use_grouped_moe(1, 1) && use_grouped_moe(1, 2), "one row bypasses grouping");
     if (failures != 0) {
         std::printf("expert_slot_cache_test: %d failures\n", failures);
         return 1;

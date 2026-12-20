@@ -1,51 +1,41 @@
 # Cross-chunk scratch reuse versus the per-chunk baseline
 
-Protocol for branches/halo-mistral/LAYERWISE-PREFILL.md. The 2026-12-19 screening runs below are recorded; the four-configuration protocol has not run yet: the base binary lacks counters, and the full comparison still needs the instrumented control build on the engineered prompts.
+The targeted comparison remains open. The generic prompts below do not show a consistent reduction in uploads.
+See [scratch reuse](../../../LAYERWISE-PREFILL.md) for the scope of one grouped step.
 
-Card: NVIDIA GeForce RTX 4090, 24564 MiB. Power limit before each measured arm: `nvidia-smi -q -d POWER | grep -E 'Power Limit|Draw'`
-and `nvidia-smi -pl <W>` to restore the standing limit; record the limit value in every result row.
+## Protocol
 
-## Arms and order
+Use the same source and instrumentation for both arms. For control A, construct `ExpertSlotCache` inside the chunk loop instead of before it.
+For reuse B, keep the cache for one `run_grouped_moe` call. Enable `--diag-mistral-timing` on both arms.
+The uninstrumented base cannot serve as the counter control.
 
-ABBA order per pair (control C: the base head without the slot cache, so scratch slots restart per chunk;
-reuse R: the current head with the persistent slot cache), one fresh session per pair, three pairs per
-configuration. Expert placement is pinned (`--expert-profile` fixed) so the arms see identical routing. The
-control build is the base head without the slot cache; the reuse build is the current head.
+Run three cold ABBA sequences per configuration on the RTX 4090. Start a fresh session for each arm.
+Record the command, source, control patch, binary and pack hashes, load and power limit for each arm.
+Keep power and input tokens fixed. Save the actual slot counts, resident sets, ordered uses and chunk boundaries for each layer and step.
+Free memory affects capacity and heat affects placement. A fixed `--expert-profile` alone does not establish identical placement.
 
-Configurations, each exercising a different cross-chunk expert pattern:
+1. Split one nonresident group across a boundary. Expect one fewer upload for that split.
+2. Split different nonresident groups at successive boundaries. Only one group can span any given boundary.
+3. Use disjoint chunks. Expect equal upload counts.
+4. Disable the cache and use single rows. Check direct dispatch explicitly. The engine omits the scratch line at zero uploads.
 
-1. Repeated experts across the boundary: a prompt engineered (by router trace) so one scratch expert is used
-   by consecutive chunks. This is the reuse target; the upload counter must fall.
-2. Boundary-straddling sets: a prompt whose consecutive chunks share several scratch experts. The reuse win
-   and the rebind upload traffic both grow here.
-3. Disjoint sets: consecutive chunks route to different scratch experts. Reuse must change nothing; the
-   upload count must match the control's per-chunk uploads.
-4. Cache-off single rows: the change must not alter the direct stage path.
+Stop on any mismatch in placement, routing, logits, state or greedy continuation. Compare only successful sessions because counters advance before copy success.
+Count distinct nonresident experts per chunk for A and per step for B. Multiply by `kBlobBytes` before rounding to MiB.
+Check the totals against `halo mistral5: scratch reuse:` at teardown. Rebinds count replacements within uploads, not additional transfers.
+Expect zero rebinds for A. For B, sum `max(0, distinct nonresidents - kGroupScratchBlobs)` over steps.
 
-## Measured per row
+Record time to first token, prefill and steady decode rates, milliseconds per window and passes per second.
+Reject the change if the split cases lack savings, disjoint traffic changes or timing regresses.
 
-1. Greedy token equality against the control build, same prompt, same placement. Any divergence stops the
-   evaluation.
-2. The teardown counters (`--diag-mistral-timing`): "halo mistral5: scratch reuse: uploads=... bytes=... rebinds=..." (a `halo::log::info` line)
-   per session, against the per-chunk upload count of the control build. Uploads, not routing selections, per
-   the design doc.
-3. Rebind traffic: the reuse build prints the rebind count; the plain path has no event wait, so the rebind
-   cost shows as extra upload bytes on the compute stream. Record the chunk-loop upload issue time if a
-   separate figure is wanted.
-4. End to end: time to first token (prompt) and steady-state generation tokens/s, per arm.
+## Historical timing screen
 
-## Results
+The RTX 4090 ran at 450 W. [A1n](A1n.json), [A2n](A2n.json), [B1](B1.json) and [B2](B2.json) all report commit `4275fc5001`.
+Only B includes the diagnostic flag. The files support the timing columns, not the scratch counters or binary identities.
+The original report labels REF as `f9c74ba` (`buildbase135`, `02eaa56b`) and NEW as `cda0ba01` (`build135`, `d1e9f256`).
+Treat those labels and the scratch column as reported values only.
 
-| Arm | config | power limit (W) | greedy equal | uploads C/R | upload bytes C/R (MiB) | rebinds R | TTFT C/R | tok/s C/R |
-|---|---|---|---|---|---|---|---|---|
-| not run | protocol pending; see the screening sections below | | | | | | | |
-
-Decision criteria per the design doc: adopt where the upload-byte drop survives the counter audit with equal
-greedy output and no TTFT regression; reject where the rebind cost erases the saved bytes.
-
-## 2026-12-19 multi-block screening run
-
-Host RTX 4090 450 W. REF = base `f9c74ba` (`buildbase135`, sha 02eaa56b), NEW = head `cda0ba01` (`build135`, sha d1e9f256). `halocline-bench -p 8192 -t conv --seed 7 -r 1 -o json --no-windows -- --spec 0 --expert-cache 500 --diag-mistral-timing` (the base binary predates `--diag-mistral-timing`, so its control rows ran without the flag; the flag only gates teardown printing). Prompt 8353 tokens over 5 prefill blocks (2048 rows each). Logs under `/tmp/card8/135/`; JSON rows beside this file (`B1/B2/A1n/A2n.json`).
+Reported NEW command: `halocline-bench -p 8192 -t conv --seed 7 -r 1 -o json --no-windows -- --spec 0 --expert-cache 500 --diag-mistral-timing`.
+REF omitted the diagnostic flag. Do not use these B rows for the instrumented control comparison.
 
 | Run | Arm | decode tok/s | decode_ms | prefill engine tok/s | prompt ms | scratch reuse |
 |---|---|---:|---:|---:|---:|---|
@@ -54,11 +44,11 @@ Host RTX 4090 450 W. REF = base `f9c74ba` (`buildbase135`, sha 02eaa56b), NEW = 
 | A1n | REF | 52.3074 | 22941.3 | 118.762 | 70333.7 | no counters on base |
 | A2n | REF | 52.3072 | 22941.4 | 119.065 | 70154.9 | no counters on base |
 
-Decode means 52.30 vs 52.31 tok/s (spreads <0.1%); prefill means 117.63 vs 118.91 (-1.08%, inside NEW spread); prompt ms +1.1%. NEW logs print `scratch reuse: uploads=... bytes=... rebinds=...`; uploads include first fills (about 3700) plus rebinds, and rebinds > 0 shows the slot cache spans multiple chunks inside grouped steps. The base binary has no counters, so the four-configuration upload-byte comparison in the protocol above still needs instrumentation on the control side or a separate counter build; this row is a screening measurement only.
+## Historical instrumented comparison
 
-## 2026-12-19 control versus reuse screening (build135ctl vs build135)
-
-Host RTX 4090 450 W. Control = `build135ctl` (sha 8277c2b0, reuse off, instrumented), reuse = head `cda0ba01` (`build135`, sha d1e9f256). `halocline-bench -p 8192 --seed 7 -r 1 -o json --no-windows -- --spec 0 --expert-cache 500 --diag-mistral-timing`; A B B A per fixture. The multi-block prompt has 8353 tokens over 5 prefill blocks.
+The [struct and prose report](https://github.com/T-Crypt/halocline/pull/135#issuecomment-7876137796) compares `build135ctl` (`8277c2b0`) with `build135` (`d1e9f256`).
+It reports ABBA at 450 W with `-p 8192 --spec 0 --expert-cache 500 --diag-mistral-timing` on the RTX 4090.
+The table transcribes the report. This directory lacks raw counter logs for that comparison.
 
 | Fixture | Arm | uploads | upload bytes (MiB) | rebinds | prefill engine tok/s | decode tok/s |
 |---|---|---:|---:|---:|---:|---:|
@@ -67,6 +57,10 @@ Host RTX 4090 450 W. Control = `build135ctl` (sha 8277c2b0, reuse off, instrumen
 | prose | control | 16554 / 16827 | 52765.9 / 53636.1 | 0 / 0 | 117.81 | fixture stops at 3 tokens |
 | prose | reuse | 16807 / 16667 | 53572.3 / 53126.1 | 13121 / 13060 | 118.34 | fixture stops at 3 tokens |
 
-conv (earlier, control `build135ctl` against reuse `build135`): mixed, B1 above both controls and B2 below both; the reuse rows are in the first table above. On struct, reuse mean uploads are -1.63% but the two control runs differ by 423 uploads / 1348.4 MiB, larger than the arm difference; prefill means 117.11 vs 118.39 (+1.09%). On prose, reuse uploads are +0.28% and prefill means 117.81 vs 118.34 (+0.45%).
+The [separate conv report](https://github.com/T-Crypt/halocline/pull/135#issuecomment-7874961575) at 450 W gives these uploads:
 
-Across struct, prose and conv the reuse build shows no consistent reduction in uploads or bytes on generic prompts; it adds about 13k rebinds per run (12,795 to 13,427 in these rows). This matches eviction between generic chunks rather than the repeated-expert configuration the protocol targets; the upload-byte benefit is not demonstrated on these runs and the feature remains a maintainer decision. The base binary (`buildbase135`) predates `--diag-mistral-timing` and has no counters, so the protocol's four-configuration full comparison still needs the instrumented control build on those configurations.
+- Control: 16,973 and 16,946.
+- Reuse: 17,027 and 16,708.
+
+The reuse runs bracket both controls. The struct control spread exceeds the difference between arm means. Prose stops too early to measure steady decode.
+Without matched traces and placement, the counters do not explain the differences. They do not establish an eviction penalty.
