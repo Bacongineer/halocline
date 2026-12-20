@@ -1,0 +1,6 @@
+{
+  "version": 2,
+  "models": [{ "model": "Mistral-5-Nano-MXFP4-mtp.halo", "max-context": 8192 }],
+  "engine": { "spec": 0, "kv": "bf16" },
+  "server": { "host": "127.0.0.1", "port": 8100, "no-grammar": true }
+}
