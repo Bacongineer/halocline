@@ -97,7 +97,21 @@ engine error exits non-zero and names the reason.
 
 ## Results
 
-Pending; this table is filled by `run_long_runs.py` from `summary.json`.
+The table records the earlier builds named above. It does not qualify the current engine or the individual split PRs.
+The [protocol excerpts](traces.txt) retain selected `INFO` fields, cumulative `PP` offsets in `ENDS` and every `P`, `T` and `DONE` line.
+`--spec 0` produces `spec=1` with no drafting or lookup. See `normalize_speculation_options` in `src/models/qwen4exp/cli/options.cpp`.
+
+Run `python3 -B -m unittest -v test_comparison` in this directory to replay the comparisons without a GPU.
+The comparator rejects incomplete rows and nonfinite log probabilities. Identical corruption in both arms cannot substitute for complete results.
+The reported maximum compares selected tokens and alternatives where the ordered IDs match. Different alternative IDs also fail the comparison.
+
+Both `long64k` and `kv_stream` had identical chunk boundaries across builds, not just equal counts.
+Both had 2323 GPU slots. Host arenas differed: 44365 versus 44929 MiB for `long64k` and 41342 versus 43055 MiB for `kv_stream`.
+Both comparisons failed. The `cpu_spill` pair matched with 146 GPU slots and no resident arena.
+
+Automatic sizing used six chunks on the reference and five on the candidate.
+Each build repeated its own probability rows exactly despite changes in host capacity. The builds did not match each other.
+These results do not isolate the cause of the differences. They do not support a speed claim.
 
 <!-- results:start -->
 | Scenario | Run | Arm | Status | PP chunks | Prompt tokens | Prompt ms | Prefill tok/s | TTFT s | Note |

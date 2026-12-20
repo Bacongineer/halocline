@@ -26,6 +26,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -187,6 +188,9 @@ def info_int(info: dict, key: str, default=None):
 
 def parse_done(line: str) -> dict:
     f = line.split()
+    if len(f) != 16 or f[0] != "DONE":
+        return {"error": "invalid DONE row"}
+
     def gi(i, default=None):
         try:
             return int(f[i])
@@ -210,17 +214,14 @@ def parse_done(line: str) -> dict:
 
 def parse_p_line(line: str) -> dict:
     parts = line.split()
-    pick_id = int(parts[1]) if len(parts) > 1 else None
-    pick_lp = float(parts[2]) if len(parts) > 2 else None
-    alts = []
-    for item in parts[3:]:
-        if ":" not in item:
-            continue
-        a, b = item.split(":", 1)
-        try:
-            alts.append([int(a), float(b)])
-        except ValueError:
-            pass
+    try:
+        tag, pick, lp, *items = parts
+        pick_id, pick_lp = int(pick), float(lp)
+        alts = [[int(a), float(b)] for a, b in (item.split(":") for item in items)]
+        if tag != "P" or not math.isfinite(pick_lp) or not all(math.isfinite(b) for _, b in alts):
+            raise ValueError("invalid log probability")
+    except ValueError:
+        return {"error": "invalid P row", "raw": line.strip()}
     return {"pick": pick_id, "lp": pick_lp, "alts": alts, "raw": line.strip()}
 
 
@@ -485,6 +486,29 @@ def run_engine(bin_path: Path, flags: list[str], prompt_ids: list[int], max_new:
             pass
 
 
+def trace_error(run: dict) -> str | None:
+    req = run.get("request", {})
+    done = req.get("done") or {}
+    tokens, rows = req.get("tokens", []), req.get("logprobs_rows", [])
+    if run.get("exit_code") != 0:
+        return "expected a clean engine exit"
+    if (done.get("finish") != "length" or done.get("reused") != 0 or req.get("reused", 0) != 0
+            or done.get("drafts_accepted") != 0 or done.get("drafts_offered") != 0
+            or done.get("read_n") != done.get("prompt_tokens")
+            or any(v is None or v < 0 or not math.isfinite(v) for k, v in done.items() if k != "finish")):
+        return "invalid DONE for a fresh greedy request without drafting"
+    if not tokens or not (len(rows) == len(tokens) == done.get("generated") == req.get("max_new")):
+        return "incomplete P, T or DONE counts"
+    width = req.get("logprobs", 0)
+    for i, (token, row) in enumerate(zip(tokens, rows)):
+        alts = row.get("alts", [])
+        if (row.get("pick") != token or not alts or len(alts) != width or len({a for a, _ in alts}) != width
+                or alts[0] != [token, row["lp"]] or not math.isfinite(row["lp"])
+                or not all(a >= 0 and math.isfinite(b) and b <= 0 for a, b in alts)):
+            return f"invalid P row at step {i}"
+    return None
+
+
 def comparison(ref: dict | None, new: dict | None, lp_tol: float) -> dict:
     out = {"ref_run": ref.get("run") if ref else None, "new_run": new.get("run") if new else None,
            "ref_status": ref.get("status") if ref else None,
@@ -496,7 +520,12 @@ def comparison(ref: dict | None, new: dict | None, lp_tol: float) -> dict:
     if ref.get("status") != "ok" or new.get("status") != "ok":
         out["reason"] = "ref=%s new=%s" % (ref.get("status"), new.get("status"))
         return out
-    rq, nq = ref.get("request", {}), new.get("request", {})
+    for arm in (ref, new):
+        error = trace_error(arm)
+        if error:
+            out["reason"] = error
+            return out
+    rq, nq = ref["request"], new["request"]
     rt, nt = rq.get("tokens", []), nq.get("tokens", [])
     rp, np_ = rq.get("logprobs_rows", []), nq.get("logprobs_rows", [])
     tokens_equal = rt == nt
@@ -553,15 +582,11 @@ def run_checks(scenario: str, run: dict, prompt_len: int) -> list[str]:
     done = req.get("done") or {}
     if done.get("prompt_tokens") != prompt_len:
         fails.append("prompt tokens %s != expected %d" % (done.get("prompt_tokens"), prompt_len))
-    if done.get("reused") not in (0, None):
-        fails.append("reused %s tokens on a fresh process" % done.get("reused"))
+    error = trace_error(run)
+    if error:
+        fails.append(error)
     if req.get("pp_chunks", 0) < 2:
         fails.append("only %d PP chunk lines for a multi-chunk long prompt" % req.get("pp_chunks", 0))
-    if len(req.get("tokens", [])) != req.get("max_new"):
-        fails.append("generated %d tokens, asked %d" % (len(req.get("tokens", [])), req.get("max_new")))
-    if len(req.get("logprobs_rows", [])) != len(req.get("tokens", [])):
-        fails.append("logprob rows %d != tokens %d" % (len(req.get("logprobs_rows", [])),
-                                                        len(req.get("tokens", []))))
     errors = run.get("log", {}).get("errors", [])
     if errors:
         fails.append("engine log has errors: %s" % errors[-1][:160])
@@ -814,6 +839,8 @@ def main(argv=None) -> int:
     ap.add_argument("--validate-cpu", action="store_true")
     ap.add_argument("--allow-any-binary", action="store_true")
     args = ap.parse_args(argv)
+    if args.logprobs < 1 or args.max_new < 1 or not math.isfinite(args.lp_tol) or args.lp_tol < 0:
+        ap.error("Use positive token and logprob counts and a finite nonnegative tolerance.")
     if args.validate_cpu:
         return validate_cpu(args)
     prompt_ids, prompt_meta = build_prompt(args.prompt_copies)
@@ -923,17 +950,12 @@ def main(argv=None) -> int:
                 "REF1_vs_REF2": comparison(ref1, ref2, args.lp_tol),
                 "NEW1_vs_NEW2": comparison(new1, new2, args.lp_tol),
             }
-            ok_pairs = all(p.get("status_ok", True) for p in pairs.values())
             # Keep refusals reported as such; do not fail ABBA timing comparison on a refused arm.
             for name, p in pairs.items():
                 if p.get("ref_status") not in (None, "ok") or p.get("new_status") not in (None, "ok"):
                     p["ok"] = None if p["ref_status"] == p["new_status"] else False
             summary["comparisons"][scn["name"]] = {"pairs": pairs}
             summary["abba"] = timing_summary(scn_runs)
-            for r in scn_runs:
-                if r.get("status") == "ok":
-                    if r["run"].endswith(("REF1", "REF2")) or r["run"].endswith(("NEW1", "NEW2")):
-                        pass
             # ABBA gate requires all four runs ok and the same-build repetitions equal
             if not all(r.get("status") == "ok" for r in scn_runs):
                 ok_all = False
