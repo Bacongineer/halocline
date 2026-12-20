@@ -19,6 +19,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -51,8 +52,9 @@ bool open_table(halo::kernels::PleTable& table, std::string& err) {
     namespace k = halo::kernels;
     std::vector<uint8_t> bytes;
     auto put = [&](auto v) {
-        const auto* p = reinterpret_cast<const uint8_t*>(&v);
-        bytes.insert(bytes.end(), p, p + sizeof(v));
+        const auto offset = bytes.size();
+        bytes.resize(offset + sizeof(v));
+        std::memcpy(bytes.data() + offset, &v, sizeof(v));
     };
     put(uint32_t{0x46554747}); put(uint32_t{3}); put(uint64_t{1}); put(uint64_t{0});
     const std::string name = "per_layer_token_embd.weight";
@@ -61,15 +63,20 @@ bool open_table(halo::kernels::PleTable& table, std::string& err) {
     put(uint32_t{2}); put(uint64_t{k::PLE_HEAD_DIM}); put(uint64_t{1});
     put(uint32_t{30}); put(uint64_t{0});   // BF16, offset zero in the data section
     bytes.resize((bytes.size() + 31) / 32 * 32 + k::PLE_HEAD_DIM * sizeof(uint16_t));
-    const auto path = halo::platform::temp_dir() + "/prefill-ple-" + std::to_string(halo::platform::process_id());
-    auto* file = std::fopen(path.c_str(), "wbx");
-    if (!file) { err = "cannot create PLE fixture"; return false; }
-    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
-    const bool saved = std::fclose(file) == 0 && written == bytes.size();
+    // Reserve a fresh directory in the test working directory before opening the owner-only file.
+    const auto dir = "prefill-ple-" + std::to_string(halo::platform::process_id());
+    if (!std::filesystem::create_directory(dir)) { err = "PLE fixture directory exists"; return false; }
+    const auto path = dir + "/table.gguf";
+    const int fd = halo::platform::open_write_utf8(path);
+    const bool saved = fd >= 0 && halo::platform::pwrite_all(fd, bytes.data(), bytes.size(), 0);
+    if (fd >= 0) halo::platform::close_fd(fd);
     k::PleIoOptions io;
     io.mode = k::PleIo::Mmap;
     const bool opened = saved && table.open(path, err, io);
-    if (!halo::platform::remove_file(path)) { err = "cannot remove PLE fixture"; return false; }
+    if ((fd >= 0 && !halo::platform::remove_file(path)) || !std::filesystem::remove(dir)) {
+        err = "cannot remove PLE fixture";
+        return false;
+    }
     if (!saved) { err = "cannot write PLE fixture"; return false; }
     if (!opened) return false;
     if (table.rows() != 1 || table.head_dim() != k::PLE_HEAD_DIM || std::strcmp(table.format(), "BF16") != 0) {

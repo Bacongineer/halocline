@@ -15,6 +15,6 @@ The last column isolates the two mixed images. Each old reservation included a 2
 
 ## Reproduce
 
-Use two clean copies at the source revisions in [run-record.txt](run-record.txt). Apply only this commit's changes to `CMakeLists.txt` and `tests/models/qwen4exp/prefill/prefill_layout_test.cpp` to both. Keep the base production code unchanged. The test files differ at the original sweep's source-capacity assertion. Check the input hashes in the record.
+Use two clean copies at the source revisions in [run-record.txt](run-record.txt). Apply the cumulative diff from `f334bfd71d` to this revision to both copies. Include only `CMakeLists.txt` and `tests/models/qwen4exp/prefill/prefill_layout_test.cpp`. Keep the base production code unchanged. The test files differ at the original sweep's source-capacity assertion. Check the input hashes in the record.
 
 Use the same sm_89 device under an exclusive lease. From each source root run `bash /path/to/steps.sh base` or `bash /path/to/steps.sh candidate` with this directory's [script](steps.sh). The script checks the expected CTest exit and the [state rows](check.py). The base failure is intentional. The candidate must pass without skips. The script does not change services.

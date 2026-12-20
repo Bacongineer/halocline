@@ -37,7 +37,7 @@ test 197
 197: PLE kv=1 T=63 src=1 incomplete needed=386060544 used=377671936 cap=377671936 fits=1
 197: PLE kv=1 T=63 src=1 ready needed=386060544 used=377671936 cap=377671936 fits=1
 197: layout nvfp4: 448 cases, 0 failed, least headroom 0 B
-1/4 Test #197: prefill_layout_nvfp4 .............   Passed    0.28 sec
+1/4 Test #197: prefill_layout_nvfp4 .............   Passed    0.25 sec
 test 198
     Start 198: prefill_layout_mixed
 
@@ -69,7 +69,7 @@ test 198
 198: PLE kv=1 T=63 src=1 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
 198: PLE kv=1 T=63 src=1 ready needed=401411840 used=393023232 cap=393023232 fits=1
 198: layout mixed: 448 cases, 0 failed, least headroom 0 B
-2/4 Test #198: prefill_layout_mixed .............   Passed    0.29 sec
+2/4 Test #198: prefill_layout_mixed .............   Passed    0.25 sec
 test 199
     Start 199: prefill_layout_kquant
 
@@ -101,7 +101,7 @@ test 199
 199: PLE kv=1 T=63 src=1 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
 199: PLE kv=1 T=63 src=1 ready needed=401411840 used=393023232 cap=393023232 fits=1
 199: layout kquant: 448 cases, 0 failed, least headroom 0 B
-3/4 Test #199: prefill_layout_kquant ............   Passed    0.27 sec
+3/4 Test #199: prefill_layout_kquant ............   Passed    0.26 sec
 test 200
     Start 200: prefill_layout_q2
 
@@ -133,7 +133,7 @@ test 200
 200: PLE kv=1 T=63 src=1 incomplete needed=247795200 used=239406592 cap=239406592 fits=1
 200: PLE kv=1 T=63 src=1 ready needed=247795200 used=239406592 cap=239406592 fits=1
 200: layout q2: 448 cases, 0 failed, least headroom 0 B
-4/4 Test #200: prefill_layout_q2 ................   Passed    0.27 sec
+4/4 Test #200: prefill_layout_q2 ................   Passed    0.24 sec
 
 The following tests passed:
 	prefill_layout_nvfp4
@@ -144,6 +144,6 @@ The following tests passed:
 100% tests passed out of 4
 
 Label Time Summary:
-gpu    =   1.10 sec*proc (4 tests)
+gpu    =   0.99 sec*proc (4 tests)
 
-Total Test time (real) =   1.11 sec
+Total Test time (real) =   1.00 sec

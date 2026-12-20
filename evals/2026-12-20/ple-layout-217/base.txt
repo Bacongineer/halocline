@@ -44,7 +44,7 @@ test 197
 197: PLE kv=1 T=63 src=1 incomplete needed=386706176 used=378317568 cap=378317568 fits=1
 197: PLE kv=1 T=63 src=1 ready needed=387392768 used=379004160 cap=379004160 fits=1
 197: FAIL ready PLE changed workspace kv=1 T=63 src=1
-1/4 Test #197: prefill_layout_nvfp4 .............***Failed    0.31 sec
+1/4 Test #197: prefill_layout_nvfp4 .............***Failed    0.29 sec
 test 198
     Start 198: prefill_layout_mixed
 
@@ -83,7 +83,7 @@ test 198
 198: PLE kv=1 T=63 src=1 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
 198: PLE kv=1 T=63 src=1 ready needed=402744064 used=394355456 cap=394355456 fits=1
 198: FAIL ready PLE changed workspace kv=1 T=63 src=1
-2/4 Test #198: prefill_layout_mixed .............***Failed    0.29 sec
+2/4 Test #198: prefill_layout_mixed .............***Failed    0.26 sec
 test 199
     Start 199: prefill_layout_kquant
 
@@ -122,7 +122,7 @@ test 199
 199: PLE kv=1 T=63 src=1 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
 199: PLE kv=1 T=63 src=1 ready needed=402744064 used=394355456 cap=394355456 fits=1
 199: FAIL ready PLE changed workspace kv=1 T=63 src=1
-3/4 Test #199: prefill_layout_kquant ............***Failed    0.30 sec
+3/4 Test #199: prefill_layout_kquant ............***Failed    0.25 sec
 test 200
     Start 200: prefill_layout_q2
 
@@ -161,14 +161,14 @@ test 200
 200: PLE kv=1 T=63 src=1 incomplete needed=248440832 used=240052224 cap=240052224 fits=1
 200: PLE kv=1 T=63 src=1 ready needed=249127424 used=240738816 cap=240738816 fits=1
 200: FAIL ready PLE changed workspace kv=1 T=63 src=1
-4/4 Test #200: prefill_layout_q2 ................***Failed    0.29 sec
+4/4 Test #200: prefill_layout_q2 ................***Failed    0.26 sec
 
 0% tests passed, 4 tests failed out of 4
 
 Label Time Summary:
-gpu    =   1.19 sec*proc (4 tests)
+gpu    =   1.07 sec*proc (4 tests)
 
-Total Test time (real) =   1.19 sec
+Total Test time (real) =   1.07 sec
 
 The following tests FAILED:
 	197 - prefill_layout_nvfp4 (Failed)                     gpu
