@@ -29,6 +29,37 @@ int main() {
         }
     };
 
+    // A streamed layer keeps its K/V slots. Only the pooled index moves into the elastic arena.
+    {
+        using namespace halo::core;
+        struct Reset {
+            ~Reset() {
+                qsa_set_kv_elastic(0);
+                qsa_set_kv_resident(0);
+            }
+        } reset;
+        const ModelGeometry g;
+        constexpr int64_t cells = 32771;   // a partial last page
+        constexpr int64_t extra = 32768;
+        constexpr int64_t resident = 20480;
+        constexpr int64_t more = 4096;
+        const auto s = qsa_real_shapes();
+        qsa_set_kv_resident(resident);
+        const auto fixed = qsa_state_bytes(g, cells, false);
+        const auto ring = qsa_state_bytes(g, cells, false, 4096);
+        qsa_set_kv_elastic(4096);
+        const auto backed = qsa_state_bytes(g, cells, false);
+        const uint64_t rows = cells / s.idx_block + 2;   // two spare rows
+        check(fixed == backed + rows * g.idx_key_dim * sizeof(float), "only the pooled index leaves fixed storage");
+        check(qsa_state_bytes(g, cells, false, 4096) == ring, "the draft ring has no elastic index");
+        check(qsa_state_bytes(g, cells + extra, false) == backed + extra / s.page_size * sizeof(int32_t),
+              "only the page table grows with the logical context");
+        qsa_set_kv_resident(resident + more);
+        const uint64_t kv = 2 * more * g.n_head_kv * g.head_dim * sizeof(uint16_t);
+        const uint64_t maps = 5 * (more / s.page_size) * sizeof(int32_t);
+        check(qsa_state_bytes(g, cells, false) == backed + kv + maps, "the physical slots still own K/V and maps");
+    }
+
     // ---- qsa_stream_rows: one page per indexer block, plus two partial pages. For the real shape
     // (idx_top_k 2048, idx_block 4) that is 2048 / 4 + 2 = 514 pages per attention pass.
     {
