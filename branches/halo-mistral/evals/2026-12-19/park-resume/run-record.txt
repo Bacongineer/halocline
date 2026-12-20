@@ -1,0 +1,31 @@
+RAM conversation restore on 9a39b65e40c7c127d9c93bf0dab781b61174d673
+Engine SHA256 ccfa608f4a3a12a2c63d4b1faadcbf73f79285d3dd1a24ad59fbac7d2c748982
+Layout test SHA256 c9781d1cc6f9f530fbbcd3b4744785235db90a783b65445d1e44b517d402b375
+RTX 4090, driver 620.85.02, 450 W. Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV, --spec 0.
+The Berth worker ran with halocline.service inactive. Last activation: 2026-12-18 20:59:43 EST. NRestarts=0.
+Load averages before first, fresh and switch: (0.42,3.55,4.42), (0.43,3.45,4.37), (0.64,3.44,4.37).
+
+From the checkout root, with PACK set to the pack path and a fresh output directory:
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON -DHALO_MODELS=mistral5
+ninja -C build bin/halocline mistral5_parked_cells_test
+build/mistral5_parked_cells_test
+python3 branches/halo-mistral/evals/2026-12-19/park-resume/steps.py build/bin/halocline "$PACK" results
+
+See records.txt for the layout result, raw cache events, DONE lines and SHA256 of all T lines including newlines.
+The original driver sent the same requests as steps.py. It also checked the idle card between processes.
+The first process generated the suffix for A. The second read A plus that suffix and three more tokens from scratch.
+The last process ran A, B, extended A, B with STOP after four tokens, C, A and extended A.
+STOP can arrive after another token. The check requires cancellation, not an exact cancellation length.
+The first extended A restored 113 tokens in 1.5 ms and read four. The second B restored 34 in 1.4 ms.
+Those times cover restore only. They do not establish a speed gain. The final extended A used live state, not RAM.
+
+Byte check for the first two parks on this x86-64 build:
+Each of eight layers stores two 512-byte planes and a 256-byte index row per position.
+The cell payload is 10240 * n. The running state includes the header, GDP, convolution and tail.
+R = 16 + 32*24*64*128*4 + 32*3*16896*4 + 3072*4 = 31666192 bytes.
+The admission estimate is R plus the cell payload. It excludes the existing checkpoint and container overhead.
+SavedConversation::bytes includes two states, live and checkpoint IDs, and the allocated directories.
+The checkpoint object uses 184 bytes. Each layer uses 216 bytes plus three 24-byte segment entries.
+Total = 2*R + 4*(n+m) + 10240*n + 184 + 8*(216 + 3*24), with m checkpoint positions.
+A: n=113, m=97, total=64492832 bytes. B: n=50, m=34, total=63847208 bytes.
+These are RAM cache counters, not process RSS. The test keeps the memory guard active.
