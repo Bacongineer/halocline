@@ -1,7 +1,29 @@
+import io
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
-from run_long_runs import comparison, parse_done, parse_info_lines, parse_p_line
+from run_long_runs import SCENARIOS, comparison, main, parse_done, parse_info_lines, parse_p_line
+
+
+class SelectionTest(unittest.TestCase):
+    def test_invalid_selection_stops_before_validation(self):
+        for value in ("typo", "long64k,typo", "", "cpu_spill,", "kv_stream,kv_stream"):
+            with self.subTest(value=value), patch("run_long_runs.validate_cpu") as validate:
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit) as caught:
+                    main(["--only", value, "--validate-cpu"])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("argument --only:", errors.getvalue())
+                validate.assert_not_called()
+
+    def test_selected_scenarios_follow_suite_order(self):
+        for flags, expected in (([], [s["name"] for s in SCENARIOS]),
+                                (["--only", "abba262k,kv_stream"], ["kv_stream", "abba262k"])):
+            with self.subTest(flags=flags), patch("run_long_runs.validate_cpu", return_value=0) as validate:
+                self.assertEqual(main([*flags, "--validate-cpu"]), 0)
+                self.assertEqual([s["name"] for s in validate.call_args.args[0].only], expected)
 
 
 def run(line):

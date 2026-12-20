@@ -777,7 +777,7 @@ def validate_cpu(args) -> int:
             ok = False
         # Each scenario's flags parse under -1; --gpu-plan stops at the GPU choice with its JSON error.
         rec["scenarios"] = {}
-        for scn in SCENARIOS:
+        for scn in args.only:
             flags = scenario_flags(scn, args)
             cmd = [str(bin_path), "--gpu-plan", *flags]
             rp = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
@@ -800,7 +800,7 @@ def validate_cpu(args) -> int:
             rec["scenarios"][scn["name"]] = entry
         report[arm] = rec
     # prompt fits every scenario context (prompt + max_new + 8 <= --max-context)
-    for scn in SCENARIOS:
+    for scn in args.only:
         flags = scenario_flags(scn, args)
         ctx = int(flags[flags.index("--max-context") + 1])
         if len(prompt_ids) + args.max_new + 8 > ctx:
@@ -821,6 +821,15 @@ def validate_cpu(args) -> int:
     return 0 if ok else 1
 
 
+def select_scenarios(value):
+    names = value.split(",")
+    selected = [s for s in SCENARIOS if s["name"] in names]
+    if len(selected) != len(names):
+        choices = ", ".join(s["name"] for s in SCENARIOS)
+        raise argparse.ArgumentTypeError(f"Use each scenario at most once. Choose from: {choices}.")
+    return selected
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Long-context prefill gate runs for PR #117")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -835,7 +844,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lp-tol", type=float, default=1e-4)
     ap.add_argument("--abba-resident", type=int, default=0,
                     help="use --kv-resident N for ABBA at 262144 (0: whole KV in VRAM)")
-    ap.add_argument("--only", default="", help="comma-separated scenario names (default: all)")
+    ap.add_argument("--only", type=select_scenarios, default=SCENARIOS,
+                    help="comma-separated unique scenario names (default: all)")
     ap.add_argument("--validate-cpu", action="store_true")
     ap.add_argument("--allow-any-binary", action="store_true")
     args = ap.parse_args(argv)
@@ -844,7 +854,6 @@ def main(argv=None) -> int:
     if args.validate_cpu:
         return validate_cpu(args)
     prompt_ids, prompt_meta = build_prompt(args.prompt_copies)
-    selected = [s for s in SCENARIOS if not args.only or s["name"] in args.only.split(",")]
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     binaries = {"REF": args.ref_bin, "NEW": args.new_bin}
@@ -884,7 +893,7 @@ def main(argv=None) -> int:
         print("ERROR: expert profile missing: %s" % args.expert_profile)
         return 2
     all_runs = []
-    for scn in selected:
+    for scn in args.only:
         scn_runs = []
         flags = scenario_flags(scn, args)
         arm_counts = {"REF": 0, "NEW": 0}
