@@ -1,0 +1,10 @@
+Control: #223 at dca1026403717044f607ae63d49011361b65527a.
+Candidate: the same control plus the tiled indexer patch relative to 20d1888.
+The integration build used these paths:
+CMakeLists.txt
+include/halo/models/mistral5/kernels.hpp
+src/models/mistral5/kernels/indexer.cu
+src/models/mistral5/model.cpp
+tests/models/mistral5/indexer_rows_gpu_test.cpp
+Release, Ninja, BUILD_TESTING=ON, WERROR=ON, CMAKE_CUDA_ARCHITECTURES=89.
+This comparison covers the integration build, not a standalone build of the PR head.

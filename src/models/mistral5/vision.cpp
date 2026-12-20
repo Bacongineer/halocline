@@ -7,13 +7,11 @@
 // against cv2 on upscales and real images still needs the reference venv with opencv.
 #include "vision.hpp"
 
-#include "halo/vision/preprocess.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-// vision_core supplies the decoder. Pixtral requests RGBA for compositing on white.
+// vision_core supplies the decoder. Pixtral needs RGBA for the white composite.
 #define STBI_NO_STDIO
 #include "vision/stb_image.h"
 
