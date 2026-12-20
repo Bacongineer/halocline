@@ -121,3 +121,23 @@ The GPU host runs these in order. Recorded card results and the still-open gates
    `sass-compare.txt` reports `49 identical, 1 differ, 0 gone, 0 new`: only `sparse_attn_kernel` in
    `ops.cu.o` changes (`59d880219aff21d2 -> 06292100bfc12dda`). The other eight objects hash the same as
    at the base, so the header comment change reached no other object.
+
+### Gate corrections for PR #132 (2026-12-20)
+
+The [greedy screen](https://github.com/T-Crypt/halocline/pull/132#issuecomment-7876398841) on `034faac0` failed on `struct`. Only `conv` matched before the failure. Do not claim identity.
+`tools/greedy_identity.py` omits `--adapt-swaps` for Mistral. Check expert placement in both logs.
+
+Use these commands instead of step 3. The earlier `kld-full` command selects Auto, not Full.
+Auto already bypasses ranking on short BF16 windows. For this comparison, require a frozen Mistral base with 100 chunks.
+Check that every scored context fits the selection limit before forcing bypass. Use fresh output directories.
+
+```sh
+python3 tools/ppl_gate.py --engine-bin "$ENGINE" --model "$PACK" --base "$BASE" --chunks 100 --t 1 --out kld-full -- --spec 0 --expert-cache 500 --diag-sparse-force full
+python3 tools/ppl_gate.py --engine-bin "$ENGINE" --model "$PACK" --base "$BASE" --chunks 100 --t 1 --out kld-bypass -- --spec 0 --expert-cache 500 --diag-sparse-force bypass
+python3 tools/ppl_gate.py --diff kld-full/rows.tsv kld-bypass/rows.tsv
+```
+
+Check each engine log for the requested mode. Require complete, unique, matching chunk, position and target rows before the diff.
+Report PPL, mean and p99 KLD and top-1 for both arms. The paired interval from `--diff` covers the mean difference, not p99.
+Repeat the comparison with the previous binary and the candidate defaults before any release decision.
+The [timing rows](evals/2026-12-19/short-prefix/) compare forced modes only. Their JSON commit identifies the benchmark, not the engine wrapper.
