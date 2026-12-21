@@ -197,8 +197,7 @@ struct Prefill::Run::Chunk::Experts::Group {
     int stage_next = 0;
     std::vector<int> stage_of, job_of;
     Chunk::StagerDone stager_done{nullptr};
-    // Both walks defer native MMQ copies to flush(). It waits on each staged slot, including
-    // out-of-order copies made ahead of routing, and releases them together after the gather.
+    // Both walks defer native MMQ gathers to flush(). It releases all staged slots together.
     static_assert(MMQ_GROUP <= mmq::kGatherGroupMax);
     const bool group_gather = use_mmq && lay.native;
     mmq::GatherGroup gg;

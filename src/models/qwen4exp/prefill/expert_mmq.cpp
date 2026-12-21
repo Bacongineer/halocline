@@ -43,8 +43,18 @@ void Prefill::Run::Chunk::Experts::Group::prepare_products() {
 void Prefill::Run::Chunk::Experts::Group::flush() {
     if (gg.n <= gg.first) return;
     const auto& f = lay.fmt[(size_t) l];
-    // every copy: slots copied ahead of the routing need not land in the group's order
-    for (int i = 0; i < gg_nslots; ++i) cudaStreamWaitEvent(m.cs, m.copied[gg_slots[i]], 0);
+    if (gg_nslots > 0) {
+        // One copy stream. Streamed entries follow routing order. In the staged walk, ahead slots
+        // arrive in increasing slot order before any ordinary copies, which follow routing order.
+        int last = gg_slots[gg_nslots - 1];
+        if (!stream_all) {
+            for (int i = gg_nslots - 2; i >= 0 && last >= STAGE; --i) {
+                const int slot = gg_slots[i];
+                if (slot < STAGE || slot > last) last = slot;
+            }
+        }
+        cudaStreamWaitEvent(m.cs, m.copied[last], 0);
+    }
     float* sc = f.tail ? grp_scales(m.grp_d) : nullptr;
     if (!mmq::gather_native_group(gg, f.up_off, mmq_gb, f.down_off, mmq_db, m.grp_gu, mmq_gub,
                                   m.grp_d, mmq_db, m.cs, sc ? f.bytes - f.tail : 0, sc, mmq_ub)) {
