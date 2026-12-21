@@ -1,0 +1,24 @@
+The old draft `3a85c84` used a tile even for one cell. It did not mark the tile for reset.
+The candidate uses this commit's `model.cpp`. SHA-256: `11147bd6f8aadb19f521ee939e597f42fa340f8c07e0f1d7e83d532ff1fc1233`.
+Both builds use the same CUDA objects. No device code changed in this correction.
+
+Lease 2098 used `profile.py` and `history.inc` on the old draft. The probe saved the initial mark before the controls.
+The final assertion failed at line 1287. The mark was zero after 31 cell writes. The native exit was 3.
+Lease 2099 used `relink.py` and `tail.inc` on the candidate. It checked every prefix length and every two-part split.
+Reset cleared all 31 rows and preserved the poisoned guard in each cache. Pending and final tails matched.
+
+Use `python3 relink.py ROOT OUT candidate` for the engine. Use `tail` instead of `candidate` for the probe.
+Use `python3 profile.py OLD_ROOT OUT cross` for the negative control. Supply matching Release Ninja builds.
+For the exclusive card run, `history_run.py` uses the archived conv.ids. The engine prefills 32 of 33 tokens.
+Each timing covers the history update through the tail copy. CUDA events bracket repeated calls in five ABBA rounds.
+The comparison omits the first round and reports medians. Compare the two paths within each lease.
+
+Lease 2100 compared greedy output against `9fba0bb`. Lease 2101 used the ID-recording client from the sampled-ids evaluation on PR #145.
+Each cold launch used 124 slots per layer. All 568 IDs and 227 fixed-width policy windows matched.
+Both candidate decode times fell between the controls. Host major faults varied. No overall speed claim.
+The external BF16 gate remains open. The quality preset disables drafting.
+
+RTX 4090, sm_89, 450 W. Pack: Mistral-5-Nano-MXFP4-mtp.halo.
+The service stayed inactive. Each lease records the start timestamp, restart count and arm loads.
+Each job.json records the commands, pack identity and SHA-256 pins. See build/ for the compiler and link commands.
+Run `sh steps.sh` to replay the archived checks without a GPU. The archive SHA-256 is `bb6d8448df408bca2d6b6dd54d94752ae4150989355a6bc934281b3f040043a3`.

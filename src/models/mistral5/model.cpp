@@ -64,7 +64,8 @@ constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
 constexpr int kMaxPrefillRows = 2048;  // largest automatic prefill block the 24 GB card can fit
 constexpr int kMaxPrefillRowsEnv = 4096;  // cap for HALO_MISTRAL_PREFILL_ROWS overrides
 constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
-constexpr int kMtpHistoryTile = 8;  // rows per batched MTP-history pass; the tile buffers below are sized to this
+constexpr int kMtpHistoryTile = 8;
+constexpr int kMinHistoryTile = 4;  // below the measured crossover, use the single-row projections (MTP-HISTORY.md)
 constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
 constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
@@ -874,6 +875,7 @@ public:
         // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
         if (no_gdp_graphs) graph_poisoned_ = true;
         draft_ = draft && m_->mtp_present;
+        tile_history_ = draft_ && !kv_fp8_ && mtp_weights_are_bf16();
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
         const char* prof_all = std::getenv("HALO_MISTRAL_PROFILE_ALL");
@@ -1212,13 +1214,7 @@ public:
             const int n = std::min(prefill_rows_, r.n_tokens - at);
             const int64_t p = r.pos + at;
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
-            if (draft_) {
-                // Select before dispatch. A failed tile may already have written history cells.
-                const bool batched = !kv_fp8_ && mtp_weights_are_bf16();
-                const bool ok = batched ? update_mtp_history_batched(r.tokens + at, p, n)
-                                        : update_mtp_history(r.tokens + at, p, n);
-                if (!ok) return fail("mistral5: the drafter history failed");
-            }
+            if (draft_ && !update_mtp_history(r.tokens + at, p, n)) return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
             at += n;
             if (r.progress) r.progress(at);
@@ -1657,23 +1653,6 @@ private:
         return {};
     }
 
-    bool update_mtp_history(const int32_t* tokens, int64_t pos, int T) {
-        const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
-        if (tail_pending) {
-            if (!mtp_history_row(tokens[0], tail_, pos - 1)) return false;
-            for (int t = 0; t + 1 < T; ++t)
-                if (!mtp_history_row(tokens[t + 1], hid_ + (size_t) t * kH, pos + t)) return false;
-        } else {
-            for (int t = 0; t + 1 < T; ++t)
-                if (!mtp_history_row(tokens[t + 1], hid_ + (size_t) t * kH, pos + t)) return false;
-        }
-        if (cudaMemcpyAsync(tail_, hid_ + (size_t) (T - 1) * kH, (size_t) kH * sizeof(float), cudaMemcpyDeviceToDevice,
-                            stream_) != cudaSuccess)
-            return false;
-        tail_cell_ = pos + T - 1;
-        return true;
-    }
-
     bool mtp_history_row_embed(const float* embed_row, const float* hidden, int64_t cell) {
         const Model& m = *m_;
         using namespace kernels;
@@ -1950,51 +1929,42 @@ private:
         }
     }
 
-    // The MTP layer's history row: only the attention K/V and indexer K caches are written.
-    // Batched draft-history update (branches/halo-mistral/MTP-HISTORY.md): one pass over a tile of rows.
-    // The tile calls the bf16 row kernels directly for d.linear, d.wk, d.wv and d.idx_wk - proj() and its
-    // tensor-core path are excluded, so the tile cannot round activations under HALO_MISTRAL_TC=1.
-    // Prefill keeps FP8 KV and MXFP8 tile projections on the per-row path. Tile size: 8 rows.
-    bool mtp_weights_are_bf16() {
-        const std::vector<const uint16_t*> w = {m_->mtp.linear, m_->mtp.wk, m_->mtp.wv, m_->mtp.idx_wk};
-        for (const uint16_t* p : w)
+    bool mtp_weights_are_bf16() const {
+        const MtpW& d = m_->mtp;
+        for (const auto* p : {d.linear, d.wk, d.wv, d.idx_wk})
             if (m_->mx_scales.find(p) != m_->mx_scales.end()) return false;
         return true;
     }
 
-    bool update_mtp_history_batched(const int32_t* tokens, int64_t pos, int T) {
+    bool update_mtp_history(const int32_t* tokens, int64_t pos, int T) {
         const Model& m = *m_;
         using namespace kernels;
         const MtpW& d = m.mtp;
-        constexpr int kTile = kMtpHistoryTile;  // the tile buffers are sized to it, and prefill_rows_ is at least 8
         const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
         if (tail_pending && !mtp_history_row(tokens[0], tail_, pos - 1)) return false;
-        const int32_t* tok = tokens + 1;  // row t records the history row of token t + 1 (the existing order)
-        const float* hid = hid_;          // the chunk's hidden outputs: hid_[t] pairs with token t + 1
-        int64_t cell = pos;
-        int left = T - 1;
-        while (left > 0) {
-            const int n = left < kTile ? left : kTile;
-            if (cell < 0 || cell + n > max_ctx_) return false;
-            if (cudaMemcpyAsync(mtp_hist_tokens_, tok, (size_t) n * sizeof(int32_t), cudaMemcpyHostToDevice, stream_) !=
-                cudaSuccess)
+        int t = 0;
+        while (tile_history_ && T - 1 - t >= kMinHistoryTile) {
+            const int n = std::min(kMtpHistoryTile, T - 1 - t);
+            const int64_t cell = pos + t;
+            if (cudaMemcpyAsync(mtp_hist_tokens_, tokens + t + 1, (size_t) n * sizeof(int32_t), cudaMemcpyHostToDevice,
+                                stream_) != cudaSuccess)
                 return false;
-            embed_rmsnorm2_rows(m.tok_emb, mtp_hist_tokens_, hid, kH, n, kEps, d.norm_e, d.norm_h, mtp_hist_cat_,
-                                stream_);
+            embed_rmsnorm2_rows(m.tok_emb, mtp_hist_tokens_, hid_ + (size_t) t * kH, kH, n, kEps, d.norm_e, d.norm_h,
+                                mtp_hist_cat_, stream_);
             bf16_proj_rows(d.linear, mtp_hist_cat_, mtp_hist_x_, 2 * kH, kH, n, stream_);
             rmsnorm_rows(mtp_hist_x_, d.attn_norm, kH, n, kEps, mtp_hist_normed_, stream_);
             bf16_proj_rows(d.wk, mtp_hist_normed_, mtp_hist_k_, kH, 256, n, stream_);
             bf16_proj_rows(d.wv, mtp_hist_normed_, mtp_hist_v_, kH, 256, n, stream_);
+            dirty_drafter_.raise(cell + n);
             store_sparse_kv_rows(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell,
                                  mtp_hist_k_, mtp_hist_v_, kSparseHeadDim, n, stream_);
             bf16_proj_rows(d.idx_wk, mtp_hist_normed_, mtp_hist_ikraw_, kH, kIdxDim, n, stream_);
             layernorm_rows(mtp_hist_ikraw_, d.idx_kn_w, d.idx_kn_b, kIdxDim, n, kIdxEps, mtp_hist_ik_, stream_);
             store_indexer_k_rows(mtp_ik_cache_, (int) cell, mtp_hist_ik_, kIdxDim, n, stream_);
-            tok += n;
-            hid += (size_t) n * kH;
-            cell += n;
-            left -= n;
+            t += n;
         }
+        for (; t + 1 < T; ++t)
+            if (!mtp_history_row(tokens[t + 1], hid_ + (size_t) t * kH, pos + t)) return false;
         if (cudaMemcpyAsync(tail_, hid_ + (size_t) (T - 1) * kH, (size_t) kH * sizeof(float), cudaMemcpyDeviceToDevice,
                             stream_) != cudaSuccess)
             return false;
@@ -2447,6 +2417,7 @@ private:
     int prefill_rows_ = kMinPrefillRows;
     int spec_ = 0;
     bool draft_ = false;
+    bool tile_history_ = false;
     cudaStream_t stream_ = nullptr;
     std::vector<void*> owned_, pinned_;
     uint16_t* streams_ = nullptr;

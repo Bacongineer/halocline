@@ -4,7 +4,11 @@
 
 ### State at this branch
 
-When drafting is active, `prefill_chunk` selects `update_mtp_history_batched` or `update_mtp_history` before it writes history. A failed tile can leave partial writes. Prefill reports the error without replay. Tile size: `kMtpHistoryTile` = 8 rows, one constant for the `mtp_hist_*` buffer sizes in `init` and for the loop. Eight is `bf16_proj_rows`' own token tile: the kernel processes `kNT` = 8 rows per block (`src/models/mistral5/kernels/proj_rows.cu:26,141`), so a tile of eight fills one token block and the projection computes no padding row. Below eight the kernel's `t < n_tok` guard skips the missing rows, so an uneven last tile is valid. The norm and store kernels put one row per block, so their row count only adds blocks. The tile reads the chunk's hidden rows from the session `hid_` buffer, which `forward_rows` fills for every row when `need_hidden` is set, so callers pass no hidden pointer. It keeps the pending tail row from the previous chunk and writes the new tail, so the order matches the per-row path row for row.
+The session checks tile eligibility once. During text prefill, `update_mtp_history` completes the pending tail first. It pairs each row in `hid_` with the next token and saves the final hidden row. Eligible chunks use tiles of four to eight cells. Shorter remainders use `mtp_history_row`.
+
+`kMtpHistoryTile` matches the eight rows per block in `bf16_proj_rows` and sizes the tile buffers. Before the first tile store, `dirty_drafter_` covers the full tile. A failed tile stops prefill without replay.
+
+The [history crossover](evals/2026-12-21/history-tail/) sets `kMinHistoryTile` at four cells. At 450 W, one cell took 34.193 µs against 34.192 µs per row. Eight cells took 118.472 µs against 263.312 µs for eight separate rows. The check covers every split of a 32-row prefix and the subsequent reset. These timings cover the history update, not total prefill.
 
 These paths do not use the tile:
 
@@ -47,7 +51,7 @@ In a separate diagnostic, the first text prefill used twelve eight-row tiles. Ea
 
 The [integrated comparison](evals/2026-12-21/integrated-history/) uses upstream window logging and `--spec 4`. At 450 W, the five row kernels matched their per-row controls bitwise. Maximum errors against double were 1.079e-06 absolute and 7.931e-06 relative. See `gpu1/log` for the kernel timings. They exclude the projection chain.
 
-The [complete history update](evals/2026-12-21/history-chain/) matched the per-row BF16 caches at 12 prefix lengths on one prompt. At 450 W, eight cells took 117.928 µs instead of 263.472 µs. One cell took 101.605 µs instead of 34.167 µs. These are isolated timings, not total prefill times.
+The [earlier all-tile update](evals/2026-12-21/history-chain/) matched the per-row BF16 caches at 12 prefix lengths on one prompt. At 450 W, eight cells took 117.928 µs instead of 263.472 µs. One cell took 101.605 µs instead of 34.167 µs. These are isolated timings, not total prefill times.
 
 All 900 greedy IDs matched, but draft counts differed on two prompts. The separate cold ABBA averaged 56.05035 versus 52.74320 ms/window and 17.96165 versus 18.96805 passes/s. Windows, expert lookups and host paging varied. The last control was fastest. This does not establish a speed gain.
 
