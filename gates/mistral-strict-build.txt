@@ -1,0 +1,20 @@
+Mistral MXFP4, sm_89, CUDA 13.5.79, Release
+Base: f9c74ba51ff5fbf8d5451dea2929fd38d1ef5be2 (halo-mistral)
+Source: src/models/mistral5/kernels/mxfp4.cu
+Object: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o
+
+The base fails strict compilation at kBlobBytes (NVCC #177-D).
+For the comparison, compile both sources with the same CMake command from compile_commands.json.
+Omit only `--Werror all-warnings` and select separate output files.
+Also compare the object from the candidate's strict Ninja build with the base.
+
+Hashes from tools/halocline/sass_gate.py:
+base              candidate         strict            object or function
+94963b694dc2c448  94963b694dc2c448  94963b694dc2c448  mxfp4.cu.o
+fd6c111c3850104d  fd6c111c3850104d  fd6c111c3850104d  _ZN4halo6models8mistral57kernels40_ANON_9w1_kernelEPKPKhPKfPfiii
+03d1b7dbc65dd15f  03d1b7dbc65dd15f  03d1b7dbc65dd15f  _ZN4halo6models8mistral57kernels40_ANON_9w2_kernelEPKPKhPKfS9_Pfii
+
+The raw symbols and instruction words from `cuobjdump -sass` match across all three objects.
+SHA-256 per function, with each 64-bit word in little-endian order:
+6ecf25dade446024b3fd4ae618ff4de727d6e0b72e48034e44c92dcc1e322478  w1_kernel
+c172692ca95f07d07a717facc73282db4f58d87187492d73c3610d13ff61de95  w2_kernel

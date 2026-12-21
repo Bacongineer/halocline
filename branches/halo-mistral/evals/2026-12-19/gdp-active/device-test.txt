@@ -1,0 +1,5 @@
+microbench geometry: T=4 heads=24 kdim=128 vdim=64 house=3; CUDA events, warmup 10, reps 200
+microbench conv: 18.51 us/call, 91.3 GB/s; per-token: 44.11 us/call
+microbench gdp_recurrence: 194.74 us/call, 21.7 GB/s; per-token: 569.75 us/call
+microbench gated_norm: 2.11 us/call, 36.3 GB/s; per-token: 7.98 us/call
+all gdp window parity tests passed

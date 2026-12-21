@@ -404,7 +404,16 @@ public:
         void finish() {}
         bool ok() const { return true; }
     };
-    Flow decode_begin() { return Flow::proceed; }
+    Flow decode_begin() {
+        if (!halo::core::diagnostics().draft_log.empty()) {
+            draft_log_ = rt_.draft_log();
+            if (!draft_log_) {
+                std::printf("ERR cannot open the draft log\n");
+                return Flow::error;
+            }
+        }
+        return Flow::proceed;
+    }
     void seed_tiers() {}
     void decode_state_begin() {
         draws_ = 0;
@@ -419,7 +428,6 @@ public:
     }
     void decode_stats_begin() {
         counts0_ = rt_.session().expert_counts();
-        draft_log_ = halo::core::diagnostics().draft_log.empty() ? nullptr : rt_.draft_log();
         if (draft_log_ != nullptr) {
             std::fprintf(draft_log_, "R temp=%g S=%d\n", (double) req_temperature, max_window());
             std::fflush(draft_log_);
@@ -427,13 +435,18 @@ public:
     }
     int max_window() const { return rt_.session().max_window(); }
     int draft_window() {
+        // --draft-window N caps every timed solo window at N rows, but never above the drafts actually drawn for
+        // it (n_draft_ comes from the previous draft_next): a stale or unset draft row is never verified.
+        if (const int forced = halo::core::diagnostics().draft_window; forced > 0)
+            return (int) std::max<int64_t>(1, std::min<int64_t>({(int64_t) forced, (int64_t) n_draft_ + 1,
+                                                                 (int64_t) max_window(), runtime_.o.max_context - p}));
         const int T = rt_.policy->window(conf_.data(), n_draft_);
         return (int) std::max<int64_t>(1, std::min<int64_t>(T, runtime_.o.max_context - p));
     }
     // a lookup proposal takes the window when its first token is the drafter's (or the drafter has none) and the policy
     // expects more tokens per ms from it
     void lookup_window(int& T, bool& from_sfx, int& sfx_match) {
-        if (!rt_.sfx || first_window || ppl != nullptr) return;
+        if (!rt_.sfx || first_window || ppl != nullptr || halo::core::diagnostics().draft_window > 0) return;
         const int most = (int) std::min<int64_t>(max_window(), runtime_.o.max_context - p);
         if (most < 2) return;
         const int k = rt_.sfx->propose(most - 1, sbuf_.data());
@@ -469,6 +482,7 @@ public:
         req_sp.counter = draws_;
         const halo::model::Result r = rt_.session().decode_window(d);
         if (!r.ok()) error_ = r.message;
+        if (draft_log_ && r.ok()) decode_restore_ms_ = rt_.session().last_restore_ms();
         return r.ok();
     }
     bool window_failed() const { return false; }
@@ -506,9 +520,19 @@ public:
     // The next window's drafts start before this window's tokens go out, which run in their shadow.
     template <class After>
     bool draft_next(int T, int a, int, bool, bool will_draft, After& after_launch) {
+        last_dms_ = dms_;
+        last_requested_drafts_ = requested_drafts_;
+        last_drawn_drafts_ = n_draft_;
         n_draft_ = 0;
+        dms_ = 0.0;
+        requested_drafts_ = 0;
+        draft_restore_ms_ = 0;
         if (!will_draft || max_window() < 2) return true;
-        const int n = drafts_ahead(T, max_window());
+        const int forced = halo::core::diagnostics().draft_window;
+        const int n = forced > 0 ? forced - 1 : drafts_ahead(T, max_window());
+        if (n < 1) return true;
+        requested_drafts_ = n;
+        const Clock::time_point d0 = draft_log_ ? Clock::now() : Clock::time_point{};
         if (halo::model::Result r = rt_.session().draft_begin(outv[(size_t) a], p + a + 1, n); !r.ok()) {
             if (r.status == halo::model::Status::NotImplemented) return true;
             runtime_.err = r.message;
@@ -520,13 +544,21 @@ public:
             runtime_.err = r.message;
             return false;
         }
+        if (draft_log_) {
+            dms_ = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+            draft_restore_ms_ = rt_.session().last_restore_ms();
+        }
         return true;
     }
     bool draft_fatal() const { return false; }
     void window_timing(int T, int a, bool from_sfx, Clock::time_point round0, Clock::time_point tw0, Clock::time_point tw1, Clock::time_point) {
         if (draft_log_ == nullptr) return;
         const auto msd = [](Clock::time_point x, Clock::time_point y) { return std::chrono::duration<double, std::milli>(y - x).count(); };
-        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f", T, a, from_sfx ? 1 : 0, msd(round0, tw0), msd(tw0, tw1), msd(tw1, Clock::now()));
+        // The draft counts describe the inputs to this window. Restore times belong to the calls that ran here:
+        // decode can settle the previous window, and starting the next draft can settle this one.
+        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f %.3f %d %d %.6f %.6f", T, a, from_sfx ? 1 : 0,
+                     msd(round0, tw0), msd(tw0, tw1), msd(tw1, Clock::now()), last_dms_, last_requested_drafts_,
+                     last_drawn_drafts_, decode_restore_ms_, draft_restore_ms_);
         for (float c : window_conf_) std::fprintf(draft_log_, " %.4f", (double) c);
         std::fputc('\n', draft_log_);
     }
@@ -623,6 +655,13 @@ private:
     std::vector<int32_t> drafts_, sbuf_;
     std::vector<float> conf_, window_conf_;
     int n_draft_ = 0;
+    int requested_drafts_ = 0;   // the count the last round asked the drafter for (the --draft-log W line)
+    double dms_ = 0.0;           // the last round's draft_begin-to-draft_end span in ms (the --draft-log W line)
+    int last_requested_drafts_ = 0;   // the timed window's draft counts, before draft_next starts the next round
+    int last_drawn_drafts_ = 0;
+    double last_dms_ = 0.0;
+    float decode_restore_ms_ = 0;
+    float draft_restore_ms_ = 0;
     FILE* draft_log_ = nullptr;
     halo::model::ModelSession::ExpertCounts counts0_;
     std::string error_;
