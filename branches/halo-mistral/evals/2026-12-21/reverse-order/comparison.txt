@@ -1,0 +1,12 @@
+earlier ABBA: ('tokens', 'windows', 'drafted', 'accepted', 'hits', 'lookups') [568, 227, 678, 342, 212408, 260180]
+B1 [568, 227, 678, 342, 212408, 260180]
+B1 prompt ms 1629 ms/window 133.253 passes/s 7.50453 host counters {'pswpin': 4, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 397543}
+A1 [567, 245, 732, 323, 229357, 280880]
+A1 first different record 21 prior ['4', '3', '0', '3', '3', '1.0000', '0.9363', '0.7184'] new ['4', '2', '0', '3', '3', '1.0000', '0.9363', '0.7184']
+A1 prompt ms 1094 ms/window 68.1727 passes/s 14.6686 host counters {'pswpin': 0, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 467}
+A2 [568, 227, 678, 342, 212408, 260180]
+A2 prompt ms 1097 ms/window 64.8304 passes/s 15.4249 host counters {'pswpin': 1, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 1}
+B2 [568, 227, 678, 342, 212408, 260180]
+B2 prompt ms 1100 ms/window 64.1797 passes/s 15.5812 host counters {'pswpin': 2, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 2}
+ABBA ms/window A1 A2 B1 B2 64.3872 65.1982 64.0533 63.2396 means 64.7927 63.64645 B minus A (%) -1.769 control span 0.811 both B faster than both A True
+BAAB not comparable: different work in A1

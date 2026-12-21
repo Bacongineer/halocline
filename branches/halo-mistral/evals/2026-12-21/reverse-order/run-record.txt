@@ -1,0 +1,23 @@
+Mistral 5 attention. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: f1aa8a0e10423f80eea17cef7874372e271334d9.
+RTX 4090 at 450 W, driver 620.85.02. Release sm_89. Exclusive lease 2079.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Mistral-5-Nano-MXFP4-mtp.halo SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+Use the builds, bench.py and archived conv.ids from ../integrated-attention.
+Use a fresh process per arm in one exclusive lease. See job.json for the commands and digests.
+Extract raw.tar.gz into a fresh directory. From there, run this command with an absolute EVAL path:
+`python3 -B EVAL/compare.py EVAL/../fixed-attention/raw.tar.gz`.
+
+Only the output paths and launch order changed. The order was candidate, control, control, candidate.
+The fixture used seed 43, temperature 0.6, BF16 KV and context 8192. The logs contain counts, not output IDs.
+All arms used 124 expert slots per layer and `--spec 4 --draft-window 4`.
+The initial window used one row. All other windows used four rows without suffix lookup.
+Both candidates and the second control matched the earlier schedule and logged confidences.
+The first control accepted two proposals instead of three at window 21. Logged confidences still matched to four decimal places.
+It stopped at 567 tokens in 245 windows instead of 568 tokens in 227 windows.
+The control binary and seed were identical. The logs cannot locate the first token difference.
+The previously documented probability race is a possible cause, not a demonstrated explanation.
+
+The opening candidate took 133.253 ms/window. Host counters recorded 397,543 major faults during that process.
+The other arms recorded at most 467 each. These host counters include unrelated activity.
+The comparator exits 1 for unequal work. See comparison.txt for all arms, including the slow opening candidate.
+Do not average this run or use its last pair to confirm the earlier 1.77% reduction.
