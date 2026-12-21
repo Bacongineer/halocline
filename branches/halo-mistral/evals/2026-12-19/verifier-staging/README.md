@@ -1,10 +1,10 @@
-Results: PASS on the RTX 4090 at head 88e3a0b (2026-12-19, 450 W); see Result marker below.
-
 # Verifier staging card coverage (PR #189)
 
-This directory prepares the card run for PR #189 ("Reuse verifier staging and read committed PLE
-histories directly"). It covers solo and batch verify windows with PLE active, expert cache misses,
-and the head form available from the local packs. It was prepared on CPU only; no GPU run was made.
+## Allocation check (2026-12-21)
+
+The [diagnostic build and run](../../../../../evals/2026-12-21/verifier-allocation/) checked the actual proxy pointer and logits allocation.
+Only the IQ4_XS diagnostic showed a non-null proxy and separate logits. The alias still needs a non-proxy pack.
+The earlier run at `88e3a0b` checked token identity but inferred the allocation from metadata.
 
 ## Head-form facts and the remaining gap
 
@@ -38,23 +38,13 @@ The verifier turns that into the two head forms at
 
 Local pack metadata (`meta` section `tensors["output.weight"]`):
 
-| Pack | `output.weight` | Head form | PLE | Expert bytes |
+| Pack | `output.weight` | Proxy eligibility | PLE | Expert bytes |
 | --- | --- | --- | --- | --- |
-| `QFN-UD-IQ4_XS-draft64.halo` | Q6_K, type 14, shape `[2560, 248320]` | proxy (`vproxy` non-null; `head_logits_` separate) | `qwen4exp.ple.layers [1]`, `blk.1.ple_*` present | 60.38 GB |
-| `QFN-UD-IQ3_XXS-draft64.halo` | Q6_K, type 14, shape `[2560, 248320]` | proxy (`vproxy` non-null; `head_logits_` separate) | `qwen4exp.ple.layers [1]`, `blk.1.ple_*` present | 50.29 GB |
+| `QFN-UD-IQ4_XS-draft64.halo` | Q6_K, type 14, shape `[2560, 248320]` | eligible | `qwen4exp.ple.layers [1]`, `blk.1.ple_*` present | 60.38 GB |
+| `QFN-UD-IQ3_XXS-draft64.halo` | Q6_K, type 14, shape `[2560, 248320]` | eligible | `qwen4exp.ple.layers [1]`, `blk.1.ple_*` present | 50.29 GB |
 
-Both `n_in = 2560` and `n_out = 248320` satisfy `q6k_vhead_supported`, so both local packs create
-`vproxy_` and only exercise the proxy form. Neither local pack reaches the no-proxy alias branch
-(`lifecycle.cpp:266-270`). No flag disables `vproxy_` for a Q6_K head; the branch is selected only
-by `output.weight` type and shape.
-
-To cover the no-proxy alias form, use a pack whose `output.weight` is Q8_0 (type 8) or another
-natively supported non-Q6_K type (for example Q5_K, type 13). The qwen4exp NVFP4 checkpoint
-converter writes the head as Q8_0 (`tools/convert/convert.py` header lines 34-36 and its
-`CheckpointDense` path); a GGUF with a Q8_0 or Q5_K `output.weight` also produces one through
-`tools/convert/convert.py --gguf`. Run the same script on that pack with
-`--expect-head no-proxy`. That second pack is not present under
-`/home/sam/projects/halocline/models/` at preparation time.
+Both shapes satisfy `q6k_vhead_supported`. A failed allocation or synchronization can still leave `vproxy_` null.
+Use a compatible non-proxy Flash-Next pack with PLE, experts and MTP for the alias check.
 
 ## Why the flags hit each condition
 
@@ -131,40 +121,18 @@ Expert cache misses:
 
 ## Exact card commands
 
-Run from the PR #189 checkout (`/home/sam/halopr2-notes/wt/189`, branch `rec189` at `45e1026`,
-which is the `fork/qwen4exp/verifier-staging` head). Build the PR binary with `BUILD_TESTING=ON`
-as usual, then run the driver from the repository root. Use `build/bin/halocline` from this
-checkout, not an installed binary from another branch.
+Use the [reproduction script](../../../../../evals/2026-12-21/verifier-allocation/steps.sh) from the checkout root.
+Set `PACK` to the approved model path and `OUT` to a fresh absolute path. Run only the card phase under an exclusive GPU lease.
 
 ```sh
-cd /home/sam/halopr2-notes/wt/189
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON
-ninja -C build halocline
-python3 -B branches/halo-mistral/evals/2026-12-19/verifier-staging/run_card_coverage.py \
-    build/bin/halocline \
-    --model /home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo \
-    --tokens 16 --prompts prose,conv \
-    --log-dir /tmp/verifier-staging-189 \
-    --report /tmp/verifier-staging-189/report.json
+script=evals/2026-12-21/verifier-allocation/steps.sh
+bash "$script" prepare "$OUT"
+bash "$script" card "$OUT" "$PACK" proxy
 ```
 
-The smaller `QFN-UD-IQ3_XXS-draft64.halo` pack is an equivalent proxy-form alternative (same
-`output.weight` Q6_K type 14, same PLE metadata, 50.3 GiB of experts instead of 60.4 GiB); run the
-same command with `--model /home/sam/projects/halocline/models/QFN-UD-IQ3_XXS-draft64.halo`.
-Both give the proxy head form only.
-
-The driver exits 0 only when solo and batch greedy outputs match, every checked log condition is
-present, no `halo ...: error:` line and no CUDA error pattern appears, and the engine exits 0 after
-`QUIT`. It exits 1 on a wrong output or a missing/contradictory condition, and 2 on engine failure.
-For a pack that provides the no-proxy head form (Q8_0 or another non-Q6_K native head), run the
-same command with `--expect-head no-proxy`; the run then covers `lifecycle.cpp:270`'s
-`head_logits_ = staging_` alias. With `--expect-head any`, the script prints which head form the
-run covered and which one remains uncovered.
-
-The driver reuses `tools/batch_identity.py`'s `run_batch` BGEN protocol helper and
-`tools/model_file.py`'s `ModelFile` metadata reader. `tools/batch_identity.py` alone can be used
-as a token-identity-only fallback, but it starts the engine twice and does not check the PLE,
-expert-miss, batch-window or head-form log lines.
+For the alias check, use `no-proxy` instead of `proxy` with the corresponding pack.
+The driver requires one matching allocation record, multi-row windows, expert misses and two overlapping slots.
+Each slot must reach the token limit and match every solo token.
 
 ## Result marker
 
@@ -172,6 +140,6 @@ Results: PASS. Card run on the RTX 4090 at 450 W at head `88e3a0b` (exit 0, 29.7
 - solo verify windows: 7 and 10 windows (avg T 3.00), drafts 10/12 and 8/15, hit rates 11.9%/9.6% (expert misses); 16 tokens each.
 - batch verify windows: 11 windows, avg 3.55 rows, 1.55 slots/window, 1.82 tokens/window/slot, drafts 14/22, CPU experts 23.66/layer-window, VRAM hits 4.00; batch slots 0/1 token streams identical to their solo runs.
 - PLE active: `PLE on, table 320001536 rows`.
-- Head form: proxy (Q6_K output weight with vproxy, `q6k_vhead`); `head_logits_` separate buffer.
+- Head form: eligible for a Q6_K proxy. This run did not inspect the allocation.
 
-Gap: the no-proxy head form (`head_logits_ = reinterpret_cast<float*>(staging_)`, lifecycle.cpp:270) is NOT covered by this run: both local packs carry the Q6_K type-14 proxied head and no flag disables it. The script takes `--expect-head no-proxy` for a Q8_0/Q5_K-head pack when available.
+Gap: neither run demonstrates `head_logits_ == reinterpret_cast<float*>(staging_)`.

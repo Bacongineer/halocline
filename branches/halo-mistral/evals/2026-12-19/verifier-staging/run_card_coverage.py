@@ -9,7 +9,7 @@ match, and it reads the engine log for the required conditions:
   - batch verify windows (batch admission, summary and spec lines)
   - PLE active (startup PLE line and PLE setup)
   - expert cache misses (CPU experts > 0 and hit rate < 100%)
-  - the head form available from the pack (Q6_K proxy or non-proxy alias)
+  - the verifier's observed proxy and logits allocation (use the diagnostic build)
   - no CUDA error or error-level log line
 
 The driver reuses tools/batch_identity.py for the BGEN protocol and reads the
@@ -42,9 +42,10 @@ ROOT = find_root()
 sys.path.insert(0, str(ROOT / "tools"))
 import batch_identity as bi  # noqa: E402
 
-# native_mmvq_supported() in src/kernels/cuda/native_mmvq.cu:2016-2021
-NATIVE_MMVQ_TYPES = {2, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 29}
-Q6K_VHEAD_TCAP = 1 << 18  # q6k_vhead_supported: n_out <= 1<<18 (q6k_head.cu:771-772)
+HEAD_RECORDS = {
+    'proxy': 'halo verify: head proxy=1 logits=separate ple=1',
+    'no-proxy': 'halo verify: head proxy=0 logits=staging ple=1',
+}
 
 
 class Engine:
@@ -53,8 +54,10 @@ class Engine:
     def __init__(self, cmd: list[str], log: Path):
         self.log = log
         self.pre: list[str] = []
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=open(log, "w"), text=True, bufsize=1)
+        self.batch_done: dict[int, str] = {}
+        with log.open('x') as err:
+            self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=err, text=True, bufsize=1)
         while True:
             line = self.p.stdout.readline()
             if not line:
@@ -74,6 +77,11 @@ class Engine:
         line = self.p.stdout.readline()
         if not line:
             raise RuntimeError("the engine exited")
+        if line.startswith('BDONE '):
+            slot = int(line.split()[1])
+            if slot in self.batch_done:
+                raise RuntimeError(f'duplicate BDONE for slot {slot}')
+            self.batch_done[slot] = line.strip()
         return line.rstrip("\n")
 
     def stop(self) -> int:
@@ -102,19 +110,6 @@ def read_pack(path: Path) -> dict:
     shape = [int(x) for x in out.get("shape", [])]
     if len(shape) != 2:
         raise SystemExit(f"run_card_coverage: output.weight has shape {shape}, expected 2-D")
-    n_in, n_out = shape
-    if type_id == 14 and n_in == 2560 and n_out > 0 and n_out % 16 == 0 and n_out <= Q6K_VHEAD_TCAP:
-        form = "proxy"
-        why = "Q6_K with vproxy (q6k_vhead); head_logits_ is a separate buffer"
-    elif type_id == 8 and n_in in (80 * 32, 64 * 32):
-        form = "no-proxy"
-        why = "Q8_0 bit planes (q80p_vhead/q80p_mmvq); head_logits_ aliases staging_"
-    elif type_id in NATIVE_MMVQ_TYPES:
-        form = "no-proxy"
-        why = f"{out.get('type')} native_mmvq path; head_logits_ aliases staging_"
-    else:
-        form = "unsupported"
-        why = f"output.weight type {type_id} is not native_mmvq supported"
     kv = meta.get("gguf_kv", {})
     arch = str(kv.get("general.architecture", "qwen4exp"))
     try:
@@ -128,8 +123,6 @@ def read_pack(path: Path) -> dict:
         "output_type": out.get("type", str(type_id)),
         "output_type_id": type_id,
         "output_shape": shape,
-        "head_form": form,
-        "head_why": why,
         "layers": layers,
         "experts": experts,
         "ple_layers": kv.get(f"{arch}.ple.layers"),
@@ -167,6 +160,11 @@ def check_log(text: str, info: dict, pack: dict, prompts: list[str], expected_sp
     ev: dict = {}
 
     lines = text.splitlines()
+    markers = [line for line in lines if line.startswith('halo verify: head proxy=')]
+    ev['verifier_head'] = markers
+    expected = HEAD_RECORDS[pack['head_form']]
+    if markers != [expected]:
+        problems.append(f'expected one verifier record {expected!r}, got {markers!r}')
     errs = [l for l in lines if re.match(r"^halo[^:]*: error: ", l)]
     cuda_bad = [l for l in lines if re.search(
         r"(CUDA error|cudaError|illegal memory access|device-side assert|unspecified launch failure|misaligned address)",
@@ -220,10 +218,7 @@ def check_log(text: str, info: dict, pack: dict, prompts: list[str], expected_sp
         if ev["prefilled_slots"] <= 0:
             problems.append("no expert slots pre-filled from the profile")
 
-    if expected_spec >= 2:
-        need(r"^halo mtp: draft geometry: n_embd", "MTP draft geometry line")
-        if pack["head_form"] == "proxy":
-            pass
+    need(r"^halo mtp: draft geometry: n_embd", "MTP draft geometry line")
 
     # Solo verify windows: one decode timing line per GEN request (first len(prompts)).
     dt_re = re.compile(
@@ -236,6 +231,8 @@ def check_log(text: str, info: dict, pack: dict, prompts: list[str], expected_sp
     for i, (windows, avg_t, cpu, entries, hits, pcie) in enumerate(dts[:len(prompts)]):
         if int(windows) <= 0:
             problems.append(f"solo request {i}: decode timing has no windows")
+        if float(avg_t) <= 1:
+            problems.append(f"solo request {i}: no multi-row window")
         if float(cpu) <= 0.0:
             problems.append(f"solo request {i}: decode timing has no CPU experts (expert misses)")
     ev["solo_decode_timing"] = [
@@ -288,20 +285,15 @@ def check_log(text: str, info: dict, pack: dict, prompts: list[str], expected_sp
          "drafts_accepted": int(a), "drafts_offered": int(o)}
         for t, s, r, a, o in ss
     ]
-    if expected_spec >= 2:
-        if not ss:
-            problems.append("missing halo batch spec line (batch speculation path)")
-        else:
-            for i, (t, s, r, a, o) in enumerate(ss):
-                if float(s) <= 1.0:
-                    problems.append(f"batch spec {i}: slots/window {s} does not prove a two-slot window")
-                if float(r) <= 1.0:
-                    problems.append(f"batch spec {i}: rows/window {r} is not multi-row")
-                if int(o) <= 0:
-                    problems.append(f"batch spec {i}: no drafts offered")
-    else:
-        if not bs or max(float(r) for _, r, _, _, _ in bs) <= 1.0:
-            problems.append("batch summary does not prove a multi-row window with spec disabled")
+    if not ss:
+        problems.append("missing halo batch spec line (batch speculation path)")
+    for i, (t, s, r, a, o) in enumerate(ss):
+        if float(s) <= 1.0:
+            problems.append(f"batch spec {i}: slots/window {s} does not prove a two-slot window")
+        if float(r) <= 1.0:
+            problems.append(f"batch spec {i}: rows/window {r} is not multi-row")
+        if int(o) <= 0:
+            problems.append(f"batch spec {i}: no drafts offered")
 
     # Startup INFO line: exact runtime flags of this start.
     if not info:
@@ -329,33 +321,26 @@ def main() -> int:
     ap.add_argument("--prompts", default="prose,conv", help="two bench fixture names for slots 0 and 1")
     ap.add_argument("--log-dir", default=".")
     ap.add_argument("--report", default="")
-    ap.add_argument("--expect-head", choices=("any", "proxy", "no-proxy"), default="any")
+    ap.add_argument("--expect-head", choices=HEAD_RECORDS, required=True)
     ap.add_argument("--fixtures", default=str(ROOT / "data" / "bench"))
     ap.add_argument("--profile", default=str(ROOT / "data" / "profiles" / "qwen4exp-48x512.prof"))
-    argv = sys.argv[1:]
-    cut = argv.index("--") if "--" in argv else len(argv)
-    a = ap.parse_args(argv[:cut])
-    extra = argv[cut + 1:]
+    a = ap.parse_args()
+    if a.tokens <= 0:
+        ap.error('the token count must be positive')
 
     pack = read_pack(Path(a.model))
     print(f"pack: {pack['path']} ({pack['name']})")
     print(f"output.weight: {pack['output_type']} (type {pack['output_type_id']}) shape {pack['output_shape']}")
-    print(f"head form: {pack['head_form']} - {pack['head_why']}")
-    if a.expect_head != "any" and pack["head_form"] != a.expect_head:
-        print(f"HEAD FORM MISMATCH: expected {a.expect_head}, this pack gives {pack['head_form']}",
-              file=sys.stderr)
-        return 1
 
     names = [p.strip() for p in a.prompts.split(",") if p.strip()]
-    if len(names) != 2:
-        print("run_card_coverage: --prompts needs exactly two names for batch slots 0 and 1", file=sys.stderr)
-        return 2
+    if len(names) != 2 or names[0] == names[1]:
+        ap.error('--prompts needs two distinct names')
     pairs = [(n, bi.fixture_ids(Path(a.fixtures), n)) for n in names]
 
     cmd = [a.engine, "--serve", "--model", a.model, "--batch", "2", "--prompt-cache", "0",
            "--max-context", "8192", "--spec", "8", "--suffix-draft", "0", "--prefill", "512",
            "--expert-cache", "512", "--adapt-swaps", "0", "--mmap-experts",
-           "--expert-profile", a.profile, "--decode-timing", *extra]
+           "--expert-profile", a.profile, "--decode-timing"]
     log_dir = Path(a.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "verifier_staging_card.log"
@@ -363,7 +348,7 @@ def main() -> int:
     print("log:", log_path)
 
     eng = None
-    report: dict = {"pack": pack, "command": cmd, "tokens": a.tokens, "prompts": names}
+    report = {"pack": pack, "expected_head": a.expect_head, "command": cmd, "tokens": a.tokens, "prompts": names}
     try:
         try:
             eng = Engine(cmd, log_path)
@@ -392,6 +377,7 @@ def main() -> int:
         report["solo"] = solo
         report["solo_done"] = solo_done
         report["batch"] = {str(k): v for k, v in together.items()}
+        report['batch_done'] = eng.batch_done
         report["batch_wall_s"] = wall
 
         rc = eng.stop()
@@ -401,28 +387,23 @@ def main() -> int:
             print(f"engine exited with code {rc}", file=sys.stderr)
             return 2
 
-        mismatches = []
+        text = log_path.read_text(errors="replace")
+        problems, ev = check_log(text, info, dict(pack, head_form=a.expect_head), names, 8)
+        report["evidence"] = ev
+        if set(report['batch_done']) != {0, 1}:
+            problems.append('expected BDONE for slots 0 and 1')
         for b, (name, _) in enumerate(pairs):
             got = together.get(b, [])
             want = solo[name]
+            done = solo_done[name]
+            if len(want) != a.tokens or done['generated'] != a.tokens or done['finish'] != 'length':
+                problems.append(f'incomplete solo request {name}: {done}')
+            end = report['batch_done'].get(b, '').split()
+            if len(end) != 7 or end[2:4] != [str(a.tokens), 'length'] or len(got) != a.tokens:
+                problems.append(f'incomplete batch slot {b}: {end}')
             if got != want:
-                mismatches.append((b, name, len(want), len(got),
-                                   next((i for i, (x, y) in enumerate(zip(want, got)) if x != y),
-                                        min(len(want), len(got)))))
-            if not got:
-                mismatches.append((b, name, len(want), 0, 0))
-        if mismatches:
-            for b, name, lw, lg, at in mismatches:
-                print(f"OUTPUT DIFFERS: slot {b} ({name}) solo {lw} tokens, batch {lg} tokens, first difference at {at}",
-                      file=sys.stderr)
-            return 1
-        for b, (name, _) in enumerate(pairs):
-            print(f"batch slot {b} ({name}): {len(together[b])} tokens, IDENTICAL to solo")
-
-        text = log_path.read_text(errors="replace")
-        expected_spec = int(info.get("spec", "1")) if info.get("spec") else 1
-        problems, ev = check_log(text, info, pack, names, expected_spec)
-        report["evidence"] = ev
+                at = next((i for i, (x, y) in enumerate(zip(want, got)) if x != y), min(len(want), len(got)))
+                problems.append(f'slot {b} ({name}) differs from solo at token {at}')
         report["problems"] = problems
         if a.report:
             Path(a.report).write_text(json.dumps(report, indent=2))
@@ -436,10 +417,7 @@ def main() -> int:
         print(f"COVERED: PLE active ({ev.get('ple_rows')} rows)")
         print(f"COVERED: expert cache misses (slots={ev.get('expert_cache_slots')}, "
               f"solo hit rate={[d['pct'] for d in ev.get('solo_hit_rate', [])]}%)")
-        print(f"COVERED: head form {pack['head_form']}: {pack['head_why']}")
-        other = "no-proxy (head_logits_ aliases staging_)" if pack["head_form"] == "proxy" else "proxy (Q6_K vproxy)"
-        print(f"NOT COVERED BY THIS RUN: head form {other}. Run a second pack that provides it; "
-              "see README.md.")
+        print('COVERED:', ev['verifier_head'][0])
         print("RESULT: PASS")
         return 0
     finally:
