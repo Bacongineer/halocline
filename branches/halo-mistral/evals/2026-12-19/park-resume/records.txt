@@ -1,0 +1,34 @@
+PASSED: 36 checks, 0 failures
+first
+halo mistral5: expert cache: 130 slots per layer (3640 slots, 11.33 GiB)
+T SHA256 523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c
+DONE 16 98 1654.9 431.2 length 0 0 0 3844 4480 0 0 0.0 98 0
+fresh
+halo mistral5: expert cache: 130 slots per layer (3640 slots, 11.33 GiB)
+T SHA256 307e872b0d880f94602223c6ae8fb4cec2118b3b0413a09c1e9d8cfa22ea27d0
+DONE 32 117 1920.8 1406.6 length 0 0 0 7538 8960 0 0 0.0 117 0
+switch
+halo mistral5: expert cache: 130 slots per layer (3640 slots, 11.33 GiB)
+halo serve: conversation cache: restored 113 tokens (live) in 1.5 ms; parked=1 bytes=63847208
+halo serve: conversation cache: restored 34 tokens (checkpoint) in 1.4 ms; parked=1 bytes=96518212
+T SHA256 523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c
+DONE 16 98 1654.7 430.7 length 0 0 0 3844 4480 0 0 0.0 98 0
+CONV parked=1 bytes=64492832 evictions=0
+T SHA256 bb1cab84ec6b4e0b4ef6519ecfc6c4c0bee59ab3e9c25ca8eca8832a59190375
+DONE 16 35 468.4 379.6 length 0 0 0 4006 4480 0 0 0.0 35 0
+CONV parked=1 bytes=63847208 evictions=0
+CONV parked=1 bytes=63847208 evictions=0 restored=113 restored_ms=1.5
+T SHA256 307e872b0d880f94602223c6ae8fb4cec2118b3b0413a09c1e9d8cfa22ea27d0
+DONE 32 117 52.4 880.4 length 0 0 113 7499 8960 0 0 0.0 4 0
+CONV parked=1 bytes=96518212 evictions=0
+CONV parked=1 bytes=96518212 evictions=0 restored=34 restored_ms=1.4
+T SHA256 5db8b5272cac5352d49ae43f9cca178358a747e0e7f548933f6896ed4513f269
+DONE 5 35 6.9 138.9 cancel 0 0 34 1124 1400 0 0 0.0 1 0
+CONV parked=1 bytes=63734524 evictions=1
+T SHA256 afe8a988efc24b1007b31f0e32f1d424bb3fc83a619f58b96e61d5921557566a
+DONE 16 15 254.1 364.5 length 0 0 0 4053 4480 0 0 0.0 15 0
+CONV parked=1 bytes=63642248 evictions=2
+T SHA256 523d7f6c46d2fee1a8e5f241008e49493b5177b47741763d56634f4f05a5fe2c
+DONE 16 98 871.7 376.8 length 0 0 0 3975 4480 0 0 0.0 98 0
+T SHA256 307e872b0d880f94602223c6ae8fb4cec2118b3b0413a09c1e9d8cfa22ea27d0
+DONE 32 117 36.6 803.6 length 0 0 113 7678 8960 0 0 0.0 4 0
