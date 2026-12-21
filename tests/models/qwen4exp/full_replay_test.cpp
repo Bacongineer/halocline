@@ -4,6 +4,43 @@
 
 #include <cstdio>
 
+namespace halo::core {
+struct WeightTableFixture {
+    static bool check_projections() {
+        WeightTable table;
+        for (const char* name : {"attn_qkv.weight", "attn_gate.weight", "ssm_out.weight", "ssm_alpha.weight",
+                                 "ssm_beta.weight", "ssm_conv1d.weight", "ssm_norm.weight", "ssm_dt.bias", "ssm_a"}) {
+            table.table_.emplace(std::string("blk.0.") + name, WeightRef{});
+        }
+        ModelGeometry g;
+        float input = 0;
+        for (const char* name : {"attn_qkv.weight", "attn_gate.weight", "ssm_out.weight"}) {
+            auto& w = table.table_.at(std::string("blk.0.") + name);
+            w.ne0 = g.n_embd;
+            w.ne1 = g.ssm_conv_channels;
+            w.code_bits = 4;
+            w.native_type = 23;
+            w.native_data = &input;
+            w.resident = false;
+        }
+        std::string err;
+        auto refused = [&](const char* reason) {
+            err.clear();
+            if (!gdn_layer(table, g, 0, {}, &input, nullptr, &table, err) && err.find(reason) == 0) return true;
+            std::fprintf(stderr, "expected %s, got %s\n", reason, err.c_str());
+            return false;
+        };
+        // Missing scratch stops native dispatch before its first kernel. A canonical output still needs planes.
+        if (!refused("blk.0.attn_qkv.weight: native projection requires matching FP32 input and session scratch"))
+            return false;
+        auto& out = table.table_.at("blk.0.ssm_out.weight");
+        out.native_data = nullptr;
+        out.resident = true;
+        return refused("blk.0.ssm_out.weight: the planes add up to 0 B");
+    }
+};
+}  // namespace halo::core
+
 namespace {
 int stream_tag, graph_tag;
 int created, begun, ended, streams_freed, graphs_freed;
@@ -34,6 +71,7 @@ extern "C" cudaError_t __wrap_cudaGraphDestroy(cudaGraph_t graph) {
 }
 
 int main() {
+    if (!halo::core::WeightTableFixture::check_projections()) return 5;
     namespace q = halo::models::qwen4exp;
     q::Options o;
     o.tokens = {42};
