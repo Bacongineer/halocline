@@ -22,6 +22,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "graph_plan.hpp"
 #include "parked_cells.hpp"
 #include "state_slots.hpp"
 #include "reset_extents.hpp"
@@ -858,9 +859,11 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8, bool no_gdp_graphs)
         : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8), dirty_target_(max_ctx_),
           dirty_drafter_(max_ctx_) {
+        // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
+        if (no_gdp_graphs) graph_poisoned_ = true;
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -869,6 +872,9 @@ public:
         if (profile_) halo::log::info("halo mistral5", "profiling enabled (HALO_MISTRAL_PROFILE); each block syncs for event timing");
     }
     ~Session() override {
+        // Graph execs first: they bake pointers into every owned buffer. Then the buffers, then the stream, so
+        // no queued kernel can reference a freed buffer (branches/halo-mistral/GDP-GRAPH.md).
+        disable_graphs();
         if (profile_) {
             profiler_.print_summary();
             profiler_.shutdown();
@@ -891,9 +897,9 @@ public:
         if (router_event_) cudaEventDestroy(router_event_);
         if (restore_start_) cudaEventDestroy(restore_start_);
         if (restore_end_) cudaEventDestroy(restore_end_);
-        if (stream_) cudaStreamDestroy(stream_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
+        if (stream_) cudaStreamDestroy(stream_);
     }
 
     bool init(std::string& err) {
@@ -1142,7 +1148,7 @@ public:
             if (!state_to_slot(0)) return fail("mistral5: saving the state before the verify window failed");
             state_capture_T_ = T;
         }
-        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture)) return fail("mistral5: forward failed");
+        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture, nullptr, true)) return fail("mistral5: forward failed");
         hk::SamplerParams sp{};
         sp.greedy = true;
         if (r.sampling != nullptr) sp = *r.sampling;
@@ -2005,11 +2011,111 @@ private:
         return true;
     }
 
+    // The GDP mixer launch sequence shared by the direct path and graph capture
+    // (branches/halo-mistral/GDP-GRAPH.md). The per-row-argument audit (see the doc): for a
+    // single-row decode-window call every argument here is fixed for the session - fixed buffers,
+    // the layer's fixed state/history/weight addresses, t = 0, and no settle copies (T - 1 == 0).
+    // Nothing varies with the row position, so the capture stays valid for the session lifetime.
+    bool gdp_sequence(const LayerW& b, int T, bool save_state_rows) {
+        using namespace kernels;
+        float* state = gdp_state_ + ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
+        float* hist_base = conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
+        float* qhist = hist_base;
+        float* khist = hist_base + 3 * 3072;
+        float* vhist = hist_base + 3 * 3072 + 3 * 9216;
+        pbegin(kProfProj, kProfBucketGdp);
+        proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
+        proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
+        proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
+        proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
+        proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
+        proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
+        pend();
+        pbegin(kProfGdp, kProfBucketGdp);
+        for (int t = 0; t < T; ++t) {
+            conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
+            conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
+            conv4_silu(vraw_ + (size_t) t * 4608, vhist, b.gdp_vconv, 4608, vconv_ + (size_t) t * 4608, stream_);
+            gdp_recurrence(qconv_ + (size_t) t * 3072, kconv_ + (size_t) t * 9216, vconv_ + (size_t) t * 4608,
+                           decay_ + (size_t) t * 24, beta_ + (size_t) t * 72, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
+                           kGdpK, kGdpV, kHouse, state, gdp_raw_ + (size_t) t * 1536, stream_);
+            rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
+                                 kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
+            if (save_state_rows && t < T - 1) {
+                const int slot = state_slot_after_row(t);
+                const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
+                const size_t conv_layer = (size_t) 3 * kConvCh;
+                const size_t gi = (size_t) b.gdp_index;
+                if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
+                                    gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
+                                    cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
+                                    conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
+                                    cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                    return false;
+            }
+        }
+        pend();
+        pbegin(kProfProj, kProfBucketGdp);
+        proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
+        pend();
+        return true;
+    }
+
+    // Captures the GDP sequence for one layer at the first eligible decode call, before any kernel of that
+    // call runs. A failed sequence still ends the capture so the stream never stays in capture mode.
+    bool capture_gdp_graph(const LayerW& b, int T) {
+        const uint64_t k = graph_plan_key(b.gdp_index, kv_fp8_, tc_enabled_);
+        if (graphs_.count(k) != 0) return true;
+        cudaGraph_t g = nullptr;
+        cudaGraphExec_t ex = nullptr;
+        bool ok = cudaStreamBeginCapture(stream_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+        if (ok) {
+            ok = gdp_sequence(b, T, false);
+            if (cudaStreamEndCapture(stream_, &g) != cudaSuccess || g == nullptr) ok = false;
+        }
+        if (ok) ok = cudaGraphInstantiateWithFlags(&ex, g, 0) == cudaSuccess && ex != nullptr;
+        if (g != nullptr) cudaGraphDestroy(g);
+        if (!ok) {
+            halo::log::error("halo mistral5", "gdp graph capture failed (layer %d); graphs disabled", b.gdp_index);
+            disable_graphs();
+            return false;
+        }
+        graphs_.emplace(k, ex);
+        ++graph_captures_;
+        halo::log::info("halo mistral5", "gdp graph capture %d: layer %d kv_fp8=%d tc=%d",
+                        graph_captures_, b.gdp_index, kv_fp8_ ? 1 : 0, tc_enabled_ ? 1 : 0);
+        return true;
+    }
+
+    // Destroys every captured graph exec and disables graphs for the rest of the session. Called before the
+    // owned buffers are freed (the graphs bake those pointers) and after any capture or launch failure.
+    void disable_graphs() {
+        for (auto& kv : graphs_) cudaGraphExecDestroy(kv.second);
+        graphs_.clear();
+        graph_poisoned_ = true;
+        // A failed capture or launch leaves the CUDA last error set. A later direct kernel's own check()
+        // would report that stale error instead of its own launch result.
+        (void) cudaGetLastError();
+    }
+
     bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows,
-                      const float* embed_override = nullptr) {
+                      const float* embed_override = nullptr, bool is_decode = false) {
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
+        const bool graph_eligible =
+            graph_plan_decision(is_decode, T, need_logits, profile_, need_hidden, save_state_rows, false,
+                                graph_poisoned_) == GraphPlan::kCapture;
+        // Eager capture: every GDP layer graph is captured on the first eligible decode call before any
+        // kernel of this call runs, so a capture failure leaves session state untouched and the row runs
+        // direct. disable_graphs has already destroyed any execs stored in this pre-pass and poisoned graphs.
+        if (graph_eligible && graphs_.empty()) {
+            for (const LayerW& b : m.layers) {
+                if (b.mixer_kind != 0) continue;
+                if (!capture_gdp_graph(b, 1)) break;
+            }
+        }
         const auto prof_wall0 = std::chrono::steady_clock::now();
         if (profile_) profiler_.begin_block();
         pbegin(kProfWide, kProfBucketCommon);
@@ -2054,48 +2160,20 @@ private:
                 pend();
             }
             if (b.mixer_kind == 0) {
-                const size_t state_off = ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
-                float* state = gdp_state_ + state_off;
-                float* hist_base = conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
-                float* qhist = hist_base;
-                float* khist = hist_base + 3 * 3072;
-                float* vhist = hist_base + 3 * 3072 + 3 * 9216;
-                pbegin(kProfProj, kProfBucketGdp);
-                proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
-                proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
-                proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
-                proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
-                proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
-                proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
-                pend();
-                pbegin(kProfGdp, kProfBucketGdp);
-                for (int t = 0; t < T; ++t) {
-                    conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
-                    conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
-                    conv4_silu(vraw_ + (size_t) t * 4608, vhist, b.gdp_vconv, 4608, vconv_ + (size_t) t * 4608, stream_);
-                    gdp_recurrence(qconv_ + (size_t) t * 3072, kconv_ + (size_t) t * 9216, vconv_ + (size_t) t * 4608,
-                                   decay_ + (size_t) t * 24, beta_ + (size_t) t * 72, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
-                                   kGdpK, kGdpV, kHouse, state, gdp_raw_ + (size_t) t * 1536, stream_);
-                    rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
-                                         kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
-                    if (save_state_rows && t < T - 1) {
-                        const int slot = state_slot_after_row(t);
-                        const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
-                        const size_t conv_layer = (size_t) 3 * kConvCh;
-                        const size_t gi = (size_t) b.gdp_index;
-                        if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
-                                            gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
-                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
-                            cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
-                                            conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
-                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
-                            return false;
+                // Eager capture: every GDP layer graph is captured on the first eligible decode call before
+                // any kernel of that call runs, so a capture failure leaves session state untouched and the
+                // row runs direct. A failed launch still fails the row.
+                if (graph_eligible && !graph_poisoned_) {
+                    // A failed graph launch is never re-run as a direct sequence (design rule: state
+                    // updates execute exactly once).
+                    if (cudaGraphLaunch(graphs_[graph_plan_key(b.gdp_index, kv_fp8_, tc_enabled_)],
+                                        (cudaStream_t) stream_) != cudaSuccess) {
+                        disable_graphs();
+                        return false;
                     }
+                } else {
+                    if (!gdp_sequence(b, T, save_state_rows)) return false;
                 }
-                pend();
-                pbegin(kProfProj, kProfBucketGdp);
-                proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
-                pend();
             } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
@@ -2291,6 +2369,9 @@ private:
     int32_t* group_rows_dev_ = nullptr;
     int32_t* group_entries_dev_ = nullptr;
     uint64_t* group_blob_dev_ = nullptr;
+    std::unordered_map<uint64_t, cudaGraphExec_t> graphs_;  // single-row GDP mixer captures, keyed by graph_plan_key
+    int graph_captures_ = 0;                                // logged once per capture
+    bool graph_poisoned_ = false;                           // a capture or launch failure disabled graphs
     int32_t* group_rows_host_ = nullptr;
     int32_t* group_entries_host_ = nullptr;
     uint64_t* group_blob_host_ = nullptr;
@@ -2475,9 +2556,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, bool no_gdp_graphs, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, no_gdp_graphs);
     if (!s->init(err)) return nullptr;
     return s;
 }

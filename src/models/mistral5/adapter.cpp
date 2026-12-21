@@ -19,14 +19,16 @@ namespace {
 
 class Loaded final : public model::LoadedModel {
 public:
-    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8) {}
+    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8,
+           bool no_gdp_graphs)
+        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8),
+          no_gdp_graphs_(no_gdp_graphs) {}
 
     const model::ModelDesc& desc() const override { return d_; }
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
-        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, err);
+        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, no_gdp_graphs_, err);
         if (!out) return {model::Status::Error, err};
         return {};
     }
@@ -38,6 +40,7 @@ private:
     int spec_ = 0;
     bool draft_ = false;
     bool kv_fp8_ = false;
+    bool no_gdp_graphs_ = false;
 };
 
 class Adapter final : public model::ModelAdapter {
@@ -127,7 +130,7 @@ public:
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
-                                       req.spec, req.draft, req.kv == "fp8");
+                                       req.spec, req.draft, req.kv == "fp8", req.diag_no_gdp_graphs);
         return {};
     }
 
