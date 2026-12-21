@@ -1,0 +1,23 @@
+Control: halo-mistral 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Only tests/model/adapter_builtin_test.cpp changed for this check.
+The control generated three registrations but checked two names. See control/registry.inc and control/registry/log in raw.tar.gz.
+The original test exited 1. Its executable SHA256 was c2992e2006a7f45ec138febb11f08bafe2a002dc6b1c8cd970d2f70212bade09.
+The original lease is in the integrated-unpack evaluation at b13c31d0bc7566650b6b5333daeaa0a7a6b6e354 on the MXFP4 branch.
+
+See build.log for the CMake and Ninja commands. Release sm_89 with WERROR completed 820 steps without warnings.
+The second configuration built only adapter_builtin_test and its dependencies with both Qwen models and no Mistral.
+Run tools/verify.sh build with PYTHON set to the test interpreter. The initial run hid CUDA and set HALO_BIN to build/bin/halocline.
+The server suite, structure checks, converter, migration, long-context, depth, label and CPU checks passed. CTest registered 115 CPU tests.
+The tool suite failed because halocline-bench --print-command reported no visible GPU. See verify.log.
+The same tool modules ran with the device visible under lease 2068. The runner reported 63 tests and two optional tokenizer skips.
+See tools/log for the result and the unrelated file warnings from ppl_gate.py.
+
+Run build/adapter_builtin_test in each configuration under an exclusive GPU lease. The test links the CUDA runtime but loads no model.
+ALL_MODELS checked three registrations. QWEN_ONLY checked two registrations and the Mistral refusal with the rebuild option.
+Both checks preserved the exact count after double registration. Both passed.
+For each integrated PR, run python3 overlay.py TEST_SOURCE PR_ROOT NEW_OUTPUT_DIR. Use the corrected test source and the existing PR build.
+Run the new adapter_builtin_test under the lease. The test linked against each branch's own libraries and passed in all three cases.
+See link139.txt, link138.txt and link145.txt for the commits, library hashes and commands. These checks do not modify those PRs.
+The original failures remain in the integrated-unpack, integrated-history and integrated-attention evaluations on their respective branches.
+
+See job.json for all selected paths and digests. ALL_MODELS.lease records the host, service state and results.
+RTX 4090, 450 W limit, driver 620.85.02. Production stayed inactive with zero restarts. No performance or quality claim.
