@@ -1,0 +1,20 @@
+Grouped W1. RTX 4090 at 450 W, driver 620.85.02. Release sm_89. Two separate ABBA comparisons.
+A: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. B: 69d723270a79401835def82a57e4d9c45614ae1a.
+Production stayed inactive. Each A1.lease records timestamp, zero restarts and load. Each job.json gives commands and hashes.
+
+Use absolute paths. EVAL is this directory. OLD is the adjacent unpack-clocks directory.
+Run `python3 EVAL/prepare.py OLD PAUSED` and `python3 EVAL/first.py OLD FIRST` with new destination paths.
+Extract raw.tar.gz and first.tar.gz in separate empty directories.
+Run `python3 OLD/check139.py` inside the first extraction and `python3 FIRST/score.py` inside the second.
+For new runs, follow OLD/run-record.txt with profile.py from PAUSED/recipe or FIRST/recipe. Use exclusive GPU admission.
+
+Lease 2096, raw.tar.gz: add 3 ms after each warmup batch and after the final snapshot of each timed batch.
+Lease 2097, first.tar.gz: keep the pauses and time W1 first. A single untimed FFN still supplies the reference rows.
+Each sample covers 128 calls. The pauses are outside the CUDA events. Each arm has 32 samples per kernel.
+See comparison.txt and first.txt for medians, logical weight rates and clock groups. All eight outputs matched the frozen capture.
+
+Both candidate W1 medians beat both controls in each run. Mean time across arm medians fell 23.46% and 23.42%, respectively.
+No W1 boundary snapshot had an active reason under mask 0xcc. Control SM clocks read 2730 MHz. Candidate readings never exceeded that value.
+In the second run, five B1 batches reported 2205 MHz at both boundaries. These are snapshots, not continuous clock measurements.
+Neither run has a W1 clock pair common to all four arms. Do not pool samples across runs or treat these as clock-matched estimates.
+The isolated W1 gain repeated under both orders. It does not establish a decode gain.
