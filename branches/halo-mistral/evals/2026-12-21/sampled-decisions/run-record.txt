@@ -1,0 +1,20 @@
+A is upstream `9fba0bb`. S adds only the diagnostic barrier to A. B uses `116dc1e`.
+Use `../sampled-ids/build.py` for the ID client and barrier object. Keep the reference checkout unchanged.
+Run `python3 decision.py ROOT OUT NAME` on Release Ninja builds. Use decisionREF, decisionSYNC and decisionNEW.
+Append the absolute path of `ops.cu.o` for decisionSYNC. The three probes share the same host object.
+
+Lease 2104 used six cold launches at 124 slots per layer. Every run fixed the window limit at four.
+After each original pick, `sample_tokens_probe` replays the same logits, history, seed and counter.
+Every replay must return the original ID. DRAW includes the input, pick and ordered survivors with hexadecimal FP32 probabilities.
+DRAFT contains the proposal ID, log probability and confidence. The comparison includes discarded verifier rows.
+`decisions.py` reconstructs each uniform from `src/kernels/cuda/philox.cuh`. Every FP32 cumulative distribution reproduced its original pick.
+This checks the exposed FP32 values, not internal double precision or all vocabulary logits. Probe timing is not a benchmark.
+
+All 905 draws, 1,858 survivor probabilities and 678 proposals matched per arm. All six replies stopped after 568 tokens.
+At window 21 the third draft was 1044. The top two probabilities differed by 0.00419229. Counter 43 selected the first.
+The earlier reverse-order run lacks these probabilities. Its shorter upstream reply remains unexplained. Keep the reference decision and BF16 gate open.
+
+RTX 4090, sm_89, 450 W. Pack: Mistral-5-Nano-MXFP4-mtp.halo.
+The service stayed inactive. Each lease records the start timestamp, restart count and arm loads.
+Each job.json records the commands, pack identity and SHA-256 pins. See build/ for the compiler and link commands.
+Run `sh steps.sh` to replay the archived checks without a GPU. The archive SHA-256 is `fa9fdfed6ec60267dca794a066b1c488d634a04ef3e90216988742a1be18aea4`.

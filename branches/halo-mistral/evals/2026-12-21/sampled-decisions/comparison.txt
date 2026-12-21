@@ -1,0 +1,18 @@
+450 W. A upstream, S upstream with a barrier, B shared tiles.
+arm tokens distinct windows accepted offered hits lookups ms/window passes/s host major faults ID digest
+A1 568 232 227 342 678 212408 260180 65.4855 15.2706 127 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+S1 568 232 227 342 678 212408 260180 65.2502 15.3256 3 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+B1 568 232 227 342 678 212408 260180 63.6648 15.7073 4 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+B2 568 232 227 342 678 212408 260180 64.1639 15.5851 1 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+S2 568 232 227 342 678 212408 260180 65.1683 15.3449 1 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+A2 568 232 227 342 678 212408 260180 64.6388 15.4706 5 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+All IDs, window widths, acceptance counts, suffix flags and logged confidences match.
+A and B means 65.06215 63.91435 B minus control (%) -1.764 both B faster than both controls True
+S and B means 65.20925 63.91435 B minus control (%) -1.986 both B faster than both controls True
+window 21 row 2, position 73 counter 43 draft 1044 pick 1044 uniform 0.10259145498275757 choices [(1044, 0.44595468044281006), (101021, 0.44176238775253296), (1320, 0.07057993113994598), (98880, 0.0417030043900013)] top gap 0.0041922926902771
+A1 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
+S1 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
+B1 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
+B2 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
+S2 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
+A2 227 windows, 905 draws, 1858 survivor probabilities, 678 proposals, 568 IDs, trace 154f676cee42345eddc367739c8b1bf2784a50593c69fa4c9a2b3ded4482836a
