@@ -7,6 +7,7 @@
 #include "vision.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/conversation_cache.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
@@ -21,17 +22,12 @@
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
 #include "graph_plan.hpp"
+#include "parked_cells.hpp"
 #include "state_slots.hpp"
 #include "reset_extents.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#ifndef MADV_POPULATE_READ
-#define MADV_POPULATE_READ 22
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -295,12 +291,10 @@ struct MistralProfiler {
         ++blocks;
         rows += (uint64_t) T;
         if (log_block) {
-            std::fprintf(stderr,
-                         "mistral5 profile block: rows=%d wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f router_wait=%.1f\n",
-                         T, wall_total_ms, block_gpu, host_gap, sync_ms, block_router_wait_ms);
+            halo::log::raw("mistral5 profile block: rows=%d wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f router_wait=%.1f\n",
+                           T, wall_total_ms, block_gpu, host_gap, sync_ms, block_router_wait_ms);
             for (int p = 0; p < kProfHead + 1; ++p) {
-                std::fprintf(stderr, "  %-10s gpu=%.2f wall=%.2f\n", prof_phase_name(p), block_gpu_ms[p],
-                             block_wall_ms[p]);
+                halo::log::raw("  %-10s gpu=%.2f wall=%.2f\n", prof_phase_name(p), block_gpu_ms[p], block_wall_ms[p]);
             }
         }
     }
@@ -315,28 +309,27 @@ struct MistralProfiler {
                 bucket_gpu[b] += gpu_ms[p][b];
                 bucket_wall[b] += wall_ms[p][b];
             }
-        std::fprintf(stderr,
-                     "mistral5 profile total: blocks=%llu rows=%llu wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f "
-                     "router_wait=%.1f\n",
-                     (unsigned long long) blocks, (unsigned long long) rows, total_wall_ms, total_gpu_ms,
-                     total_host_gap_ms, total_sync_ms, total_router_wait_ms);
-        std::fprintf(stderr, "  phase gpu ms:");
-        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_gpu[p]);
-        std::fprintf(stderr, " h_host=%.1f\n", total_host_gap_ms);
-        std::fprintf(stderr, "  phase wall ms:");
-        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_wall[p]);
-        std::fprintf(stderr, "\n");
-        std::fprintf(stderr, "  bucket gpu ms:");
+        halo::log::raw("mistral5 profile total: blocks=%llu rows=%llu wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f "
+                       "router_wait=%.1f\n",
+                       (unsigned long long) blocks, (unsigned long long) rows, total_wall_ms, total_gpu_ms,
+                       total_host_gap_ms, total_sync_ms, total_router_wait_ms);
+        halo::log::raw("  phase gpu ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) halo::log::raw(" %s=%.1f", prof_phase_name(p), phase_gpu[p]);
+        halo::log::raw(" h_host=%.1f\n", total_host_gap_ms);
+        halo::log::raw("  phase wall ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) halo::log::raw(" %s=%.1f", prof_phase_name(p), phase_wall[p]);
+        halo::log::raw("\n");
+        halo::log::raw("  bucket gpu ms:");
         for (int b = 0; b < kProfBucketCount; ++b)
-            std::fprintf(stderr, " %s=%.1f(%.1f wall)", prof_bucket_name(b), bucket_gpu[b], bucket_wall[b]);
-        std::fprintf(stderr, "\n");
-        std::fprintf(stderr, "  cells gpu ms:");
+            halo::log::raw(" %s=%.1f(%.1f wall)", prof_bucket_name(b), bucket_gpu[b], bucket_wall[b]);
+        halo::log::raw("\n");
+        halo::log::raw("  cells gpu ms:");
         for (int p = 0; p < kProfHead + 1; ++p)
             for (int b = 0; b < kProfBucketCount; ++b)
                 if (count[p][b] > 0)
-                    std::fprintf(stderr, " %s/%s=%.1f[%llu, %.1f wall]", prof_phase_name(p), prof_bucket_name(b),
-                                 gpu_ms[p][b], (unsigned long long) count[p][b], wall_ms[p][b]);
-        std::fprintf(stderr, "\n");
+                    halo::log::raw(" %s/%s=%.1f[%llu, %.1f wall]", prof_phase_name(p), prof_bucket_name(b),
+                                   gpu_ms[p][b], (unsigned long long) count[p][b], wall_ms[p][b]);
+        halo::log::raw("\n");
     }
     void shutdown() {
         for (Slot& sl : slots) {
@@ -394,16 +387,15 @@ struct Model {
     uint64_t weights_bytes = 0;
     std::map<std::string, TensorInfo> infos;
     std::map<std::string, void*> ptrs;
-    uint8_t* expert_map_raw = nullptr;
+    platform::MappedFile expert_map;
     std::vector<LayerW> layers;
     const uint16_t* tok_emb = nullptr;
     const uint16_t* out_head = nullptr;
     const uint16_t* final_norm = nullptr;
     const uint16_t* final_read = nullptr;
-    uint64_t experts_bytes = 0;
-    uint64_t experts_file_offset = 0;
     int expert_layers = kExpertLayers;
-    bool experts_pinned = false;
+    static constexpr uint64_t kPinChunk = 2ull << 30;
+    uint64_t pinned_bytes = 0;
     MtpW mtp;
     bool mtp_present = false;
     uint16_t* draft_head = nullptr;
@@ -413,14 +405,19 @@ struct Model {
     // MXFP8 trunk matrices: the handle returned by mat() is the E4M3 code pointer, mapped to its UE8M0 scales.
     mutable std::unordered_map<const uint16_t*, const uint8_t*> mx_scales;
 
+    void unregister_experts() {
+        for (uint64_t off = 0; off < pinned_bytes; off += kPinChunk) {
+            const cudaError_t e = cudaHostUnregister(const_cast<uint8_t*>(expert_map.data()) + off);
+            if (e != cudaSuccess)
+                halo::log::warn("halo mistral5", "cannot unregister expert pages: %s", cudaGetErrorString(e));
+        }
+        pinned_bytes = 0;
+    }
+
     ~Model() {
         if (draft_head != nullptr) cudaFree(draft_head);
         if (draft_map != nullptr) cudaFree(draft_map);
-        if (expert_map_raw != nullptr) {
-            if (experts_pinned) cudaHostUnregister(expert_map_raw);
-            munmap(expert_map_raw, (size_t) experts_bytes);
-            expert_map_raw = nullptr;
-        }
+        unregister_experts();
         if (weights_base != nullptr) {
             cudaFree(weights_base);
             weights_base = nullptr;
@@ -483,8 +480,8 @@ struct Model {
         if (moe_index < 0 || moe_index >= expert_layers || expert < 0 || expert >= kExperts)
             throw std::runtime_error("mistral5: expert index out of range");
         const uint64_t off = ((uint64_t) moe_index * kExperts + (uint64_t) expert) * kBlobBytes;
-        if (off + kBlobBytes > experts_bytes) throw std::runtime_error("mistral5: experts section is too short");
-        return expert_map_raw + off;
+        if (off + kBlobBytes > expert_map.size()) throw std::runtime_error("mistral5: experts section is too short");
+        return expert_map.data() + off;
     }
 };
 
@@ -690,26 +687,20 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         err = "mistral5: the pack has no experts section";
         return nullptr;
     }
-    {
-        const int efd = ::open(path.c_str(), O_RDONLY);
-        if (efd < 0) {
-            err = "mistral5: cannot open " + path + " for the experts mapping";
-            return nullptr;
-        }
-        void* mp = ::mmap(nullptr, (size_t) es->bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, efd, (off_t) es->offset);
-        ::close(efd);
-        if (mp == MAP_FAILED) {
-            err = "mistral5: cannot map the experts section";
-            return nullptr;
-        }
-        m->expert_map_raw = (uint8_t*) mp;
-    }
-    m->experts_bytes = es->bytes;
-    m->experts_file_offset = es->offset;
-    if (m->experts_bytes < (uint64_t) kExpertLayers * kExperts * kBlobBytes) {
+    if (es->bytes < (uint64_t) kExpertLayers * kExperts * kBlobBytes) {
         err = "mistral5: the experts section is too short";
         return nullptr;
     }
+    platform::MapOptions view;
+    view.offset = es->offset;
+    view.bytes = es->bytes;
+    view.private_write = true;
+    auto mapped = platform::MappedFile::open_ro(path, &err, view);
+    if (!mapped) {
+        err = "mistral5: " + err;
+        return nullptr;
+    }
+    m->expert_map = std::move(*mapped);
     GgufFile gg(path);
     // MXFP8 trunk: type 44 .weight tensors carry a companion type 24 .qscale_weight UE8M0 tensor.
     std::map<std::string, uint32_t> gtypes;
@@ -817,27 +808,25 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
     if (want_pin) {
         const auto t0 = std::chrono::steady_clock::now();
         halo::log::info("halo mistral5", "populating mapped experts for pinning");
-        const int pr = ::madvise(m->expert_map_raw, (size_t) m->experts_bytes, MADV_POPULATE_READ);
+        const int pr = m->expert_map.populate_read() ? 0 : -1;
         halo::log::info("halo mistral5", "populate result %d in %.1f s", pr,
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         if (pr != 0) {
-            const size_t page = (size_t) ::sysconf(_SC_PAGESIZE);
+            const size_t page = platform::system_page_size();
             volatile uint8_t sink = 0;
-            for (uint64_t off = 0; off < m->experts_bytes; off += page) sink ^= m->expert_map_raw[off];
+            for (uint64_t off = 0; off < m->expert_map.size(); off += page) sink ^= m->expert_map.data()[off];
             (void) sink;
         }
-        bool all = true;
-        uint64_t off = 0;
-        const uint64_t chunk = 2ull << 30;
         halo::log::info("halo mistral5", "registering mapped experts");
-        while (off < m->experts_bytes) {
-            const uint64_t n = std::min(chunk, m->experts_bytes - off);
-            const cudaError_t e = cudaHostRegister(m->expert_map_raw + off, (size_t) n, cudaHostRegisterPortable);
+        uint64_t& off = m->pinned_bytes;
+        while (off < m->expert_map.size()) {
+            const uint64_t n = std::min(Model::kPinChunk, m->expert_map.size() - off);
+            const cudaError_t e = cudaHostRegister(const_cast<uint8_t*>(m->expert_map.data()) + off, (size_t) n,
+                                                   cudaHostRegisterPortable);
             if (e != cudaSuccess) {
                 (void) cudaGetLastError();
                 halo::log::warn("halo mistral5", "cudaHostRegister of mapped experts failed at %llu MiB: %s",
                                 (unsigned long long) (off >> 20), cudaGetErrorString(e));
-                all = false;
                 break;
             }
             off += n;
@@ -845,24 +834,18 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
                 halo::log::info("halo mistral5", "  registered %llu GiB in %.1f s", (unsigned long long) (off >> 30),
                                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         }
-        if (all) {
-            m->experts_pinned = true;
+        if (off == m->expert_map.size()) {
             halo::log::info("halo mistral5", "experts mapped and pinned in %.1f s (%.2f GiB)",
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
-                            (double) m->experts_bytes / 1073741824.0);
+                            (double) m->expert_map.size() / 1073741824.0);
         } else {
-            uint64_t u = 0;
-            while (u < off) {
-                const uint64_t n = std::min(chunk, off - u);
-                cudaHostUnregister(m->expert_map_raw + u);
-                u += n;
-            }
+            m->unregister_experts();
             halo::log::warn("halo mistral5", "experts stay unpinned; copies use the staging buffer");
         }
     }
     halo::log::info("halo mistral5", "%zu tensors, %.2f GiB on the GPU; experts %.2f GiB (%s)", m->infos.size(),
-                    (double) m->weights_bytes / 1073741824.0, (double) m->experts_bytes / 1073741824.0,
-                    m->experts_pinned ? "pinned page cache" : "mapped file");
+                    (double) m->weights_bytes / 1073741824.0, (double) m->expert_map.size() / 1073741824.0,
+                    m->pinned_bytes ? "pinned page cache" : "mapped file");
     return m;
 }
 
@@ -897,11 +880,10 @@ public:
         }
         if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && timing_tokens_ > 0) {
             const double n = (double) timing_tokens_;
-            std::fprintf(stderr,
-                         "mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f "
-                         "launch/other=%.1f\n",
-                         n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
-                         (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
+            halo::log::raw("mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f "
+                           "launch/other=%.1f\n",
+                           n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
+                           (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
         if (tc_handle_) {
             cublasDestroy(tc_handle_);
@@ -1405,6 +1387,16 @@ public:
     }
     int64_t disk_min_tokens() const override { return 8192; }
 
+    // The committed sparse cells go with the conversation: eight layers of [K | V] BF16 rows at 256 a row and
+    // one indexer K row of 128 BF16, at the original capacity strides. Only the BF16 layout is advertised;
+    // --kv fp8 rows are quantized per row and the drafter's cells are not part of the first version, so both
+    // report no image and the conversation is read again.
+    size_t cells_bytes(int64_t positions) const override {
+        if (!parks_cells() || positions < 0) return 0;
+        return parked::cells_bytes(kSparseLayers, kSparseHeadDim, kIdxDim, positions);
+    }
+    bool parks_cells() const override { return !kv_fp8_ && !draft_; }
+
 private:
     static Result fail(const std::string& s) { return {model::Status::Error, s}; }
 
@@ -1466,6 +1458,80 @@ private:
                cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) == cudaSuccess &&
                for_each_clear_span(target, n_target, target_rows, enqueue) &&
                for_each_clear_span(drafter, n_drafter, drafter_rows, enqueue);
+    }
+
+    // The committed sparse cells: one ConversationKv per sparse layer. Each holds the K plane rows in k, the
+    // V plane rows in v and the indexer K rows in k_scale, with the layout numbers parked_cells.hpp and
+    // branches/halo-mistral/PARKED-CELLS.md describe. K and V are separate device planes, so they are copied to
+    // their own ConversationBuffers.
+    Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: the parked cells pass the context");
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell save sync failed");
+        kv.clear();
+        for (int si = 0; si < kSparseLayers; ++si) {
+            core::ConversationKv k;
+            k.format = parked::kFormat16Bit;
+            k.cells = positions;
+            k.heads = parked::kHeads;
+            k.head_dim = kSparseHeadDim;
+            k.page_size = parked::kPageSize;
+            k.idx_dim = kIdxDim;
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
+            const size_t ik_bytes = parked::scale_bytes(kIdxDim, positions);
+            k.k.resize_for_overwrite(plane_bytes);
+            k.v.resize_for_overwrite(plane_bytes);
+            k.k_scale.resize_for_overwrite(ik_bytes);
+            const uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            const uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
+            const uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            bool ok = k.k.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) kc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.v.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) vc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.k_scale.visit(0, ik_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) ic + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      });
+            if (!ok) return fail("mistral5: reading the sparse cells back failed");
+            kv.push_back(std::move(k));
+        }
+        return {};
+    }
+
+    Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if ((int) kv.size() != kSparseLayers)
+            return fail("mistral5: a parked conversation has other caches");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: a parked conversation is longer than the context");
+        // Validate the whole image before any device write, so a partial restore never happens. parked_cells.hpp
+        // holds the rule the host test runs on the same fields.
+        for (const core::ConversationKv& k : kv) {
+            if (!parked::image_matches(k, kSparseHeadDim, kIdxDim, positions))
+                return fail("mistral5: a parked conversation has other caches");
+        }
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
+        raise_dirty_bounds(positions);
+        const auto up = [&](void* dev, const core::ConversationBuffer& from, size_t bytes) {
+            return from.visit(0, bytes, [&](const uint8_t* p, size_t n, size_t at) {
+                return cudaMemcpy((uint8_t*) dev + at, p, n, cudaMemcpyHostToDevice) == cudaSuccess;
+            });
+        };
+        for (int si = 0; si < kSparseLayers; ++si) {
+            const core::ConversationKv& k = kv[si];
+            uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
+            uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
+            const bool ok = up(kc, k.k, plane_bytes) && up(vc, k.v, plane_bytes) &&
+                            up(ic, k.k_scale, parked::scale_bytes(kIdxDim, positions));
+            if (!ok) return fail("mistral5: writing the sparse cells failed");
+        }
+        // The restored rows end at `positions`; the drafter tail starts over from there and no window stays.
+        pend_T_ = 0;
+        pend_pos_ = -1;
+        return {};
     }
 
     bool reset_state() {
