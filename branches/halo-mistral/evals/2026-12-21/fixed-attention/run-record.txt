@@ -1,0 +1,31 @@
+RTX 4090 at 450 W, driver 620.85.02, Release sm_89. Exclusive lease 2076.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. See job.json for the commands and hashes.
+The lease log records admission and load. Run `python3 -B EVAL/fixed.py` there to reproduce analysis.txt.
+Mistral 5 attention. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: f1aa8a0e10423f80eea17cef7874372e271334d9.
+Candidate tree: 8eed4025264811f441cd413c07e13857692efc37. The build ran before the merge commit. Use the tree and executable hashes for identification.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+Rebuild both revisions as in ../integrated-attention. Use its bench.py and the conv.ids file in its archive.
+The executable and fixture hashes match those in the earlier record.
+Use the control benchmark for both arms. Start a fresh process per arm in order A1 B1 B2 A2.
+Use `--spec 4 --draft-window 4`, seed 43, context 8192, BF16 KV and 124 slots per layer.
+The first window uses one row. Every later window uses four rows without suffix lookup.
+All arms stopped at 568 tokens in 227 windows. Each accepted 342 of 678 proposals.
+Widths, acceptance counts and confidence values matched in every window at logged precision.
+Each run had 212,408 expert hits in 260,180 lookups. These logs contain no output IDs.
+
+Adaptive runs only: `python3 -B EVAL/replay.py ROOT EVAL/../integrated-attention/raw.tar.gz` reproduces replay.txt.
+The policy uses elapsed round time. The replay sums the three logged phases before log and policy overhead.
+It skips the first cost update. It feeds back observed widths and acceptances, not predicted ones.
+It stops prediction before the first suffix selection. The lookup field at startup is always zero here.
+The W records show 14 or 15 suffix windows per adaptive run.
+The comparison changes only prior costs through the first differing width in each pair.
+It cannot recover full confidence precision or exact time. Later mismatches remain in replay.txt.
+
+The first adaptive pair chose different widths at window 18. Changing only prior costs reproduced both choices.
+The second adaptive pair matched all 243 windows at logged precision.
+The fixed run took 64.3872, 64.0533, 63.2396 and 65.1982 ms/window in ABBA order.
+Control and candidate means were 64.79270 and 63.64645 ms/window, or 15.43440 and 15.71245 mean passes/s.
+Both candidates beat both controls. The mean reduction was 1.77 percent of the control mean.
+This is one fixed-width diagnostic. It does not establish a gain under the default policy.
+The frozen kernel race and BF16 gate remain open.
