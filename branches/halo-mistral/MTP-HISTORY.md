@@ -39,7 +39,6 @@ The [kernel report](https://github.com/T-Crypt/halocline/pull/138#issuecomment-7
 
 The [active comparison](evals/2026-12-19/history-active/) matched greedy tokens but not draft counts. The [drafting run](evals/2026-12-20/history-draft/) had a cold opening control. Neither record proves tile execution or a speed gain. The Mistral quality adapter forces `--spec 0`. The frozen-base gate measures trunk quality, not draft history.
 
-Still open, listed for the card window:
+The [session check](evals/2026-12-21/history-session/) matched all 144 greedy IDs at 124 slots per layer. The control accepted 71 of 83 drafts. The candidate accepted 85 of 103. The policy uses confidence and measured window cost. The totals do not isolate a numerical difference.
 
-- Cache bytes, tail position and subsequent draft IDs against the per-row history path.
-- Draft acceptance and expert cache capacity measured separately.
+In a separate diagnostic, the first text prefill used twelve eight-row tiles. Each path used the same sequence of eleven hidden rows. Both the full and split updates matched the per-row K, V and indexer keys through cell 9. The pending tail and the next three draft IDs matched. This checks one prefix, not an entire draft stream. The frozen-base gate and the active window profile remain open.
