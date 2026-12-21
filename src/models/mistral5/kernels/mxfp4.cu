@@ -3,11 +3,11 @@
 
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/narrow_bf16.cuh"
+#include "halo/log.hpp"
 
 #include <cuda_runtime.h>
 
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 
 namespace halo::models::mistral5::kernels {
@@ -16,7 +16,6 @@ using ::halo::kernels::bf16_from_f32;
 using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
-constexpr int kBlobBytes = 3342336;
 constexpr int kW1Bytes = 4096 * 384;
 constexpr int kW1Scales = 4096 * 24;
 constexpr int kW2Off = kW1Bytes + kW1Scales;
@@ -88,7 +87,7 @@ __global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float*
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
-        std::fprintf(stderr, "mistral5 %s: %s\n", what, cudaGetErrorString(e));
+        halo::log::error("halo mistral5", "%s: %s", what, cudaGetErrorString(e));
         std::abort();
     }
 }
@@ -98,7 +97,7 @@ inline void check(const char* what) {
 void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, const float* weights, int latent, int hidden,
                       float* scratch_h, float* out, void* stream) {
     if (n_exp <= 0 || latent != 768 || hidden != 4096) {
-        std::fprintf(stderr, "mistral5 mxfp4_expert_ffn: bad shape\n");
+        halo::log::error("halo mistral5", "mxfp4_expert_ffn: bad shape");
         std::abort();
     }
     const int warps = 8, threads = warps * 32;

@@ -95,6 +95,7 @@ struct LoadRequest {
     std::string profile_dir;          ///< the engine's data/profiles, where a model finds the files its name keys
     int draft_experts = 32;           ///< the drafter's routed experts each stage keeps (0: all)
     bool diag_tier_frozen = false;    ///< diagnostic: the VRAM tier keeps what it holds, no bus copy and no promotion
+    bool diag_no_gdp_graphs = false;  ///< --diag-no-gdp-graphs: the mistral5 session runs the GDP mixer direct (eval control arm)
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
@@ -211,6 +212,9 @@ public:
     virtual bool parks_cells() const { return true; }
     virtual Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) { (void) kv; (void) positions; return {Status::NotImplemented, "this model keeps no cells"}; }
     virtual Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) { (void) kv; (void) positions; return {Status::NotImplemented, "this model keeps no cells"}; }
+    /// A restore reports the rows it is about to overwrite; a session that tracks dirty cache extents raises its
+    /// clearing bound. The default does nothing; a session with a reset-extent guard overrides it.
+    virtual void raise_dirty_bounds(int64_t) {}
     /// The tokens the session holds from now on, position by position (a restored conversation's).
     virtual Result set_history(const int32_t* tokens, int64_t n) { (void) tokens; (void) n; return {}; }
     /// What `PROBE rates` measures this model's paths with (after prepare).
@@ -222,6 +226,8 @@ public:
     /// read from the file.
     struct ExpertCounts { int64_t hits = 0, lookups = 0, offloaded = 0, files = 0; };
     virtual ExpertCounts expert_counts() const { return {}; }
+    /// Device time spent restoring rejected rows during the last decode_window or draft_begin/draft_end pair.
+    virtual float last_restore_ms() const { return 0; }
     /// Facts for the engine's INFO lines once the session is prepared: `key=value` words.
     virtual std::string info_words() const { return {}; }
     /// An encoded picture: `n_rows` embedding rows of the model's width (the encoder's whole block), and its grid of

@@ -1,0 +1,15 @@
+Tree 4755395b7202e78974ccc1976eb77226c729fa89. Release sm_89. RTX 4090, driver 620.85.02, power limit 450 W.
+halocline.service inactive before and after. Last active Fri 2026-12-18 20:59:43 EST. NRestarts=0.
+BF16 KV, spec 4, expert-cache 500. SHA256:
+Engine 1d27bf00925837305f6b1ee5cc20fa38ed641cbacde257d481fa4b708cc42507
+Timer 9c8a2898a3c82e2369d4b31c70963c3e414941aa125a84fd0d796d121f1b2b01
+red_square.png db0abd10df402f5dacb4f6e28a9bd0f5a3c5ca80e0198f853cad36ce731b1644
+Vision pack 63336555401 bytes 8784c2220e02093732a6d3503c3f6e8af3663e66b265a37ff5862a5890eca1fd
+Text pack Mistral-5-Nano-MXFP4-mtp.halo. The gguf, experts and tokenizer/tekken.json sections match the vision pack.
+Load averages at each launch:
+fresh   1.2432 4.4292 6.0361
+switch  1.2056 4.3159 5.9814
+0 8192  0.6938 3.7544 5.7119
+1 32768 0.8438 3.5908 5.6157
+2 32768 0.7983 3.4463 5.5356
+3 8192  0.7495 3.3486 5.4814

@@ -3,12 +3,14 @@
 
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <memory>
 
@@ -17,14 +19,16 @@ namespace {
 
 class Loaded final : public model::LoadedModel {
 public:
-    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8) {}
+    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8,
+           bool no_gdp_graphs)
+        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8),
+          no_gdp_graphs_(no_gdp_graphs) {}
 
     const model::ModelDesc& desc() const override { return d_; }
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
-        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, err);
+        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, no_gdp_graphs_, err);
         if (!out) return {model::Status::Error, err};
         return {};
     }
@@ -36,6 +40,7 @@ private:
     int spec_ = 0;
     bool draft_ = false;
     bool kv_fp8_ = false;
+    bool no_gdp_graphs_ = false;
 };
 
 class Adapter final : public model::ModelAdapter {
@@ -72,6 +77,11 @@ public:
             halo::log::warn("halo mistral5", "--spec %d off: the pack has no MTP drafter", o.spec);
             o.spec = 0;
         }
+        if (const int dw = halo::core::diagnostics().draft_window; dw != 0 && (dw < 1 || dw > 4)) {
+            halo::log::error("halo mistral5", "--draft-window %d: 0 (the policy chooses) or a width of 1 to 4 rows",
+                             dw);
+            return 2;
+        }
         if (!o.kv.empty() && o.kv != "fp16" && o.kv != "bf16" && o.kv != "fp8") {
             halo::log::error("halo mistral5", "--kv %s: bf16 (default, stores as stored) or fp8 (reference FP8 KV and indexer caches)",
                              o.kv.c_str());
@@ -81,10 +91,23 @@ public:
     }
 
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
-        (void) code;
         if (a == "--spec") {
             o.spec = std::atoi(args.next("--spec"));
             o.spec_given = true;
+        } else if (a == "--draft-log") {
+            halo::core::diagnostics().draft_log = args.next("--draft-log");
+        } else if (a == "--draft-window") {
+            const std::string text = args.next("--draft-window");
+            char* end = nullptr;
+            errno = 0;
+            const long value = std::strtol(text.c_str(), &end, 10);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 4) {
+                halo::log::error("halo mistral5", "--draft-window %s: expected 0 (the policy chooses) or 1 to 4 rows",
+                                 text.c_str());
+                code = 2;
+                return true;
+            }
+            halo::core::diagnostics().draft_window = (int) value;
         } else if (a == "--draft-vocab") {
             o.draft_vocab = args.next("--draft-vocab");
         } else if (a == "--kv") {
@@ -107,7 +130,7 @@ public:
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
-                                       req.spec, req.draft, req.kv == "fp8");
+                                       req.spec, req.draft, req.kv == "fp8", req.diag_no_gdp_graphs);
         return {};
     }
 

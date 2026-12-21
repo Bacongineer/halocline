@@ -1,0 +1,24 @@
+Mistral 5 MXFP4, sm_89, CUDA 13.5.79, Release
+
+The strict build rejected the unused file-local kBlobBytes declaration.
+Removing it changed no kernel instructions. No kernel implementation changed.
+
+Control: 6a3767c40676ffe1d63e61e0abd70c15b899c05c, Mistral-only build with the declaration.
+The source of this translation unit matches the merge base 20d1888afd9c0c69c34e468a9e3f4bffd538ec54.
+Candidate: all models with WERROR=ON, without the declaration.
+Object: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o
+
+Use tools/halocline/sass_gate.py hash and funcs on each build directory.
+The following rows give both sets of hashes for that object.
+
+control          candidate        scope
+94963b694dc2c448 94963b694dc2c448 object
+fd6c111c3850104d fd6c111c3850104d _ZN4halo6models8mistral57kernels40_ANON_9w1_kernelEPKPKhPKfPfiii
+03d1b7dbc65dd15f 03d1b7dbc65dd15f _ZN4halo6models8mistral57kernels40_ANON_9w2_kernelEPKPKhPKfS9_Pfii
+
+Both builds also produced identical instruction bytes for each complete function.
+Read the 64-bit encoding words from cuobjdump -sass in order, least significant byte first.
+
+function  bytes  SHA256
+w1_kernel 3328   6ecf25dade446024b3fd4ae618ff4de727d6e0b72e48034e44c92dcc1e322478
+w2_kernel 3584   c172692ca95f07d07a717facc73282db4f58d87187492d73c3610d13ff61de95
