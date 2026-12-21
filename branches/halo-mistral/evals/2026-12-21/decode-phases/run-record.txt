@@ -1,0 +1,22 @@
+A is `9fba0bb`. B is `f5de23e`. The same diagnostic object instruments both Release builds.
+Use `python3 phase.py ROOT OUT NAME` with each Ninja build. The ID client comes from PR #145, sampled-ids.
+Lease 2102 failed inside the CUPTI reader before the first completed window. Its records remain under trace139/.
+The first call needs a null record pointer. Lease 2103 used the corrected reader for all four cold launches.
+
+`phase.inc` enables concurrent kernels, copies and memsets at the first decode call. It flushes at session destruction.
+PHASE records wall time and the union of device spans in nanoseconds. Seven count and duration pairs follow.
+Order: W1, W2, other kernels, expert uploads, other copies, memsets, grouped W1/W2.
+COVER records windows, records, drops, boundary exceptions and unused records. The last three counts were zero.
+Expert uploads are host-to-device transfers of 3,342,336 bytes. Their count matched cache misses in each arm.
+Gaps are time outside the recorded spans, not a measurement of GPU idleness.
+
+All four arms matched 568 IDs and the per-window upload counts at 130 slots per layer. Grouped kernels never ran during decode.
+W1 plus W2 fell from 4.243506 to 3.854647 ms/window. They occupied about 16% of control decode time.
+Other kernels took about 13.31 ms/window. Expert transfers took 6.740157 ms upstream and 6.445522 ms on B.
+The instrumented client difference exceeds the kernel saving. Transfer time and gaps varied, especially on the opening control.
+These profiles do not replace the uninstrumented comparisons in integrated-unpack and reverse-order.
+
+RTX 4090, sm_89, 450 W. Pack: Mistral-5-Nano-MXFP4-mtp.halo.
+The service stayed inactive. Each lease records the start timestamp, restart count and arm loads.
+Each job.json records the commands, pack identity and SHA-256 pins. See build/ for the compiler and link commands.
+Run `sh steps.sh` to replay the archived checks without a GPU. The archive SHA-256 is `22c10fa53bf12b16dad0dad792dffaaeac5303170e934c360635195ce68bf692`.
