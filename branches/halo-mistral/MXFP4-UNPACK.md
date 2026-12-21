@@ -220,3 +220,11 @@ A host model of `prmt.b32` cannot show what the instruction does on the card. Th
 
 Greedy token identity on the three prompts does not establish equal logits or speed.
 The microbench, ABBA and KLD remain open. The `kBlobBytes` warning in `mxfp4.cu` remains.
+
+## Integrated comparison (2026-12-21)
+
+The [integrated run](evals/2026-12-21/integrated-unpack/) supersedes the pending profile and warning notes above. Both full builds accepted window logging and compiled without warnings. The [earlier microbench](evals/2026-12-21/unpack-standalone/) separated grouped W2, not W1 or the combined FFN. The [device test](evals/2026-12-21/unpack-windows/) checks both nibbles and detects a signed-zero error.
+
+At 450 W with drafting disabled, all 900 greedy IDs matched. The separate cold comparison averaged 27.8391 versus 25.8907 ms/window and 36.0391 versus 38.6288 passes/s. Host paging varied. The time difference was smaller than the control spread. This is not a speed claim or a KLD result.
+
+The GPU selection had four skips and one failure. Both builds failed `adapter_builtin_test`. It counts two adapters, but `registry.inc` lists three. See `analysis.txt` and `registry/log` in the archive.
