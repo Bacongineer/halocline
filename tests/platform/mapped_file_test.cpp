@@ -78,6 +78,26 @@ int main() {
     {
         MapOptions o;
         o.offset = 65536;
+        o.bytes = 70000;
+        o.private_write = true;
+        auto m = MappedFile::open_ro(path, &err, o);
+        check(m && m->size() == o.bytes, "private registration view covers the requested section");
+        if (m) {
+            m->populate_read();
+            const_cast<uint8_t*>(m->data())[0] ^= 1;
+            auto other = MappedFile::open_ro(path, &err, o);
+            check(other && other->data()[0] == byte_at(o.offset) && other->data()[0] != m->data()[0],
+                  "a private write changes neither the file nor another view");
+            m->reset();
+            check(!m->populate_read(), "an empty view cannot populate pages");
+        }
+        o.shared = true;
+        err.clear();
+        check(!MappedFile::open_ro(path, &err, o) && !err.empty(), "a shared writable mapping is refused");
+    }
+    {
+        MapOptions o;
+        o.offset = 65536;
         auto m = MappedFile::open_ro(path, &err, o);
         check(m.has_value() && m->size() == total - 65536, "offset with no length runs to the end");
     }

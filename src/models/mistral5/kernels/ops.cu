@@ -2,13 +2,11 @@
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
+#include "halo/log.hpp"
 
 #include <cuda_runtime.h>
 
 #include <cmath>
-#include "halo/log.hpp"
-
-#include <cstdio>
 #include <cstdlib>
 
 namespace halo::models::mistral5::kernels {
