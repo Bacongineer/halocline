@@ -1,0 +1,11 @@
+450 W. A upstream, S upstream with a barrier, B shared tiles.
+arm tokens distinct windows accepted offered hits lookups ms/window passes/s host major faults ID digest
+A1 568 232 227 342 678 212408 260180 65.1925 15.3392 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+S1 568 232 227 342 678 212408 260180 64.763 15.4409 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+B1 568 232 227 342 678 212408 260180 64.0714 15.6076 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+B2 568 232 227 342 678 212408 260180 63.5722 15.7301 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+S2 568 232 227 342 678 212408 260180 65.2573 15.324 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+A2 568 232 227 342 678 212408 260180 64.6264 15.4735 0 3e6ebe1d59ceb6429e2fbc14d9cc74f9226475d945569e72f80996cd062c5f9e
+All IDs, window widths, acceptance counts, suffix flags and logged confidences match.
+A and B means 64.90945 63.8218 B minus control (%) -1.676 both B faster than both controls True
+S and B means 65.01015 63.8218 B minus control (%) -1.828 both B faster than both controls True

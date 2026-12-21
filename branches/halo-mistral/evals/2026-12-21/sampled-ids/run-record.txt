@@ -1,0 +1,18 @@
+Sampled token identity. RTX 4090 at 450 W, driver 620.85.02. Lease 2081. Release sm_89.
+Production stayed inactive. A1.lease records its timestamp, zero restarts, host load and all six launches.
+A: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. B: f1aa8a0e10423f80eea17cef7874372e271334d9.
+S: A with one block barrier after the probability stores in a separate build. The frozen comparison is unchanged.
+Mistral-5-Nano-MXFP4-mtp.halo SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+
+Extract raw.tar.gz in a fresh directory. Run `python3 -B EVAL/check145.py` there with an absolute EVAL path.
+For new runs, use the Release builds and conv.ids from ../integrated-attention.
+Copy build.py to an empty directory. Run `python3 -B build.py UPSTREAM_ROOT` against A with its Ninja build.
+The script links S and a benchmark client that buffers T lines until DONE. It does not modify either engine checkout.
+Use that client for every arm. See job.json for commands and hashes. Run each process under exclusive GPU admission.
+
+Order: A S B B S A. BF16 KV, 124 expert slots per layer, seed 43, temperature 0.6, --spec 4 --draft-window 4.
+All replies matched through the stop token: 568 IDs, 232 distinct. All 227 windows matched on widths, acceptance and logged confidences.
+Each arm recorded 212,408 hits in 260,180 lookups. Host counters recorded no major faults during the launches.
+Mean ms/window: A 64.90945, S 65.01015, B 63.82180. See comparison.txt for individual rates and ID hashes.
+This fixed schedule disables suffix lookup. It does not measure the default policy or replace BF16 KLD.
+Neither original control reproduced the earlier 567-token stop. These runs cannot identify its cause or clear the reference race.
