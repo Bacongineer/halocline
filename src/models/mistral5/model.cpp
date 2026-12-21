@@ -875,7 +875,6 @@ public:
         // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
         if (no_gdp_graphs) graph_poisoned_ = true;
         draft_ = draft && m_->mtp_present;
-        tile_history_ = draft_ && !kv_fp8_ && mtp_weights_are_bf16();
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
         const char* prof_all = std::getenv("HALO_MISTRAL_PROFILE_ALL");
@@ -952,6 +951,8 @@ public:
                                 "n_tok<=8 BF16 weights via bf16_tc_mm (lossy activation rounding)");
             }
         }
+        // bf16_tc_mm rounds even a single history row. The tile keeps FP32 activations.
+        tile_history_ = draft_ && !kv_fp8_ && !hk::bf16_tc_on() && mtp_weights_are_bf16();
         std::string rows_source = "auto";
         prefill_rows_ = kMinPrefillRows;
         {

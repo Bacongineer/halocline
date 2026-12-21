@@ -12,12 +12,13 @@ The [history crossover](evals/2026-12-21/history-tail/) sets `kMinHistoryTile` a
 
 These paths do not use the tile:
 
+- `HALO_MISTRAL_TC=1`: the session checks `hk::bf16_tc_on()` after tensor-core initialization. It keeps all history projections on the single-row path, including the pending tail.
 - `--kv fp8`: the MTP sparse K/V cache stays BF16. The MTP indexer uses FP8. Both keep their per-row stores.
 - An MXFP8 pack on any tile projection (`mtp_weights_are_bf16`): those weights route to `mxfp8_proj`, which the tile does not call.
 - Image embeddings: `prefill_embeddings` keeps `update_mtp_history_embed`.
 - Single-token drafting and verification settlement: unchanged.
 
-The tile calls the bf16 row kernels directly for `d.linear`, `d.wk`, `d.wv` and `d.idx_wk`. `proj()` and its tensor-core path are excluded, so `HALO_MISTRAL_TC=1` cannot round tile activations.
+The tile calls `bf16_proj_rows` directly for `d.linear`, `d.wk`, `d.wv` and `d.idx_wk`. It keeps FP32 activations. The `n_tok > 8` condition applies only to `tc_proj()` in `model.cpp`. With tensor cores enabled, `hk::bf16_proj` can call `bf16_tc_mm` even for one row. That kernel rounds activations to BF16.
 
 ### Implementation plan
 
@@ -39,7 +40,7 @@ The [kernel report](https://github.com/T-Crypt/halocline/pull/138#issuecomment-7
 - Greedy identity old against new (`--spec 0 --expert-cache 500`, 300 tokens): `GREEDY IDENTICAL`, 900/900; slot lines match, both arms 130 slots per layer (3640 slots, 11.33 GiB).
 - ABBA decode: REF 52.274 vs NEW 52.278 tok/s (spreads 0.068% / 0.040%); prefill 134.04 vs 134.67 engine tok/s (+0.47%, overlapping spread). No difference beyond spread. Rows under `branches/halo-mistral/evals/2026-12-19/mtp-history/`.
 - KLD: blocked on this host; the frozen mistral5 KLD base (`mistral5-bf16-trunk-base.kld`) is absent (staged on aphotic).
-- Numerics: the BF16 tile uses `kernels::bf16_proj_rows`. The single-row path uses `hk::bf16_proj`, including for a pending tail. In `model.cpp`, `proj()` requires `n_tok > 8` for `tc_proj()`. Thus `HALO_MISTRAL_TC=1` does not select tensor cores for either history update. This does not constrain earlier trunk projections.
+- [History arithmetic](evals/2026-12-21/history-arithmetic/): the previous tile changed the input projection and stored keys and values with tensor cores enabled. In each mode, the corrected dispatch matched the single-row reference bitwise for 32 prefix lengths and 31 splits. The comparison includes seven FP32 tensors, both caches, the pending tail and a reset after the last split.
 
 The [active comparison](evals/2026-12-19/history-active/) matched greedy tokens but not draft counts. The [drafting run](evals/2026-12-20/history-draft/) had a cold opening control. Neither record proves tile execution or a speed gain. The Mistral quality adapter forces `--spec 0`. The frozen-base gate measures trunk quality, not draft history.
 
