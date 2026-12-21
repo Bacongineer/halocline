@@ -1,0 +1,31 @@
+RTX 4090 at 450 W, driver 620.85.02, Release sm_89. Exclusive lease 2075.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. See job.json for the commands and hashes.
+The lease log records admission and load. Run `python3 -B EVAL/fixed.py` there to reproduce analysis.txt.
+Mistral 5 history. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: 5adcf5b05daa77d3328c6a7dc3a199d0921b716b.
+Candidate tree: ebf8f0c589284aac5a3d7b675d7aa6db2af769d3. The build ran before the merge commit. Use the tree and executable hashes for identification.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+Rebuild both revisions as in ../integrated-history. Use its bench.py and the conv.ids file in its archive.
+The executable and fixture hashes match those in the earlier record.
+Use the control benchmark for both arms. Start a fresh process per arm in order A1 B1 B2 A2.
+Use `--spec 4 --draft-window 4`, seed 43, context 8192, BF16 KV and 124 slots per layer.
+The first window uses one row. Every later window uses four rows without suffix lookup.
+All arms stopped at 568 tokens in 227 windows. Each accepted 342 of 678 proposals.
+Widths, acceptance counts and confidence values matched in every window at logged precision.
+Each run had 212,408 expert hits in 260,180 lookups. These logs contain no output IDs.
+
+Adaptive runs only: `python3 -B EVAL/replay.py ROOT EVAL/../integrated-history/raw.tar.gz` reproduces replay.txt.
+The policy uses elapsed round time. The replay sums the three logged phases before log and policy overhead.
+It skips the first cost update. It feeds back observed widths and acceptances, not predicted ones.
+It stops prediction before the first suffix selection. The lookup field at startup is always zero here.
+The W records show 14 or 15 suffix windows per adaptive run.
+The comparison changes only prior costs through the first differing width in each pair.
+It cannot recover full confidence precision or exact time. Later mismatches remain in replay.txt.
+
+The adaptive control and first candidate chose different widths at window 23. The replay reproduced both choices.
+The two controls also diverged at window 15. Timing alone can change the schedule in this replay.
+The fixed run took 86.1731, 66.4419, 65.3555 and 65.0859 ms/window in ABBA order.
+Mean control and candidate rates were 13.48440 and 15.17585 passes/s.
+The first control spent 8,288 ms on the prompt. The other three spent 1,097 to 1,173 ms.
+The last control was fastest at decode. This does not isolate prefill time or establish a speed improvement.
+The frozen BF16 gate remains open.
