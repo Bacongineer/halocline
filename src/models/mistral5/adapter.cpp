@@ -3,12 +3,14 @@
 
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <memory>
 
@@ -75,6 +77,11 @@ public:
             halo::log::warn("halo mistral5", "--spec %d off: the pack has no MTP drafter", o.spec);
             o.spec = 0;
         }
+        if (const int dw = halo::core::diagnostics().draft_window; dw != 0 && (dw < 1 || dw > 4)) {
+            halo::log::error("halo mistral5", "--draft-window %d: 0 (the policy chooses) or a width of 1 to 4 rows",
+                             dw);
+            return 2;
+        }
         if (!o.kv.empty() && o.kv != "fp16" && o.kv != "bf16" && o.kv != "fp8") {
             halo::log::error("halo mistral5", "--kv %s: bf16 (default, stores as stored) or fp8 (reference FP8 KV and indexer caches)",
                              o.kv.c_str());
@@ -84,10 +91,23 @@ public:
     }
 
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
-        (void) code;
         if (a == "--spec") {
             o.spec = std::atoi(args.next("--spec"));
             o.spec_given = true;
+        } else if (a == "--draft-log") {
+            halo::core::diagnostics().draft_log = args.next("--draft-log");
+        } else if (a == "--draft-window") {
+            const std::string text = args.next("--draft-window");
+            char* end = nullptr;
+            errno = 0;
+            const long value = std::strtol(text.c_str(), &end, 10);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 4) {
+                halo::log::error("halo mistral5", "--draft-window %s: expected 0 (the policy chooses) or 1 to 4 rows",
+                                 text.c_str());
+                code = 2;
+                return true;
+            }
+            halo::core::diagnostics().draft_window = (int) value;
         } else if (a == "--draft-vocab") {
             o.draft_vocab = args.next("--draft-vocab");
         } else if (a == "--kv") {

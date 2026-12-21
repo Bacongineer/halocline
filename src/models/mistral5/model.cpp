@@ -7,6 +7,7 @@
 #include "vision.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/core/conversation_cache.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/kernels/bf16_bits.hpp"
@@ -894,6 +895,8 @@ public:
             tc_bf16_flag_set_ = false;
         }
         if (router_event_) cudaEventDestroy(router_event_);
+        if (restore_start_) cudaEventDestroy(restore_start_);
+        if (restore_end_) cudaEventDestroy(restore_end_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
         if (stream_) cudaStreamDestroy(stream_);
@@ -906,6 +909,11 @@ public:
         }
         if (cudaEventCreateWithFlags(&router_event_, cudaEventDisableTiming) != cudaSuccess) {
             err = "mistral5: cannot create the router event";
+            return false;
+        }
+        if (!core::diagnostics().draft_log.empty() &&
+            (cudaEventCreate(&restore_start_) != cudaSuccess || cudaEventCreate(&restore_end_) != cudaSuccess)) {
+            err = "mistral5: cannot create restore timing events";
             return false;
         }
         cache_layers_ = draft_ ? kExpertLayers : kMoeLayers;
@@ -1125,6 +1133,8 @@ public:
         return true;
     }
 
+    float last_restore_ms() const override { return restore_ms_; }
+
     Result decode_window(const model::DecodeRequest& r) override {
         const int T = r.n_tokens;
         if (T < 1 || T > max_window())
@@ -1169,6 +1179,7 @@ public:
         if (cudaMemcpyAsync(h_picks_, pick_dev_, (size_t) T * sizeof(int32_t), cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
             cudaStreamSynchronize(stream_) != cudaSuccess)
             return fail("mistral5: sampling failed");
+        if (restore_start_ && !read_restore_time()) return fail("mistral5: cannot time the decode restore");
         if (r.row_tokens != nullptr) std::copy(h_picks_, h_picks_ + T, r.row_tokens);
         if (r.next_token != nullptr) *r.next_token = h_picks_[T - 1];
         pend_pos_ = r.pos;
@@ -1227,6 +1238,7 @@ public:
                 cudaSuccess ||
             cudaStreamSynchronize(stream_) != cudaSuccess)
             return fail("mistral5: the drafter failed");
+        if (restore_start_ && !read_restore_time()) return fail("mistral5: cannot time the draft restore");
         for (int k = 0; k < n; ++k) {
             const float* row = h + (size_t) k * hk::kLogprobStride;
             int32_t id;
@@ -1581,15 +1593,29 @@ private:
                                conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) == cudaSuccess;
     }
 
+    // Both callers already synchronize the stream to read picks. Do not add a barrier to the measured path.
+    bool read_restore_time() {
+        restore_ms_ = 0;
+        return !restore_recorded_ || cudaEventElapsedTime(&restore_ms_, restore_start_, restore_end_) == cudaSuccess;
+    }
+
     Result settle(int64_t pos) {
         if (reset_incomplete_) return refuse_incomplete_reset();
+        restore_recorded_ = false;
         if (pend_T_ <= 0) return {};
         if (pos < pend_pos_ || pos - pend_pos_ > pend_T_)
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
         const int n = (int) (pos - pend_pos_);
         if (state_capture_T_ > 0) {
             const int slot = state_restore_slot(n, state_capture_T_);
-            if (slot >= 0 && !slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
+            if (slot >= 0) {
+                if (restore_start_ && cudaEventRecord(restore_start_, stream_) != cudaSuccess)
+                    return fail("mistral5: cannot record restore start");
+                if (!slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
+                if (restore_end_ && cudaEventRecord(restore_end_, stream_) != cudaSuccess)
+                    return fail("mistral5: cannot record restore end");
+                restore_recorded_ = true;
+            }
             state_capture_T_ = 0;
         }
         if (draft_ && n > 0) {
@@ -2359,6 +2385,10 @@ private:
     int32_t* router_ids_dev_ = nullptr;
     int32_t* router_ids_host_ = nullptr;
     cudaEvent_t router_event_ = nullptr;
+    cudaEvent_t restore_start_ = nullptr;
+    cudaEvent_t restore_end_ = nullptr;
+    bool restore_recorded_ = false;
+    float restore_ms_ = 0;
     int32_t* pick_dev_ = nullptr;
     int32_t* pick_zero_ = nullptr;
     float* gdp_state_ = nullptr;
