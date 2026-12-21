@@ -1,0 +1,18 @@
+MXFP4 unpack. RTX 4090 at 450 W, driver 620.85.02. Release sm_89. Lease 2085.
+A: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. B: 69d723270a79401835def82a57e4d9c45614ae1a.
+Production stayed inactive. See A1.lease for timestamp, zero restarts and load. See job.json for commands and hashes.
+
+Extract raw.tar.gz into an empty directory. Run `python3 EVAL/check139.py` there with an absolute EVAL path.
+For new measurements, use the Ninja builds from ../integrated-unpack.
+Run `python3 EVAL/profile.py ROOT_A OUT control` and `python3 EVAL/profile.py ROOT_B OUT candidate`.
+Run OUT/control, OUT/candidate, OUT/candidate and OUT/control under exclusive GPU admission. Pass a fresh output filename to each process.
+
+The fixture uses ../unpack-standalone/micro139.cpp and replaces its timing loop with clock.inc. Each launch uses ten different expert blobs.
+Each kernel has 64 warmup batches and 32 timed batches of 128 calls. Rates use logical weight bytes, not measured DRAM traffic.
+All four hidden and combined outputs matched the frozen capture. See comparison.txt for medians across all batches and by boundary clock.
+The clock comparison requires equal SM and memory readings before and after each batch. It excludes active reasons under mask 0xcc.
+Every arm needs at least three qualifying samples at the same clock pair. Boundary readings cannot prove constant clocks inside the interval.
+The percentage compares the mean of the two candidate medians with the mean of the two control medians.
+At 2730/10251 MHz, the combined FFN took 15.02% less time. At 2715/10251 MHz, grouped W2 took 29.07% less time.
+Grouped W1 has no qualifying common clock pair. Its first candidate reported reason 1028 throughout sampling.
+These isolated warm results do not establish a decode gain. See ../reverse-order for cold decode.

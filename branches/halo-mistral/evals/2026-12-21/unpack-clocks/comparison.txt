@@ -1,0 +1,9 @@
+450 W. All four outputs match the frozen capture. A1 B1 B2 A2. Logical weight GB/s, not DRAM traffic.
+ffn all n 32 32 32 32 us 108.555 92.183 92.232 108.754 GB/s 307.89 362.58 362.38 307.33 delta % -15.14 both faster True
+ffn (2715, 10251) insufficient samples 0 0 0 18
+ffn (2730, 10251) n 32 32 32 13 us 108.555 92.183 92.232 108.464 GB/s 307.89 362.58 362.38 308.15 delta % -15.02 both faster True
+w1_group all n 32 32 32 32 us 39.822 30.495 30.51 39.86 GB/s 419.66 548.02 547.74 419.26 delta % -23.44 both faster True
+w1_group (2715, 10251) insufficient samples 32 0 0 32
+w1_group (2730, 10251) insufficient samples 0 0 17 0
+w2_group all n 32 32 32 32 us 37.064 26.304 26.294 37.096 GB/s 450.89 635.33 635.57 450.5 delta % -29.07 both faster True
+w2_group (2715, 10251) n 32 14 32 32 us 37.064 26.304 26.294 37.096 GB/s 450.89 635.33 635.57 450.5 delta % -29.07 both faster True
