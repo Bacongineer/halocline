@@ -465,3 +465,11 @@ The declared total is 84,512 B. Subtracting it from the cited 101,376 B limit le
 The [2026-12-19 evaluation](evals/2026-12-19/shared-kv-tiles/README.md) distinguishes the historical kernel means from derived decode rates.
 The reported GB/s uses the benchmark bytes above, not K/V alone. The ABBA run disabled window logging and drafting.
 Its mean window times and passes/s are estimates from aggregate data. Neither the cause of the slow first row nor an MTP speedup follows from those files.
+
+## Integrated comparison (2026-12-21)
+
+The [integrated run](evals/2026-12-21/integrated-attention/) used `9fba0bb` as the control. The strict build passed. The only new SASS function is the tile kernel. All 19 uninstrumented cases matched the frozen kernel. The [instrumented race](evals/2026-12-21/probability-barrier/) still invalidates that kernel as an unconditional correctness reference. No frozen BF16 KLD result is available.
+
+Greedy identity passed at `--spec 0` and `--spec 4`. The 450 W profile used active drafting and 124 expert slots per layer. The memory guard stopped the first lease after A1 and B1. Only B2 and A2 ran after recovery. The four arms took 61.7762, 52.0048, 50.3667 and 51.0634 ms/window. Work differed in the first pair. This was not an uninterrupted ABBA comparison.
+
+The GPU selection had four skips and one failure. Both builds failed the adapter count. See `registry.inc`, `registry/log` and `gpu1/log` in the archive.
