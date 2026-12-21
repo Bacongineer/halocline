@@ -1,0 +1,41 @@
+RTX 4090 sm_89 Release, driver 620.85.02, 450 W
+Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV, 8192 context, --spec 4, 124 slots/layer (3596 slots)
+halocline.service inactive, last activation 2026-12-18 20:59:43 EST, NRestarts=0
+A 20d1888afd9c0c69c34e468a9e3f4bffd538ec54 halocline SHA256 0380b89580aec6f8f591310949099532421184f8e7ffe86172fc992056243ab7
+B 4252f39d3d2631dc6ff35a427a546036220067a4 halocline SHA256 0bc46b08d8d73484564165e04bbfaaa5bde928c4eead02c1ea14d1a64811740b
+
+run natural load 0.251953125 1.3740234375 1.97802734375
+DONE 518 33 8357.3 16274.3 stop 280 340 0 137568 167850 0 0 0.0 33 0
+pswpin=9 pswpout=16140 pgscan_direct=956 pgscan_kswapd=8786227 pgmajfault=4597 read_bytes=46484840448 time_ns=24632102886
+
+run IA0 load 0.2275390625 1.07080078125 1.8017578125
+DONE 160 33 5078.5 8877.0 length 57 81 0 42344 53930 0 0 0.0 33 0
+pswpin=5 pswpout=200609 pgscan_direct=25687 pgscan_kswapd=6365595 pgmajfault=3490 read_bytes=31795470336 time_ns=13956017783
+
+run IB1 load 0.6787109375 1.11328125 1.79736328125
+DONE 160 33 1138.0 4460.0 length 69 112 0 47123 59190 0 0 0.0 33 0
+pswpin=14 pswpout=27235 pgscan_direct=0 pgscan_kswapd=107926 pgmajfault=73 read_bytes=310607872 time_ns=5598372201
+
+run IB2 load 0.64794921875 1.0927734375 1.783203125
+DONE 160 33 1139.2 4332.6 length 69 112 0 47123 59190 0 0 0.0 33 0
+pswpin=15795 pswpout=8179 pgscan_direct=0 pgscan_kswapd=39358 pgmajfault=15818 read_bytes=0 time_ns=5472155565
+
+run IA3 load 0.6953125 1.08935546875 1.77490234375
+DONE 160 33 1137.2 4600.7 length 69 111 0 46862 58910 0 0 0.0 33 0
+pswpin=39 pswpout=10671 pgscan_direct=0 pgscan_kswapd=62855 pgmajfault=39 read_bytes=0 time_ns=5738330468
+
+run JA0 load 0.50341796875 0.9619140625 1.6826171875
+DONE 160 33 1359.6 4560.0 length 69 110 0 46611 58620 0 0 0.0 33 0
+pswpin=98 pswpout=0 pgscan_direct=0 pgscan_kswapd=45105 pgmajfault=715 read_bytes=1137770496 time_ns=5919998857
+
+run JB1 load 0.49951171875 0.94677734375 1.66943359375
+DONE 160 33 1159.5 4372.2 length 69 112 0 47123 59190 0 0 0.0 33 0
+pswpin=44 pswpout=0 pgscan_direct=0 pgscan_kswapd=0 pgmajfault=45 read_bytes=3358720 time_ns=5532150850
+
+run JB2 load 0.49658203125 0.931640625 1.65625
+DONE 160 33 1140.6 4356.6 length 69 112 0 47123 59190 0 0 0.0 33 0
+pswpin=773 pswpout=0 pgscan_direct=0 pgscan_kswapd=0 pgmajfault=2311 read_bytes=0 time_ns=5497639347
+
+run JA3 load 0.52783203125 0.9189453125 1.63916015625
+DONE 160 33 1148.6 4593.2 length 69 110 0 46604 58620 0 0 0.0 33 0
+pswpin=9 pswpout=0 pgscan_direct=0 pgscan_kswapd=0 pgmajfault=9 read_bytes=0 time_ns=5742289615

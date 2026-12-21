@@ -365,6 +365,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         lreq.profile_dir = halo::platform::install_root() + "/data/profiles";
         lreq.draft_experts = o.draft_experts;
         lreq.diag_tier_frozen = o.diag_tier_frozen;
+        lreq.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
         lreq.kv = o.kv;
         lreq.rope = o.rope;
         lreq.kv_resident = o.kv_resident;

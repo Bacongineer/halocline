@@ -1,0 +1,24 @@
+Mistral restore diagnostics. This is a correctness check, not an ABBA profile.
+Tree: f0f6d470d82406449c99a3cf3cd819f3ef6bdf35 plus the source changes in this commit.
+Release, sm_89, Ninja, BUILD_TESTING=ON. The build command lists the models.
+Engine SHA256 482efadf6904cd1d03a210dfdea3fb766f36225677b36a513e1e213868c45f15
+Fixture SHA256 90d06798a6aebc3e1a4aa6bb3e1ffcebf7682e854af41111811a7209cdef737b
+Pack: Mistral-5-Nano-MXFP4-mtp.halo, 59995682610 bytes, BF16 KV.
+First 4096 pack bytes SHA256 1d51386faf0104f8a102e585e50e81bfce7930e15b9aa6809a84b9e898dbe847
+RTX 4090, 450 W limit, driver 620.85.02. Single Berth lease. No serving process.
+halocline.service inactive, last active Fri 2026-12-18 20:59:43 EST, NRestarts=0 before and after.
+Load averages at admission: 2.98 6.05 5.24. After release: 1.90 5.34 5.04.
+
+From the repository root, with PACK set to the pack path and a fresh results directory:
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON -DHALO_MODELS='qwen4exp;qwen35;mistral5'
+ninja -C build bin/halocline mistral5_draft_restore_test
+bash branches/halo-mistral/evals/2026-12-19/draft-window/steps.sh build "$PACK" results
+
+records.txt contains the fixture output and excerpts from the replay. Each label is context-width.
+Width 0 means automatic policy without logging. All runs use --spec 4, including width 1.
+Each process reads data/bench/struct.ids once. The digest covers every T line including its newline.
+Each forced case includes the checker output, header, first window, first restore if present and final window.
+The checker compares all tokens, windows and DONE counts. The final window can verify beyond the output limit.
+Context 170 includes eight reserved tokens. The runs keep placement constant within each context, not across contexts.
+The fixture also forces a decode-side restore. The solo runs restore only when drafting starts.
+These results do not compare --spec 0, batch slots or speed. Host load can affect the elapsed times.

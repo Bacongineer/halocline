@@ -42,7 +42,7 @@ values, layer math and layout corrections measured from the checkpoint.
 | `tools/convert/mistral5.py`, `tools/convert/test_mistral5.py` | checkpoint to `.halo` pack, with tests |
 | `tools/tokenizer.py`, `tools/test_tokenizer.py` | Python Tekken tokenizer and parity tests |
 | `CMakeLists.txt`, `cmake/models.cmake`, `tools/check_model_layering.py` | builds `mistral5` as part of `HALO_MODELS` |
-| `branches/halo-mistral/` | `PLAN.md`, this README, `examples/mistral5-text.json`, `evals/2026-12-17/` |
+| `branches/halo-mistral/` | `PLAN.md`, this README, `examples/mistral5-text.json`, `examples/mistral5-text-bf16.json`, `examples/README.md`, `evals/2026-12-17/` |
 
 The shared engine changes stay narrow: a tokenizer pre-tokenizer, Tekken loading in the protocol, the model build entry
 and the layering check.
@@ -87,7 +87,7 @@ build-89/bin/halocline serve Mistral-5-Nano-MXFP4-mtp.halo --python .venv/bin/py
 - `--max-context 8192` matches the measured profile; the live console entry uses 65,536. The model card states 262,144 native (config allows 1,048,576); this branch does not test
   that size.
 
-Example server config: `examples/mistral5-text.json`.
+Example server configs: `examples/mistral5-text.json`, and `examples/mistral5-text-bf16.json` (a relative-path pack with drafting disabled; see `examples/README.md`).
 
 Live service on the reference machine (2026-12-17): the Halocline console fleet entry `Halocline-Mistral-5-Nano`
 (aliases `mistral5`, `mistral-5-nano`, `Mistral-5-Nano-95B-A7B-Preview`) in homelab
@@ -270,3 +270,19 @@ Added on `halo-mistral-vision` (build `/var/tmp/halo-mistral-vision-build`, no G
   not a true BF16 model. The current MXFP8 engine path is arm W (weight-only: E4M3 codes dequantized with per-32
   E8M0 scales against fp32 activations); arm WA (dynamic block-32 E4M3 activation quantization) is not implemented.
   Do not delete bases, rows.tsv, logs, or eval artifacts.
+
+## Performance paper (2026-12-18)
+
+[`NEMOCHONK-4090.md`](NEMOCHONK-4090.md) explains why NemoChonk runs at 17-41 tok/s decode and 20-39 tok/s
+prefill on the 4090, compares bytes read per token with QFN, and ranks branch fixes. The paper records measured
+inputs from `evals/2026-12-17/validation.md` and marks computed estimates.
+
+[`PR-PLAN-2026-12-18.md`](PR-PLAN-2026-12-18.md) records the review verdicts for the 21 open Mistral PRs
+and their landing order.
+
+## GDP verification windows (2026-12-20 snapshot, `3ea3ca7`)
+
+The earlier per-row GDP description still applies to prefill and single-row decode.
+For stateful verification of two to four rows, each GDP layer uses [five launches](GDP-WINDOW.md#8-launch-count-correction-2026-12-20-snapshot-3ea3ca7).
+Convolution runs separately for q, k and v. Recurrence and gated norm each run once per window.
+The kernels save intermediate state for partial acceptance. Slot zero retains the pre-window snapshot.

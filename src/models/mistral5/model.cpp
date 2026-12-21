@@ -7,6 +7,8 @@
 #include "vision.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/diag.hpp"
+#include "halo/core/conversation_cache.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
@@ -20,16 +22,13 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "graph_plan.hpp"
+#include "parked_cells.hpp"
 #include "state_slots.hpp"
+#include "reset_extents.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#ifndef MADV_POPULATE_READ
-#define MADV_POPULATE_READ 22
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -69,6 +68,9 @@ constexpr int kMtpHistoryTile = 8;  // rows per batched MTP-history pass; the ti
 constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
 constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
+// The window width the GDP kernels run as one launch: the stateful verify windows of 2..4 rows, 0 for
+// anything else (the per-row loop). The caller adds the slot-buffer guard.
+constexpr int gdp_window_rows(int T, bool save_state_rows) { return save_state_rows && T >= 2 ? T : 0; }
 constexpr int64_t kDefaultDraftRows = 32768;  // the draft head's leading rows: all specials plus the most frequent Tekken ranks
 constexpr int kDenseLayers = 4;
 constexpr int kMoeLatent = 768;
@@ -299,12 +301,10 @@ struct MistralProfiler {
         ++blocks;
         rows += (uint64_t) T;
         if (log_block) {
-            std::fprintf(stderr,
-                         "mistral5 profile block: rows=%d wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f router_wait=%.1f\n",
-                         T, wall_total_ms, block_gpu, host_gap, sync_ms, block_router_wait_ms);
+            halo::log::raw("mistral5 profile block: rows=%d wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f router_wait=%.1f\n",
+                           T, wall_total_ms, block_gpu, host_gap, sync_ms, block_router_wait_ms);
             for (int p = 0; p < kProfHead + 1; ++p) {
-                std::fprintf(stderr, "  %-10s gpu=%.2f wall=%.2f\n", prof_phase_name(p), block_gpu_ms[p],
-                             block_wall_ms[p]);
+                halo::log::raw("  %-10s gpu=%.2f wall=%.2f\n", prof_phase_name(p), block_gpu_ms[p], block_wall_ms[p]);
             }
         }
     }
@@ -319,28 +319,27 @@ struct MistralProfiler {
                 bucket_gpu[b] += gpu_ms[p][b];
                 bucket_wall[b] += wall_ms[p][b];
             }
-        std::fprintf(stderr,
-                     "mistral5 profile total: blocks=%llu rows=%llu wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f "
-                     "router_wait=%.1f\n",
-                     (unsigned long long) blocks, (unsigned long long) rows, total_wall_ms, total_gpu_ms,
-                     total_host_gap_ms, total_sync_ms, total_router_wait_ms);
-        std::fprintf(stderr, "  phase gpu ms:");
-        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_gpu[p]);
-        std::fprintf(stderr, " h_host=%.1f\n", total_host_gap_ms);
-        std::fprintf(stderr, "  phase wall ms:");
-        for (int p = 0; p < kProfHead + 1; ++p) std::fprintf(stderr, " %s=%.1f", prof_phase_name(p), phase_wall[p]);
-        std::fprintf(stderr, "\n");
-        std::fprintf(stderr, "  bucket gpu ms:");
+        halo::log::raw("mistral5 profile total: blocks=%llu rows=%llu wall=%.1f gpu=%.1f host_gap=%.1f sync=%.1f "
+                       "router_wait=%.1f\n",
+                       (unsigned long long) blocks, (unsigned long long) rows, total_wall_ms, total_gpu_ms,
+                       total_host_gap_ms, total_sync_ms, total_router_wait_ms);
+        halo::log::raw("  phase gpu ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) halo::log::raw(" %s=%.1f", prof_phase_name(p), phase_gpu[p]);
+        halo::log::raw(" h_host=%.1f\n", total_host_gap_ms);
+        halo::log::raw("  phase wall ms:");
+        for (int p = 0; p < kProfHead + 1; ++p) halo::log::raw(" %s=%.1f", prof_phase_name(p), phase_wall[p]);
+        halo::log::raw("\n");
+        halo::log::raw("  bucket gpu ms:");
         for (int b = 0; b < kProfBucketCount; ++b)
-            std::fprintf(stderr, " %s=%.1f(%.1f wall)", prof_bucket_name(b), bucket_gpu[b], bucket_wall[b]);
-        std::fprintf(stderr, "\n");
-        std::fprintf(stderr, "  cells gpu ms:");
+            halo::log::raw(" %s=%.1f(%.1f wall)", prof_bucket_name(b), bucket_gpu[b], bucket_wall[b]);
+        halo::log::raw("\n");
+        halo::log::raw("  cells gpu ms:");
         for (int p = 0; p < kProfHead + 1; ++p)
             for (int b = 0; b < kProfBucketCount; ++b)
                 if (count[p][b] > 0)
-                    std::fprintf(stderr, " %s/%s=%.1f[%llu, %.1f wall]", prof_phase_name(p), prof_bucket_name(b),
-                                 gpu_ms[p][b], (unsigned long long) count[p][b], wall_ms[p][b]);
-        std::fprintf(stderr, "\n");
+                    halo::log::raw(" %s/%s=%.1f[%llu, %.1f wall]", prof_phase_name(p), prof_bucket_name(b),
+                                   gpu_ms[p][b], (unsigned long long) count[p][b], wall_ms[p][b]);
+        halo::log::raw("\n");
     }
     void shutdown() {
         for (Slot& sl : slots) {
@@ -398,16 +397,15 @@ struct Model {
     uint64_t weights_bytes = 0;
     std::map<std::string, TensorInfo> infos;
     std::map<std::string, void*> ptrs;
-    uint8_t* expert_map_raw = nullptr;
+    platform::MappedFile expert_map;
     std::vector<LayerW> layers;
     const uint16_t* tok_emb = nullptr;
     const uint16_t* out_head = nullptr;
     const uint16_t* final_norm = nullptr;
     const uint16_t* final_read = nullptr;
-    uint64_t experts_bytes = 0;
-    uint64_t experts_file_offset = 0;
     int expert_layers = kExpertLayers;
-    bool experts_pinned = false;
+    static constexpr uint64_t kPinChunk = 2ull << 30;
+    uint64_t pinned_bytes = 0;
     MtpW mtp;
     bool mtp_present = false;
     uint16_t* draft_head = nullptr;
@@ -417,14 +415,19 @@ struct Model {
     // MXFP8 trunk matrices: the handle returned by mat() is the E4M3 code pointer, mapped to its UE8M0 scales.
     mutable std::unordered_map<const uint16_t*, const uint8_t*> mx_scales;
 
+    void unregister_experts() {
+        for (uint64_t off = 0; off < pinned_bytes; off += kPinChunk) {
+            const cudaError_t e = cudaHostUnregister(const_cast<uint8_t*>(expert_map.data()) + off);
+            if (e != cudaSuccess)
+                halo::log::warn("halo mistral5", "cannot unregister expert pages: %s", cudaGetErrorString(e));
+        }
+        pinned_bytes = 0;
+    }
+
     ~Model() {
         if (draft_head != nullptr) cudaFree(draft_head);
         if (draft_map != nullptr) cudaFree(draft_map);
-        if (expert_map_raw != nullptr) {
-            if (experts_pinned) cudaHostUnregister(expert_map_raw);
-            munmap(expert_map_raw, (size_t) experts_bytes);
-            expert_map_raw = nullptr;
-        }
+        unregister_experts();
         if (weights_base != nullptr) {
             cudaFree(weights_base);
             weights_base = nullptr;
@@ -487,8 +490,8 @@ struct Model {
         if (moe_index < 0 || moe_index >= expert_layers || expert < 0 || expert >= kExperts)
             throw std::runtime_error("mistral5: expert index out of range");
         const uint64_t off = ((uint64_t) moe_index * kExperts + (uint64_t) expert) * kBlobBytes;
-        if (off + kBlobBytes > experts_bytes) throw std::runtime_error("mistral5: experts section is too short");
-        return expert_map_raw + off;
+        if (off + kBlobBytes > expert_map.size()) throw std::runtime_error("mistral5: experts section is too short");
+        return expert_map.data() + off;
     }
 };
 
@@ -694,26 +697,20 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         err = "mistral5: the pack has no experts section";
         return nullptr;
     }
-    {
-        const int efd = ::open(path.c_str(), O_RDONLY);
-        if (efd < 0) {
-            err = "mistral5: cannot open " + path + " for the experts mapping";
-            return nullptr;
-        }
-        void* mp = ::mmap(nullptr, (size_t) es->bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, efd, (off_t) es->offset);
-        ::close(efd);
-        if (mp == MAP_FAILED) {
-            err = "mistral5: cannot map the experts section";
-            return nullptr;
-        }
-        m->expert_map_raw = (uint8_t*) mp;
-    }
-    m->experts_bytes = es->bytes;
-    m->experts_file_offset = es->offset;
-    if (m->experts_bytes < (uint64_t) kExpertLayers * kExperts * kBlobBytes) {
+    if (es->bytes < (uint64_t) kExpertLayers * kExperts * kBlobBytes) {
         err = "mistral5: the experts section is too short";
         return nullptr;
     }
+    platform::MapOptions view;
+    view.offset = es->offset;
+    view.bytes = es->bytes;
+    view.private_write = true;
+    auto mapped = platform::MappedFile::open_ro(path, &err, view);
+    if (!mapped) {
+        err = "mistral5: " + err;
+        return nullptr;
+    }
+    m->expert_map = std::move(*mapped);
     GgufFile gg(path);
     // MXFP8 trunk: type 44 .weight tensors carry a companion type 24 .qscale_weight UE8M0 tensor.
     std::map<std::string, uint32_t> gtypes;
@@ -821,27 +818,25 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
     if (want_pin) {
         const auto t0 = std::chrono::steady_clock::now();
         halo::log::info("halo mistral5", "populating mapped experts for pinning");
-        const int pr = ::madvise(m->expert_map_raw, (size_t) m->experts_bytes, MADV_POPULATE_READ);
+        const int pr = m->expert_map.populate_read() ? 0 : -1;
         halo::log::info("halo mistral5", "populate result %d in %.1f s", pr,
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         if (pr != 0) {
-            const size_t page = (size_t) ::sysconf(_SC_PAGESIZE);
+            const size_t page = platform::system_page_size();
             volatile uint8_t sink = 0;
-            for (uint64_t off = 0; off < m->experts_bytes; off += page) sink ^= m->expert_map_raw[off];
+            for (uint64_t off = 0; off < m->expert_map.size(); off += page) sink ^= m->expert_map.data()[off];
             (void) sink;
         }
-        bool all = true;
-        uint64_t off = 0;
-        const uint64_t chunk = 2ull << 30;
         halo::log::info("halo mistral5", "registering mapped experts");
-        while (off < m->experts_bytes) {
-            const uint64_t n = std::min(chunk, m->experts_bytes - off);
-            const cudaError_t e = cudaHostRegister(m->expert_map_raw + off, (size_t) n, cudaHostRegisterPortable);
+        uint64_t& off = m->pinned_bytes;
+        while (off < m->expert_map.size()) {
+            const uint64_t n = std::min(Model::kPinChunk, m->expert_map.size() - off);
+            const cudaError_t e = cudaHostRegister(const_cast<uint8_t*>(m->expert_map.data()) + off, (size_t) n,
+                                                   cudaHostRegisterPortable);
             if (e != cudaSuccess) {
                 (void) cudaGetLastError();
                 halo::log::warn("halo mistral5", "cudaHostRegister of mapped experts failed at %llu MiB: %s",
                                 (unsigned long long) (off >> 20), cudaGetErrorString(e));
-                all = false;
                 break;
             }
             off += n;
@@ -849,24 +844,18 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
                 halo::log::info("halo mistral5", "  registered %llu GiB in %.1f s", (unsigned long long) (off >> 30),
                                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         }
-        if (all) {
-            m->experts_pinned = true;
+        if (off == m->expert_map.size()) {
             halo::log::info("halo mistral5", "experts mapped and pinned in %.1f s (%.2f GiB)",
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
-                            (double) m->experts_bytes / 1073741824.0);
+                            (double) m->expert_map.size() / 1073741824.0);
         } else {
-            uint64_t u = 0;
-            while (u < off) {
-                const uint64_t n = std::min(chunk, off - u);
-                cudaHostUnregister(m->expert_map_raw + u);
-                u += n;
-            }
+            m->unregister_experts();
             halo::log::warn("halo mistral5", "experts stay unpinned; copies use the staging buffer");
         }
     }
     halo::log::info("halo mistral5", "%zu tensors, %.2f GiB on the GPU; experts %.2f GiB (%s)", m->infos.size(),
-                    (double) m->weights_bytes / 1073741824.0, (double) m->experts_bytes / 1073741824.0,
-                    m->experts_pinned ? "pinned page cache" : "mapped file");
+                    (double) m->weights_bytes / 1073741824.0, (double) m->expert_map.size() / 1073741824.0,
+                    m->pinned_bytes ? "pinned page cache" : "mapped file");
     return m;
 }
 
@@ -879,8 +868,11 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8, bool no_gdp_graphs)
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8), dirty_target_(max_ctx_),
+          dirty_drafter_(max_ctx_) {
+        // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
+        if (no_gdp_graphs) graph_poisoned_ = true;
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -889,17 +881,19 @@ public:
         if (profile_) halo::log::info("halo mistral5", "profiling enabled (HALO_MISTRAL_PROFILE); each block syncs for event timing");
     }
     ~Session() override {
+        // Graph execs first: they bake pointers into every owned buffer. Then the buffers, then the stream, so
+        // no queued kernel can reference a freed buffer (branches/halo-mistral/GDP-GRAPH.md).
+        disable_graphs();
         if (profile_) {
             profiler_.print_summary();
             profiler_.shutdown();
         }
         if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && timing_tokens_ > 0) {
             const double n = (double) timing_tokens_;
-            std::fprintf(stderr,
-                         "mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f "
-                         "launch/other=%.1f\n",
-                         n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
-                         (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
+            halo::log::raw("mistral5 timing: tokens=%.0f total=%.1f ms/tok | sparse_sync=%.1f router_sync=%.1f "
+                           "launch/other=%.1f\n",
+                           n, timing_total_ms_ / n, timing_sparse_sync_ms_ / n, timing_router_sync_ms_ / n,
+                           (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
         if (tc_handle_) {
             cublasDestroy(tc_handle_);
@@ -910,9 +904,11 @@ public:
             tc_bf16_flag_set_ = false;
         }
         if (router_event_) cudaEventDestroy(router_event_);
-        if (stream_) cudaStreamDestroy(stream_);
+        if (restore_start_) cudaEventDestroy(restore_start_);
+        if (restore_end_) cudaEventDestroy(restore_end_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
+        if (stream_) cudaStreamDestroy(stream_);
     }
 
     bool init(std::string& err) {
@@ -922,6 +918,11 @@ public:
         }
         if (cudaEventCreateWithFlags(&router_event_, cudaEventDisableTiming) != cudaSuccess) {
             err = "mistral5: cannot create the router event";
+            return false;
+        }
+        if (!core::diagnostics().draft_log.empty() &&
+            (cudaEventCreate(&restore_start_) != cudaSuccess || cudaEventCreate(&restore_end_) != cudaSuccess)) {
+            err = "mistral5: cannot create restore timing events";
             return false;
         }
         cache_layers_ = draft_ ? kExpertLayers : kMoeLayers;
@@ -1139,13 +1140,16 @@ public:
                   std::to_string((unsigned long long) (free_b >> 20)) + " MiB free); lower --max-context";
             return false;
         }
-        if (cudaMemsetAsync(pick_zero_, 0, sizeof(int32_t), stream_) != cudaSuccess || !clear_state_gpu()) {
+        // The start clears everything once: the marks are still zero, so every later reset clears only its rows.
+        if (cudaMemsetAsync(pick_zero_, 0, sizeof(int32_t), stream_) != cudaSuccess ||
+            !clear_state_gpu(max_ctx_, max_ctx_) || cudaStreamSynchronize(stream_) != cudaSuccess) {
             err = "mistral5: clearing the session state failed";
             return false;
         }
-        cudaStreamSynchronize(stream_);
         return true;
     }
+
+    float last_restore_ms() const override { return restore_ms_; }
 
     Result decode_window(const model::DecodeRequest& r) override {
         const int T = r.n_tokens;
@@ -1160,7 +1164,7 @@ public:
             if (!state_to_slot(0)) return fail("mistral5: saving the state before the verify window failed");
             state_capture_T_ = T;
         }
-        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture)) return fail("mistral5: forward failed");
+        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture, nullptr, true)) return fail("mistral5: forward failed");
         hk::SamplerParams sp{};
         sp.greedy = true;
         if (r.sampling != nullptr) sp = *r.sampling;
@@ -1191,6 +1195,7 @@ public:
         if (cudaMemcpyAsync(h_picks_, pick_dev_, (size_t) T * sizeof(int32_t), cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
             cudaStreamSynchronize(stream_) != cudaSuccess)
             return fail("mistral5: sampling failed");
+        if (restore_start_ && !read_restore_time()) return fail("mistral5: cannot time the decode restore");
         if (r.row_tokens != nullptr) std::copy(h_picks_, h_picks_ + T, r.row_tokens);
         if (r.next_token != nullptr) *r.next_token = h_picks_[T - 1];
         pend_pos_ = r.pos;
@@ -1255,6 +1260,7 @@ public:
                 cudaSuccess ||
             cudaStreamSynchronize(stream_) != cudaSuccess)
             return fail("mistral5: the drafter failed");
+        if (restore_start_ && !read_restore_time()) return fail("mistral5: cannot time the draft restore");
         for (int k = 0; k < n; ++k) {
             const float* row = h + (size_t) k * hk::kLogprobStride;
             int32_t id;
@@ -1275,6 +1281,7 @@ public:
         return {};
     }
     Result resample_row(int row, const float* bias, int32_t& token) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (row < 0 || row >= kMaxRows) return fail("mistral5: row out of range");
         if (d_mask_ == nullptr && cudaMalloc((void**) &d_mask_, (size_t) kVocab * sizeof(float)) != cudaSuccess)
             return fail("mistral5: out of device memory for the mask");
@@ -1294,6 +1301,7 @@ public:
         return {};
     }
     Result copy_logits(int row, float* out) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (row < 0 || row >= kMaxRows) return fail("mistral5: row out of range");
         if (cudaStreamSynchronize(stream_) != cudaSuccess ||
             cudaMemcpy(out, logits_ + (size_t) row * kVocab, (size_t) kVocab * sizeof(float), cudaMemcpyDeviceToHost) !=
@@ -1302,6 +1310,7 @@ public:
         return {};
     }
     Result row_logprobs(int row0, int n, const int32_t* picks, int top, float* out) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (n <= 0 || row0 < 0 || row0 + n > kMaxRows) return fail("mistral5: rows out of range");
         if (top <= 0 || top > hk::kLogprobMaxTop) return fail("mistral5: top out of range");
         if (lp_buf_ == nullptr) {
@@ -1364,6 +1373,7 @@ public:
                (size_t) kH * 4;
     }
     Result running_state(int64_t pos, bool save, core::RunningState& s) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (save) {
             if (Result r = settle(pos); !r.ok()) return r;
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: state sync failed");
@@ -1380,6 +1390,7 @@ public:
         return {};
     }
     Result running_restored(int64_t pos, const uint8_t* head) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         int64_t h[2];
         std::memcpy(h, head, sizeof h);
         if (h[0] != pos) return fail("mistral5: restoring the state failed: its head does not match the position");
@@ -1411,8 +1422,25 @@ public:
     }
     int64_t disk_min_tokens() const override { return 8192; }
 
+    // The committed sparse cells go with the conversation: eight layers of [K | V] BF16 rows at 256 a row and
+    // one indexer K row of 128 BF16, at the original capacity strides. Only the BF16 layout is advertised;
+    // --kv fp8 rows are quantized per row and the drafter's cells are not part of the first version, so both
+    // report no image and the conversation is read again.
+    size_t cells_bytes(int64_t positions) const override {
+        if (!parks_cells() || positions < 0) return 0;
+        return parked::cells_bytes(kSparseLayers, kSparseHeadDim, kIdxDim, positions);
+    }
+    bool parks_cells() const override { return !kv_fp8_ && !draft_; }
+
 private:
     static Result fail(const std::string& s) { return {model::Status::Error, s}; }
+
+    /// The guard's refusal for a session whose last reset did not finish: its caches may still hold a cell of the
+    /// previous sequence. See `reset_state` and branches/halo-mistral/RESET-EXTENTS.md.
+    static Result refuse_incomplete_reset() {
+        return fail("mistral5: the session reset is incomplete, so its caches may hold stale cells; "
+                    "start a new session");
+    }
 
     static double wall_ms_since(std::chrono::steady_clock::time_point t0) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1424,29 +1452,121 @@ private:
         if (profile_) profiler_.end_phase((cudaStream_t) stream_);
     }
 
-    bool clear_state_gpu() {
-        const size_t kv_elems = (size_t) kSparseLayers * (size_t) max_ctx_ * kSparseHeadDim * 2;
-        bool ok = cudaMemsetAsync(gdp_state_, 0, (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4, stream_) == cudaSuccess &&
-                  cudaMemsetAsync(conv_state_, 0, (size_t) kGdpLayers * 3 * kConvCh * 4, stream_) == cudaSuccess;
-        if (ok && kv_fp8_) {
-            ok = cudaMemsetAsync(kv_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kKvRowBytes,
-                                 stream_) == cudaSuccess &&
-                 cudaMemsetAsync(ik_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kIndexerRowBytes,
-                                 stream_) == cudaSuccess;
-        } else if (ok) {
-            ok = cudaMemsetAsync(kv_cache_, 0, kv_elems * 2, stream_) == cudaSuccess &&
-                 cudaMemsetAsync(ik_cache_, 0, (size_t) kSparseLayers * max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+    // Zero the GDP and convolution state in full, rows [0, target_rows) of the target's sparse caches and rows
+    // [0, drafter_rows) of the drafter's. Every class keeps the capacity stride it was allocated with, so a short
+    // clear never reaches another layer's rows. init passes the whole capacity; a reset passes what its marks raised.
+    bool clear_state_gpu(int64_t target_rows, int64_t drafter_rows) {
+        CacheBuffer target[3];
+        int n_target = 0;
+        if (kv_fp8_) {
+            target[n_target++] = {kv_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kKvRowBytes,
+                                  (size_t) f8::kKvRowBytes};
+            target[n_target++] = {ik_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kIndexerRowBytes,
+                                  (size_t) f8::kIndexerRowBytes};
+        } else {
+            const size_t kv_stride = (size_t) 2 * max_ctx_ * kSparseHeadDim * 2;
+            target[n_target++] = {kv_cache_, kSparseLayers, kv_stride, (size_t) kSparseHeadDim * 2};
+            target[n_target++] = {kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, kSparseLayers, kv_stride,
+                                  (size_t) kSparseHeadDim * 2};
+            target[n_target++] = {ik_cache_, kSparseLayers, (size_t) max_ctx_ * kIdxDim * 2, (size_t) kIdxDim * 2};
         }
-        if (ok && draft_) {
-            ok = cudaMemsetAsync(mtp_kv_cache_, 0, (size_t) max_ctx_ * kSparseHeadDim * 2 * 2, stream_) == cudaSuccess;
-            if (ok) {
-                if (kv_fp8_)
-                    ok = cudaMemsetAsync(mtp_ik_cache_fp8_, 0, (size_t) max_ctx_ * f8::kIndexerRowBytes, stream_) == cudaSuccess;
-                else
-                    ok = cudaMemsetAsync(mtp_ik_cache_, 0, (size_t) max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
-            }
+        CacheBuffer drafter[3];
+        int n_drafter = 0;
+        if (draft_) {
+            // Draft KV stays BF16; only its indexer rows follow --kv fp8.
+            drafter[n_drafter++] = {mtp_kv_cache_, 1, (size_t) max_ctx_ * kSparseHeadDim * 2,
+                                    (size_t) kSparseHeadDim * 2};
+            drafter[n_drafter++] = {mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, 1,
+                                    (size_t) max_ctx_ * kSparseHeadDim * 2, (size_t) kSparseHeadDim * 2};
+            if (kv_fp8_)
+                drafter[n_drafter++] = {mtp_ik_cache_fp8_, 1, (size_t) max_ctx_ * f8::kIndexerRowBytes,
+                                        (size_t) f8::kIndexerRowBytes};
+            else
+                drafter[n_drafter++] = {mtp_ik_cache_, 1, (size_t) max_ctx_ * kIdxDim * 2, (size_t) kIdxDim * 2};
         }
-        return ok;
+        const auto enqueue = [this](void* span, size_t bytes) {
+            return cudaMemsetAsync(span, 0, bytes, stream_) == cudaSuccess;
+        };
+        const size_t gdp_bytes = (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4;
+        const size_t conv_bytes = (size_t) kGdpLayers * 3 * kConvCh * 4;
+        return cudaMemsetAsync(gdp_state_, 0, gdp_bytes, stream_) == cudaSuccess &&
+               cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) == cudaSuccess &&
+               for_each_clear_span(target, n_target, target_rows, enqueue) &&
+               for_each_clear_span(drafter, n_drafter, drafter_rows, enqueue);
+    }
+
+    // The committed sparse cells: one ConversationKv per sparse layer. Each holds the K plane rows in k, the
+    // V plane rows in v and the indexer K rows in k_scale, with the layout numbers parked_cells.hpp and
+    // branches/halo-mistral/PARKED-CELLS.md describe. K and V are separate device planes, so they are copied to
+    // their own ConversationBuffers.
+    Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: the parked cells pass the context");
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell save sync failed");
+        kv.clear();
+        for (int si = 0; si < kSparseLayers; ++si) {
+            core::ConversationKv k;
+            k.format = parked::kFormat16Bit;
+            k.cells = positions;
+            k.heads = parked::kHeads;
+            k.head_dim = kSparseHeadDim;
+            k.page_size = parked::kPageSize;
+            k.idx_dim = kIdxDim;
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
+            const size_t ik_bytes = parked::scale_bytes(kIdxDim, positions);
+            k.k.resize_for_overwrite(plane_bytes);
+            k.v.resize_for_overwrite(plane_bytes);
+            k.k_scale.resize_for_overwrite(ik_bytes);
+            const uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            const uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
+            const uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            bool ok = k.k.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) kc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.v.visit(0, plane_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) vc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.k_scale.visit(0, ik_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) ic + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      });
+            if (!ok) return fail("mistral5: reading the sparse cells back failed");
+            kv.push_back(std::move(k));
+        }
+        return {};
+    }
+
+    Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if ((int) kv.size() != kSparseLayers)
+            return fail("mistral5: a parked conversation has other caches");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: a parked conversation is longer than the context");
+        // Validate the whole image before any device write, so a partial restore never happens. parked_cells.hpp
+        // holds the rule the host test runs on the same fields.
+        for (const core::ConversationKv& k : kv) {
+            if (!parked::image_matches(k, kSparseHeadDim, kIdxDim, positions))
+                return fail("mistral5: a parked conversation has other caches");
+        }
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
+        raise_dirty_bounds(positions);
+        const auto up = [&](void* dev, const core::ConversationBuffer& from, size_t bytes) {
+            return from.visit(0, bytes, [&](const uint8_t* p, size_t n, size_t at) {
+                return cudaMemcpy((uint8_t*) dev + at, p, n, cudaMemcpyHostToDevice) == cudaSuccess;
+            });
+        };
+        for (int si = 0; si < kSparseLayers; ++si) {
+            const core::ConversationKv& k = kv[si];
+            uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            uint16_t* vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
+            uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
+            const bool ok = up(kc, k.k, plane_bytes) && up(vc, k.v, plane_bytes) &&
+                            up(ic, k.k_scale, parked::scale_bytes(kIdxDim, positions));
+            if (!ok) return fail("mistral5: writing the sparse cells failed");
+        }
+        // The restored rows end at `positions`; the drafter tail starts over from there and no window stays.
+        pend_T_ = 0;
+        pend_pos_ = -1;
+        return {};
     }
 
     bool reset_state() {
@@ -1455,7 +1575,30 @@ private:
         tail_cell_ = -1;
         n_draft_ = 0;
         state_capture_T_ = 0;
-        return clear_state_gpu();
+        const int64_t target_rows = dirty_target_.end();
+        const int64_t drafter_rows = dirty_drafter_.end();
+        if (!clear_state_gpu(target_rows, drafter_rows)) {
+            reset_incomplete_ = true;
+            return false;
+        }
+        // The marks drop to zero here and nowhere else. A queued cudaMemsetAsync can still fail, so the stream must
+        // report success before the session calls these caches zeroed: a failure at this sync is an incomplete reset
+        // like a failed enqueue, and both marks keep the rows they covered.
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) {
+            reset_incomplete_ = true;
+            return false;
+        }
+        dirty_target_.cleared();
+        dirty_drafter_.cleared();
+        reset_incomplete_ = false;
+        return true;
+    }
+
+    /// The one hook a cache restore raises its rows through (PR #142's `restore_cells`): rows written back into the
+    /// sparse caches are dirty rows, and a restore touches the target layers and the drafter's. One call covers both
+    /// marks, it never lowers one, and it costs nothing to call it once per restored layer.
+    void raise_dirty_bounds(int64_t row_end) {
+        raise_restore_marks(dirty_target_, dirty_drafter_, row_end);
     }
 
     size_t gdp_total_floats() const { return (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK; }
@@ -1473,14 +1616,29 @@ private:
                                conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) == cudaSuccess;
     }
 
+    // Both callers already synchronize the stream to read picks. Do not add a barrier to the measured path.
+    bool read_restore_time() {
+        restore_ms_ = 0;
+        return !restore_recorded_ || cudaEventElapsedTime(&restore_ms_, restore_start_, restore_end_) == cudaSuccess;
+    }
+
     Result settle(int64_t pos) {
+        if (reset_incomplete_) return refuse_incomplete_reset();
+        restore_recorded_ = false;
         if (pend_T_ <= 0) return {};
         if (pos < pend_pos_ || pos - pend_pos_ > pend_T_)
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
         const int n = (int) (pos - pend_pos_);
         if (state_capture_T_ > 0) {
             const int slot = state_restore_slot(n, state_capture_T_);
-            if (slot >= 0 && !slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
+            if (slot >= 0) {
+                if (restore_start_ && cudaEventRecord(restore_start_, stream_) != cudaSuccess)
+                    return fail("mistral5: cannot record restore start");
+                if (!slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
+                if (restore_end_ && cudaEventRecord(restore_end_, stream_) != cudaSuccess)
+                    return fail("mistral5: cannot record restore end");
+                restore_recorded_ = true;
+            }
             state_capture_T_ = 0;
         }
         if (draft_ && n > 0) {
@@ -1529,6 +1687,9 @@ private:
         rmsnorm_vec(mtp_x_, d.attn_norm, kH, kEps, mtp_normed_, stream_);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        // The drafter's KV and indexer rows of this cell are dirty from here on: raise before the store enqueues,
+        // so a store that fails to enqueue cannot hide a written row from the next reset.
+        dirty_drafter_.raise(cell + 1);
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
@@ -1853,6 +2014,7 @@ private:
         rmsnorm_vec(mtp_x_, d.attn_norm, kH, kEps, mtp_normed_, stream_);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        dirty_drafter_.raise(cell + 1);  // this cell's drafter KV and indexer rows, as above
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
@@ -1877,6 +2039,7 @@ private:
         proj(d.wq, mtp_normed_, mtp_q_, kH, 4096, 1);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        dirty_drafter_.raise(cell + 1);  // this cell's drafter KV and indexer rows, as above
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         layernorm_vec(mtp_normed_, d.idx_qin_w, d.idx_qin_b, kH, kIdxEps, mtp_idx_qin_, stream_);
@@ -1922,11 +2085,127 @@ private:
         return true;
     }
 
+    // The GDP mixer launch sequence shared by the direct path and graph capture
+    // (branches/halo-mistral/GDP-GRAPH.md). The per-row-argument audit (see the doc): for a
+    // single-row decode-window call every argument here is fixed for the session - fixed buffers,
+    // the layer's fixed state/history/weight addresses, t = 0, and no settle copies (T - 1 == 0).
+    // Nothing varies with the row position, so the capture stays valid for the session lifetime.
+    bool gdp_sequence(const LayerW& b, int T, bool save_state_rows) {
+        using namespace kernels;
+        float* state = gdp_state_ + ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
+        float* hist_base = conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
+        float* qhist = hist_base;
+        float* khist = hist_base + 3 * 3072;
+        float* vhist = hist_base + 3 * 3072 + 3 * 9216;
+        pbegin(kProfProj, kProfBucketGdp);
+        proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
+        proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
+        proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
+        proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
+        proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
+        proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
+        pend();
+        pbegin(kProfGdp, kProfBucketGdp);
+        // A stateful verify window (2..4 rows, all its slots present) runs conv, recurrence and gated
+        // norm as one window launch each, writing the intermediate rows' slots inside the kernels.
+        // Everything else keeps the per-row loop and the per-row slot copies.
+        const int W = gdp_window_rows(T, save_state_rows) && gdp_slots_ != nullptr && conv_slots_ != nullptr ? T : 0;
+        if (W > 0) {
+            conv4_silu_window(qraw_, qhist, b.gdp_qconv, 3072, qconv_, conv_slots_, conv_total_floats(),
+                              b.gdp_index, W, stream_);
+            conv4_silu_window(kraw_, khist, b.gdp_kconv, 9216, kconv_, conv_slots_, conv_total_floats(),
+                              b.gdp_index, W, stream_);
+            conv4_silu_window(vraw_, vhist, b.gdp_vconv, 4608, vconv_, conv_slots_, conv_total_floats(),
+                              b.gdp_index, W, stream_);
+            gdp_recurrence_window(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
+                                  kGdpK, kGdpV, kHouse, W, b.gdp_index, 3072, 9216, 4608, state, gdp_slots_,
+                                  gdp_total_floats(), gdp_raw_, 1536, stream_);
+            rmsnorm_gated_groups_window(gdp_raw_, gdp_gate_, b.gdp_onorm, kGdpHeads, kGdpV, kEps, W, 1536,
+                                        gdp_gated_, 1536, stream_);
+        } else for (int t = 0; t < T; ++t) {
+            conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
+            conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
+            conv4_silu(vraw_ + (size_t) t * 4608, vhist, b.gdp_vconv, 4608, vconv_ + (size_t) t * 4608, stream_);
+            gdp_recurrence(qconv_ + (size_t) t * 3072, kconv_ + (size_t) t * 9216, vconv_ + (size_t) t * 4608,
+                           decay_ + (size_t) t * 24, beta_ + (size_t) t * 72, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
+                           kGdpK, kGdpV, kHouse, state, gdp_raw_ + (size_t) t * 1536, stream_);
+            rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
+                                 kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
+            if (save_state_rows && t < T - 1) {
+                const int slot = state_slot_after_row(t);
+                const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
+                const size_t conv_layer = (size_t) 3 * kConvCh;
+                const size_t gi = (size_t) b.gdp_index;
+                if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
+                                    gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
+                                    cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
+                                    conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
+                                    cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                    return false;
+            }
+        }
+        pend();
+        pbegin(kProfProj, kProfBucketGdp);
+        proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
+        pend();
+        return true;
+    }
+
+    // Captures the GDP sequence for one layer at the first eligible decode call, before any kernel of that
+    // call runs. A failed sequence still ends the capture so the stream never stays in capture mode.
+    bool capture_gdp_graph(const LayerW& b, int T) {
+        const uint64_t k = graph_plan_key(b.gdp_index, kv_fp8_, tc_enabled_);
+        if (graphs_.count(k) != 0) return true;
+        cudaGraph_t g = nullptr;
+        cudaGraphExec_t ex = nullptr;
+        bool ok = cudaStreamBeginCapture(stream_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+        if (ok) {
+            ok = gdp_sequence(b, T, false);
+            if (cudaStreamEndCapture(stream_, &g) != cudaSuccess || g == nullptr) ok = false;
+        }
+        if (ok) ok = cudaGraphInstantiateWithFlags(&ex, g, 0) == cudaSuccess && ex != nullptr;
+        if (g != nullptr) cudaGraphDestroy(g);
+        if (!ok) {
+            halo::log::error("halo mistral5", "gdp graph capture failed (layer %d); graphs disabled", b.gdp_index);
+            disable_graphs();
+            return false;
+        }
+        graphs_.emplace(k, ex);
+        ++graph_captures_;
+        halo::log::info("halo mistral5", "gdp graph capture %d: layer %d kv_fp8=%d tc=%d",
+                        graph_captures_, b.gdp_index, kv_fp8_ ? 1 : 0, tc_enabled_ ? 1 : 0);
+        return true;
+    }
+
+    // Destroys every captured graph exec and disables graphs for the rest of the session. Called before the
+    // owned buffers are freed (the graphs bake those pointers) and after any capture or launch failure.
+    void disable_graphs() {
+        for (auto& kv : graphs_) cudaGraphExecDestroy(kv.second);
+        graphs_.clear();
+        graph_poisoned_ = true;
+        // A failed capture or launch leaves the CUDA last error set. A later direct kernel's own check()
+        // would report that stale error instead of its own launch result.
+        (void) cudaGetLastError();
+    }
+
     bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows,
-                      const float* embed_override = nullptr) {
+                      const float* embed_override = nullptr, bool is_decode = false) {
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
+        const bool graph_eligible =
+            graph_plan_decision(is_decode, T, need_logits, profile_, need_hidden, save_state_rows, false,
+                                graph_poisoned_) == GraphPlan::kCapture;
+        // Eager capture: every GDP layer graph is captured on the first eligible decode call before any
+        // kernel of this call runs, so a capture failure leaves session state untouched and the row runs
+        // direct. disable_graphs has already destroyed any execs stored in this pre-pass and poisoned graphs.
+        if (graph_eligible && graphs_.empty()) {
+            for (const LayerW& b : m.layers) {
+                if (b.mixer_kind != 0) continue;
+                if (!capture_gdp_graph(b, 1)) break;
+            }
+        }
         const auto prof_wall0 = std::chrono::steady_clock::now();
         if (profile_) profiler_.begin_block();
         pbegin(kProfWide, kProfBucketCommon);
@@ -1971,48 +2250,20 @@ private:
                 pend();
             }
             if (b.mixer_kind == 0) {
-                const size_t state_off = ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
-                float* state = gdp_state_ + state_off;
-                float* hist_base = conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
-                float* qhist = hist_base;
-                float* khist = hist_base + 3 * 3072;
-                float* vhist = hist_base + 3 * 3072 + 3 * 9216;
-                pbegin(kProfProj, kProfBucketGdp);
-                proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
-                proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
-                proj(b.gdp_wv, norm_, vraw_, kH, 4608, T);
-                proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T);
-                proj(b.gdp_wdecay, norm_, decay_, kH, 24, T);
-                proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
-                pend();
-                pbegin(kProfGdp, kProfBucketGdp);
-                for (int t = 0; t < T; ++t) {
-                    conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
-                    conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
-                    conv4_silu(vraw_ + (size_t) t * 4608, vhist, b.gdp_vconv, 4608, vconv_ + (size_t) t * 4608, stream_);
-                    gdp_recurrence(qconv_ + (size_t) t * 3072, kconv_ + (size_t) t * 9216, vconv_ + (size_t) t * 4608,
-                                   decay_ + (size_t) t * 24, beta_ + (size_t) t * 72, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
-                                   kGdpK, kGdpV, kHouse, state, gdp_raw_ + (size_t) t * 1536, stream_);
-                    rmsnorm_gated_groups(gdp_raw_ + (size_t) t * 1536, gdp_gate_ + (size_t) t * 1536, b.gdp_onorm, kGdpHeads,
-                                         kGdpV, kEps, gdp_gated_ + (size_t) t * 1536, stream_);
-                    if (save_state_rows && t < T - 1) {
-                        const int slot = state_slot_after_row(t);
-                        const size_t gdp_layer = (size_t) kGdpHeads * kGdpV * kGdpK;
-                        const size_t conv_layer = (size_t) 3 * kConvCh;
-                        const size_t gi = (size_t) b.gdp_index;
-                        if (cudaMemcpyAsync(gdp_slots_ + (size_t) slot * gdp_total_floats() + gi * gdp_layer,
-                                            gdp_state_ + gi * gdp_layer, gdp_layer * sizeof(float),
-                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
-                            cudaMemcpyAsync(conv_slots_ + (size_t) slot * conv_total_floats() + gi * conv_layer,
-                                            conv_state_ + gi * conv_layer, conv_layer * sizeof(float),
-                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
-                            return false;
+                // Eager capture: every GDP layer graph is captured on the first eligible decode call before
+                // any kernel of that call runs, so a capture failure leaves session state untouched and the
+                // row runs direct. A failed launch still fails the row.
+                if (graph_eligible && !graph_poisoned_) {
+                    // A failed graph launch is never re-run as a direct sequence (design rule: state
+                    // updates execute exactly once).
+                    if (cudaGraphLaunch(graphs_[graph_plan_key(b.gdp_index, kv_fp8_, tc_enabled_)],
+                                        (cudaStream_t) stream_) != cudaSuccess) {
+                        disable_graphs();
+                        return false;
                     }
+                } else {
+                    if (!gdp_sequence(b, T, save_state_rows)) return false;
                 }
-                pend();
-                pbegin(kProfProj, kProfBucketGdp);
-                proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
-                pend();
             } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
@@ -2034,6 +2285,9 @@ private:
                 proj(b.sa_wv, norm_, sa_v_, kH, 256, T);
                 pend();
                 pbegin(kProfSparseAttn, kProfBucketSparse);
+                // Rows [pos, pos + T) are dirty from here on, KV and indexer rows alike. Raise before the stores
+                // enqueue, so a store that fails to enqueue cannot hide a written row from the next reset.
+                dirty_target_.raise(pos + T);
                 for (int t = 0; t < T; ++t) {
                     if (kv_fp8_)
                         store_sparse_kv_fp8(kv8, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
@@ -2070,16 +2324,22 @@ private:
                 for (int r0 = 0; r0 < T; r0 += kScoreRows) {
                     const int C = std::min(kScoreRows, T - r0);
                     pbegin(kProfIndexer, kProfBucketSparse);
-                    for (int c = 0; c < C; ++c) {
-                        const int t = r0 + c;
-                        if (kv_fp8_)
+                    if (kv_fp8_) {
+                        for (int c = 0; c < C; ++c) {
+                            const int t = r0 + c;
                             indexer_scores_fp8(idx_q8_ + (size_t) t * 512, idx_w8_ + (size_t) t * 4, ik8,
                                                (int) (pos + t) + 1, kIdxHeads, kIdxDim,
                                                scores_ + (size_t) c * max_ctx_, stream_);
-                        else
-                            indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc,
-                                           (int) (pos + t) + 1, kIdxHeads, kIdxDim,
-                                           scores_ + (size_t) c * max_ctx_, stream_);
+                        }
+                    } else if (C == 1) {
+                        // single-row decode keeps the single-row kernel: no tile to amortize
+                        indexer_scores(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, kIdxScale, ikc,
+                                       (int) (pos + r0) + 1, kIdxHeads, kIdxDim, scores_, stream_);
+                    } else {
+                        // adjacent chunk rows share every key read; scores are bit-identical to the per-row kernel
+                        indexer_scores_rows(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, 512, 4, kIdxScale,
+                                            ikc, (int) pos + r0 + 1, 1, C, kIdxHeads, kIdxDim, scores_, max_ctx_,
+                                            stream_);
                     }
                     indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
                     pend();
@@ -2199,6 +2459,9 @@ private:
     int32_t* group_rows_dev_ = nullptr;
     int32_t* group_entries_dev_ = nullptr;
     uint64_t* group_blob_dev_ = nullptr;
+    std::unordered_map<uint64_t, cudaGraphExec_t> graphs_;  // single-row GDP mixer captures, keyed by graph_plan_key
+    int graph_captures_ = 0;                                // logged once per capture
+    bool graph_poisoned_ = false;                           // a capture or launch failure disabled graphs
     int32_t* group_rows_host_ = nullptr;
     int32_t* group_entries_host_ = nullptr;
     uint64_t* group_blob_host_ = nullptr;
@@ -2212,6 +2475,10 @@ private:
     int32_t* router_ids_dev_ = nullptr;
     int32_t* router_ids_host_ = nullptr;
     cudaEvent_t router_event_ = nullptr;
+    cudaEvent_t restore_start_ = nullptr;
+    cudaEvent_t restore_end_ = nullptr;
+    bool restore_recorded_ = false;
+    float restore_ms_ = 0;
     int32_t* pick_dev_ = nullptr;
     int32_t* pick_zero_ = nullptr;
     float* gdp_state_ = nullptr;
@@ -2226,6 +2493,10 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    // The exclusive end of the sparse-cache rows written since the last full clear, and the guard for a reset that
+    // did not finish. See src/models/mistral5/reset_extents.hpp and branches/halo-mistral/RESET-EXTENTS.md.
+    CacheMarks dirty_target_, dirty_drafter_;
+    bool reset_incomplete_ = false;
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
     cublasHandle_t tc_handle_ = nullptr;
@@ -2383,9 +2654,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, bool no_gdp_graphs, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, no_gdp_graphs);
     if (!s->init(err)) return nullptr;
     return s;
 }
