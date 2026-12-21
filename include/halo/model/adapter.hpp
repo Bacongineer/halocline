@@ -211,6 +211,9 @@ public:
     virtual bool parks_cells() const { return true; }
     virtual Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) { (void) kv; (void) positions; return {Status::NotImplemented, "this model keeps no cells"}; }
     virtual Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) { (void) kv; (void) positions; return {Status::NotImplemented, "this model keeps no cells"}; }
+    /// A restore reports the rows it is about to overwrite; a session that tracks dirty cache extents raises its
+    /// clearing bound. The default does nothing; a session with a reset-extent guard overrides it.
+    virtual void raise_dirty_bounds(int64_t) {}
     /// The tokens the session holds from now on, position by position (a restored conversation's).
     virtual Result set_history(const int32_t* tokens, int64_t n) { (void) tokens; (void) n; return {}; }
     /// What `PROBE rates` measures this model's paths with (after prepare).

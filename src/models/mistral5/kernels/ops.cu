@@ -2,11 +2,11 @@
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
+#include "halo/log.hpp"
 
 #include <cuda_runtime.h>
 
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 
 namespace halo::models::mistral5::kernels {
@@ -19,7 +19,7 @@ __device__ __forceinline__ float bf_round(float x) { return bf_to_f(f_to_bf(x));
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
-        std::fprintf(stderr, "mistral5 %s: %s\n", what, cudaGetErrorString(e));
+        halo::log::error("halo mistral5", "%s: %s", what, cudaGetErrorString(e));
         std::abort();
     }
 }
@@ -427,7 +427,7 @@ void gdp_recurrence(const float* q, const float* k, const float* v, const float*
                     const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
                     float* out, void* stream) {
     if (kdim != 128 || vdim != 64 || house != 3) {
-        std::fprintf(stderr, "mistral5 gdp_recurrence: unsupported geometry\n");
+        halo::log::error("halo mistral5", "gdp_recurrence: unsupported geometry");
         std::abort();
     }
     gdp_kernel<<<heads, 128, 0, (cudaStream_t) stream>>>(q, k, v, decay_logits, beta_logits, a_log, dt_bias, heads, kdim, vdim,
@@ -461,7 +461,7 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream) {
     if (head_dim != 256 || k <= 0 || k > 2048) {
-        std::fprintf(stderr, "mistral5 sparse_attn: bad geometry k=%d\n", k);
+        halo::log::error("halo mistral5", "sparse_attn: bad geometry k=%d", k);
         std::abort();
     }
     sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);
