@@ -1,0 +1,11 @@
+earlier ABBA: ('tokens', 'windows', 'drafted', 'accepted', 'hits', 'lookups') [568, 568, 0, 0, 135304, 159040]
+B1 [568, 568, 0, 0, 135304, 159040]
+B1 prompt ms 1081 ms/window 25.5829 passes/s 39.0886 host counters {'pswpin': 3, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 3}
+A1 [568, 568, 0, 0, 135304, 159040]
+A1 prompt ms 1064 ms/window 25.4146 passes/s 39.3474 host counters {'pswpin': 0, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 0}
+A2 [568, 568, 0, 0, 135304, 159040]
+A2 prompt ms 1100 ms/window 26.0961 passes/s 38.3199 host counters {'pswpin': 0, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 0}
+B2 [568, 568, 0, 0, 135304, 159040]
+B2 prompt ms 1084 ms/window 25.6956 passes/s 38.9172 host counters {'pswpin': 0, 'pswpout': 0, 'pgscan_direct': 0, 'pgmajfault': 2}
+ABBA ms/window A1 A2 B1 B2 29.4347 26.2435 26.1803 25.6011 means 27.8391 25.8907 B minus A (%) -6.999 control span 3.1912 both B faster than both A True
+BAAB ms/window A1 A2 B1 B2 25.4146 26.0961 25.5829 25.6956 means 25.75535 25.63925 B minus A (%) -0.451 control span 0.6815 both B faster than both A False
