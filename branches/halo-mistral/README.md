@@ -279,3 +279,10 @@ inputs from `evals/2026-12-17/validation.md` and marks computed estimates.
 
 [`PR-PLAN-2026-12-18.md`](PR-PLAN-2026-12-18.md) records the review verdicts for the 21 open Mistral PRs
 and their landing order.
+
+## GDP verification windows (2026-12-20 snapshot, `3ea3ca7`)
+
+The earlier per-row GDP description still applies to prefill and single-row decode.
+For stateful verification of two to four rows, each GDP layer uses [five launches](GDP-WINDOW.md#8-launch-count-correction-2026-12-20-snapshot-3ea3ca7).
+Convolution runs separately for q, k and v. Recurrence and gated norm each run once per window.
+The kernels save intermediate state for partial acceptance. Slot zero retains the pre-window snapshot.
