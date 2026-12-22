@@ -1,6 +1,6 @@
 5d705eeb58764c9af2932af198a63d15f009c7bf
 The layout controls, tool tests, K-quant parity and 900-token greedy comparison passed. The initial baseline exceeded 120 seconds with SSD spill. The new comparison used 6411 GPU slots without spill. Structured decode took 18.0077 and 18.3819 ms/window on A versus 18.5948 and 19.3790 on B. The candidate mean was 4.35% slower than the base mean. The base spread was 2.06% of its mean. Prose reached the length limit. The benchmark records counts, not output IDs. No speed claim.
-The model-run files cover greedy identity and the incomplete first A1. The abbaB files cover the new comparison.
+The model-run files cover greedy identity and the incomplete first A1. model-run-greedy-command.json and pins.json record the 900-token greedy command and hashes. The abbaB files cover the new comparison.
 A: 93fa64f. B: 584900d. The base bench driver ran both engines.
 8d5106cb9bee50336462c403c2332187d793e0b0b40d0fea9ff4979e83ed5606  base/build/bin/halocline
 73463d8d6e644510a2c89f24c9f48b823583da29739c210f412ddb02a2879356  220/build/bin/halocline
