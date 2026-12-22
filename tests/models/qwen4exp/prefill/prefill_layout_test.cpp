@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
             const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
                                       g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
                                  10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
-            const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 4 * g.n_embd +
+            const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 3 * g.n_embd +
                                             halo::kernels::kStepCount + g.n_expert_used);
             ++cases;
             if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
