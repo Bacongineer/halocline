@@ -166,12 +166,6 @@ public:
     /// Only batch slots defer rows until `draft_seq` or `flush`. The main store has no queue.
     /// The copy runs on the drafter's stream: `idle` before the rows' buffer is reused.
     bool defer_rows(int id, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err);
-    /// After defer_rows succeeds: a full queue or exactly the first group requested for this window.
-    bool pending_ready(int id, int first) const {
-        if (id < 0 || id >= (int) pend_tok_.size()) return false;
-        const int rows = (int) pend_tok_[(size_t) id].size();
-        return rows == kPendRows || (first > 0 && rows == first);
-    }
     bool flush(int id, std::string& err);
     /// Diagnostic (gate spec_log): the top-k tokens and softmax probabilities of the last draft's step j, from the
     /// draft head's logits kept per step.  Returns the count written (0 when the diagnostic is off).

@@ -398,15 +398,8 @@ bool QfnRuntime::batch_step() {
                 sl.n_dr = nd;
                 sl.since_draft = 0;
             } else {
-                // At saturation, drain the second slot of each pair one window earlier, just after append.
-                // Keep the original boundary if prior windows left a different number of rows queued.
-                const int phase = (b + 1) % 4 * MR;
-                const bool stagger = nc == MR && phase != 0 && sl.since_draft == phase;
                 ++sl.since_draft;
-                const int first = sl.since_draft == phase ? phase : 0;
-                if ((stagger && !mtp.flush(b, err)) ||
-                    !mtp.defer_rows(b, Rw + (size_t) r0s[sg] * HCN, outb + r0s[sg], n_keep[sg], p0s[sg], err) ||
-                    (nc == MR && b % MR >= MR / 2 && mtp.pending_ready(b, first) && !mtp.flush(b, err))) {
+                if (!mtp.defer_rows(b, Rw + (size_t) r0s[sg] * HCN, outb + r0s[sg], n_keep[sg], p0s[sg], err)) {
                     std::printf("ERR %s\n", err.c_str());
                     return false;
                 }
