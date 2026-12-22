@@ -331,6 +331,8 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     s.idx_dim = g.idx_key_dim;
     const int64_t cap = halo::kernels::qsa_selection_width(halo::kernels::kTopkMaxCells, s);
     const int64_t max_blocks = ss.qsa_states[ss.qsa_primary()].max_cells / s.idx_block + 2;
+    // A fused pack always reaches Prefill with an ExpertSource: sources.cpp fails when no source opens and both
+    // callers pass the non-null srcp, so carve uses the streamed fused layout priced here.
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
                                        hc_set_bytes(T)}), ok);
