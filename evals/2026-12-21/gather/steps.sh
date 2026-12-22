@@ -16,7 +16,7 @@ case $1 in
             -DWERROR=ON -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$(command -v python3)"
         ninja -C "$build" -j16
         CUDA_VISIBLE_DEVICES=-1 ctest --test-dir "$build" -L cpu --no-tests=error -j4 --output-on-failure --output-junit "$out/cpu.xml"
-        python3 -B "$here/schedule.py" "$PWD" "$out/host"
+        python3 -B "$PWD/tests/models/qwen4exp/prefill/prefill_gather_schedule_test.py" "${CXX:-c++}" "$PWD"
         python3 -B "$here/probe.py" "$PWD" "$build" "$out"
         ;;
     0|1|2)

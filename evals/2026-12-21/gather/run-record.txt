@@ -20,7 +20,7 @@ Of these, 126 passed. Skips: qwen35_checkpoint_round_trip, qwen35_mtp_cache_test
 See selection.json.gz, cpu.json.gz and the XML results. The tool suite passed 72 cases and skipped the optional real vocabulary.
 0/result.gz: nvfp4, mixed, kquant and q2 each passed 448 layouts. 2/result.gz: A3B grouped gather and K-quant MMQ parity passed.
 
-schedule.py extracts the production walk and MMQ methods into a host fixture with synchronous copies and event recording.
+prefill_gather_schedule_test.py extracts the production walk and MMQ methods into a host fixture with synchronous copies and event recording.
 red.txt.gz and red/native: the previous candidate issued 48 waits for four flushes. It failed the one-wait assertion.
 green.txt and green/: mixed staging waited on slots 12, 28, 12 and 13. The ahead-only case waited on 39.
 Individual unaligned gathers, streamed gaps, ring reuse and Q2 passed the byte and scheduling checks.
@@ -50,5 +50,5 @@ This comparison does not isolate the effect of removing waits or establish a spe
 Reproduction: use the test Python environment. Build both sparse engines with Ninja and the control halocline-bench.
 Use -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=qwen4exp -DBUILD_TESTING=ON.
 Run bash steps.sh from the candidate root with the arguments in its header. Use the same build directory throughout.
-To reproduce red, run schedule.py with the previous candidate root and a new directory as arguments.
+To reproduce red, run tests/models/qwen4exp/prefill/prefill_gather_schedule_test.py with a compiler and the previous candidate root as arguments.
 To read the archived selections, probe and measurements, run python3 check.py suite cold here.
