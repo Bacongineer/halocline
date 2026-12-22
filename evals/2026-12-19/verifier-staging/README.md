@@ -1,8 +1,12 @@
 # Verifier staging card coverage (PR #189)
 
+## Correction (2026-12-22)
+
+The [verifier-heads run](../../../evals/2026-12-21/verifier-heads/run-record.txt) used matching diagnostic builds without proxy creation on the same Q6_K pack. The candidate reported `logits=staging` with PLE and expert misses active, so the alias does not need a second pack. This diagnostic path is not a production option and does not cover a Q8_0 head.
+
 ## Allocation check (2026-12-21)
 
-The [diagnostic build and run](../../../../../evals/2026-12-21/verifier-allocation/) checked the actual proxy pointer and logits allocation.
+The [diagnostic build and run](../../../evals/2026-12-21/verifier-allocation/) checked the actual proxy pointer and logits allocation.
 Only the IQ4_XS diagnostic showed a non-null proxy and separate logits. The alias still needs a non-proxy pack.
 The earlier run at `88e3a0b` checked token identity but inferred the allocation from metadata.
 
@@ -121,7 +125,7 @@ Expert cache misses:
 
 ## Exact card commands
 
-Use the [reproduction script](../../../../../evals/2026-12-21/verifier-allocation/steps.sh) from the checkout root.
+Use the [reproduction script](../../../evals/2026-12-21/verifier-allocation/steps.sh) from the checkout root.
 Set `PACK` to the approved model path and `OUT` to a fresh absolute path. Run only the card phase under an exclusive GPU lease.
 
 ```sh
