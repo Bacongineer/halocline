@@ -359,6 +359,84 @@ bool bench_seg(cudaStream_t s) {
     return ok;
 }
 
+// One segment of eight rows, n_keep kept: the old commit kernel (gdn_commit_layers, which
+// recomputes the deltas from h/qkv/beta) against the saved-delta segment kernel.
+void bench_seg_rows(cudaStream_t s) {
+    std::mt19937 rng(19);
+    constexpr int NL = 36;
+    Gdn g = make_gdn(rng, NL);
+    const size_t layer_floats = GDN_FLOATS;
+    const size_t h_bytes = (size_t) NL * MT * C * sizeof(float);
+    float *old_state = nullptr, *new_state = nullptr, *delta = nullptr;
+    int32_t* keep_dev = nullptr;
+    SegRow* d_rows = nullptr;
+    CK(cudaMalloc(&old_state, NL * layer_floats * 4));
+    CK(cudaMalloc(&new_state, NL * layer_floats * 4));
+    CK(cudaMalloc(&delta, h_bytes));
+    CK(cudaMalloc(&keep_dev, 4));
+    CK(cudaMalloc(&d_rows, sizeof(SegRow)));
+    for (int n_keep : {1, 4, 8}) {
+        auto old_prepare = [&] {
+            CK(cudaMemcpyAsync(old_state, g.state0, NL * layer_floats * 4, cudaMemcpyDeviceToDevice, s));
+            CK(cudaMemcpyAsync(keep_dev, &n_keep, 4, cudaMemcpyHostToDevice, s));
+        };
+        auto old_launch = [&] {
+            GdnCommitLayers a;
+            a.state = old_state; a.h = g.h; a.qkv = g.qkv; a.gate = g.gate; a.beta = g.beta;
+            a.state_stride = GDN_FLOATS; a.h_stride = (size_t) MT * C; a.gb_stride = (size_t) MT * HV;
+            a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = NL; a.n_keep = keep_dev;
+            gdn_commit_layers(a, s, 32);
+        };
+        auto new_prepare = [&] {
+            CK(cudaMemcpyAsync(new_state, g.state0, NL * layer_floats * 4, cudaMemcpyDeviceToDevice, s));
+            CK(cudaMemcpyAsync(delta, g.h, h_bytes, cudaMemcpyDeviceToDevice, s));
+            SegRow row{new_state, 0, 0, MT, n_keep, 0, 100};
+            CK(cudaMemcpyAsync(d_rows, &row, sizeof(row), cudaMemcpyHostToDevice, s));
+            for (int l = 0; l < NL; ++l) {
+                const size_t t = (size_t) l * MT;
+                gdn_step_norm_seg(d_rows, (size_t) l * layer_floats, delta + t * C, C, g.gate + t * HV,
+                                  g.beta + t * HV, g.z, g.gamma, EPS, g.y, HK, HV, 1, s);
+            }
+        };
+        auto new_launch = [&] {
+            GdnCommitSeg a;
+            a.rows = d_rows; a.state_stride = GDN_FLOATS; a.h_stride = (size_t) MT * C; a.gb_stride = (size_t) MT * HV;
+            a.h = delta; a.qkv = g.qkv; a.gate = g.gate;
+            a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = NL; a.n_rows = 1;
+            gdn_commit_layers_seg(a, s);
+        };
+        auto timed = [&](auto prep, auto launch) {
+            cudaEvent_t e0, e1;
+            CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1));
+            float sum = 0;
+            constexpr int REPS = 50;
+            for (int r = -3; r < REPS; ++r) {
+                prep();
+                CK(cudaEventRecord(e0, s));
+                launch();
+                CK(cudaEventRecord(e1, s));
+                CK(cudaEventSynchronize(e1));
+                float ms = 0;
+                CK(cudaEventElapsedTime(&ms, e0, e1));
+                if (r >= 0) sum += ms;
+            }
+            CK(cudaEventDestroy(e0)); CK(cudaEventDestroy(e1));
+            return sum * 1000.0f / REPS;
+        };
+        const float old_us = timed(old_prepare, old_launch);
+        const float new_us = timed(new_prepare, new_launch);
+        // Compare the two final states once.
+        old_prepare(); old_launch();
+        new_prepare(); new_launch();
+        CK(cudaStreamSynchronize(s));
+        const bool same = host(old_state, NL * layer_floats * 4) == host(new_state, NL * layer_floats * 4);
+        const double gb = 2.0 * NL * (double) S * HV * S * 4 / 1e9;   // the states read and written
+        std::printf("bench seg rows n_keep=%d: old %.1f us (%.0f GB/s) | new %.1f us (%.0f GB/s), states %s\n",
+                    n_keep, old_us, gb / (old_us * 1e-6), new_us, gb / (new_us * 1e-6), same ? "bitwise" : "DIFFER");
+    }
+    CK(cudaFree(old_state)); CK(cudaFree(new_state)); CK(cudaFree(delta)); CK(cudaFree(keep_dev)); CK(cudaFree(d_rows));
+}
+
 // A chain of small device copies on its own stream (a stand-in for the draft's short kernels), alone and with the
 // GDN commit launched beside it: how long the chain takes and when the commit ends, both from the common start.
 void contention(cudaStream_t s) {
@@ -1095,7 +1173,7 @@ int main(int argc, char** argv) {
     cudaStream_t s;
     CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
     bool ok = parity(s);
-    if (mode == "--bench") { bench(s); ok = bench_seg(s) && ok; contention(s); }
+    if (mode == "--bench") { bench(s); ok = bench_seg(s) && ok; bench_seg_rows(s); contention(s); }
     if (mode == "--finisher") {
         ok = finisher_tests(s) && ok;
         if (argc > 2 && std::string(argv[2]) == "--bench") finisher_bench(s);
