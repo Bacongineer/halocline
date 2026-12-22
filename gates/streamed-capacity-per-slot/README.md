@@ -1,8 +1,8 @@
 # CUDA instruction comparison
 
-Base: `c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3`.
-Candidate: `f80616cc053ef139844b36f3cad95294135b1420`.
-Candidate tree: `efa2df6bc4a3861a8a7484fa3bce587804f57cbe`.
+Base: `f0800af1cf630fe00b64333ba645db7a56ff484a`.
+Candidate: `0ab459974ba9d4defaf4d5985d99fbead4280ae4`.
+Candidate tree: `0ab459974ba9d4defaf4d5985d99fbead4280ae4`.
 
 Both Release builds used CUDA 13.5.79, sm_89 and `WERROR=OFF`.
 The comparison covers CUDA objects whose Ninja dependencies include a changed source file or header.
