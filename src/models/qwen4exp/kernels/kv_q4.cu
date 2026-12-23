@@ -42,9 +42,10 @@ __global__ void kv_append_q4_kernel(uint8_t* __restrict__ k_q4, uint8_t* __restr
     const uint16_t d = kv_q4_group(x, byte);
     const long long page = (long long) table[pos / page_size];
     if (page >= 0) q4_store(is_v ? v_q4 : k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
-    if (host.k_q4 != nullptr)
-        q4_store(is_v ? host.v_q4 : host.k_q4, ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size), b, t,
-                 d, byte);
+    if (host.k_q4 != nullptr) {
+        const long long block = host.single_block ? 0 : pos / page_size;
+        q4_store(is_v ? host.v_q4 : host.k_q4, (block * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
+    }
 }
 
 // The prompt path: grid (T, kv_heads, groups), K then V; also into the staging pool (identity layout) when given.

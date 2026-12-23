@@ -38,6 +38,7 @@ struct KvHostPools {
     uint16_t* v_scale = nullptr;
     uint8_t* k_q4 = nullptr;      ///< q4_0 mode (kv_q4.hpp): block_q4_0 codes, 144 B per cell and head
     uint8_t* v_q4 = nullptr;
+    bool single_block = false;   ///< host arrays hold one current block, indexed within that block
     bool present() const { return k_pool != nullptr || k_q != nullptr || k_q4 != nullptr; }
 };
 
@@ -59,6 +60,8 @@ struct KvStreamMap {
 };
 
 inline constexpr int kKvCtlInts = 16;   ///< [0] epoch [1] hand [2] misses [3] overflow; u64 at [4] misses, [6] lookups, [8] calls
+inline constexpr uint64_t kKvNVMePageBytes = 4096;
+inline constexpr uint64_t kKvNVMePagesPerBlock = 2;
 /// The fewest slots a streamed map may have: one step of the resolve's clock sweep (one thread per slot).
 inline constexpr int64_t kKvStreamMinSlots = 1024;
 /// Bytes of the map's arrays besides the page table (which the state already has): 5 per-slot ints + ctl.
@@ -73,6 +76,17 @@ void kv_stream_reset(const KvStreamMap& m, void* stream);
 void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
                        const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap, const QsaShapes& s,
                        void* stream);
+
+/// Update only the residency map and miss list. The caller fills the misses through another backend.
+void kv_stream_resolve_map(const KvStreamMap& m, const int32_t* ids, const int32_t* steps, int64_t n_q,
+                           int64_t cap, const QsaShapes& s, void* stream);
+
+/// Copy misses from two 4 KiB pages per logical block into the resident slot pools.
+void kv_stream_copy_pages(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
+                          const QsaShapes& s, const uint8_t* pages, void* stream);
+
+/// Partition one device buffer into a single-block host pool bundle. Returns the required bytes.
+uint64_t kv_host_pools_single_block(void* buffer, int fmt, const QsaShapes& s, KvHostPools& out);
 
 /// The static ring table `block -> block % n_slots`.
 void kv_ring_table(int32_t* page_table, int64_t n_blocks, int64_t n_slots, void* stream);

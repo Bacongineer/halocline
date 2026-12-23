@@ -20,8 +20,9 @@ __device__ __forceinline__ void append_f16_cell(uint16_t* k_pool, uint16_t* v_po
         v_pool[page * stride + offset] = v;
     }
     if (host.k_pool != nullptr) {
-        host.k_pool[block * stride + offset] = k;
-        host.v_pool[block * stride + offset] = v;
+        const long long host_block = host.single_block ? 0 : block;
+        host.k_pool[host_block * stride + offset] = k;
+        host.v_pool[host_block * stride + offset] = v;
     }
 }
 
