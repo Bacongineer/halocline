@@ -220,6 +220,25 @@ __global__ void copy_pages_kernel(KvStreamMap m, Runs r, const uint8_t* pages) {
     copy_misses_pages(m, r, pages, blockIdx.x, gridDim.x);
 }
 
+__global__ void pack_blocks_kernel(Runs r, uint8_t* destination, int64_t first_block, int64_t count) {
+    for (int64_t b = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; b < count;
+         b += (int64_t) gridDim.x * blockDim.x) {
+        uint64_t off = 0;
+        for (int a = 0; a < r.n; ++a) {
+            const uint8_t* src = r.src[a] + (first_block + b) * r.len[a];
+            uint8_t* dst = destination + b * (kKvNVMePagesPerBlock * kKvNVMePageBytes) + off;
+            if ((((uintptr_t) src | (uintptr_t) dst | r.len[a]) & 15) == 0) {
+                const uint4* s4 = reinterpret_cast<const uint4*>(src);
+                uint4* d4 = reinterpret_cast<uint4*>(dst);
+                for (int i = 0; i < r.len[a] / 16; ++i) d4[i] = s4[i];
+            } else {
+                for (int i = 0; i < r.len[a]; ++i) dst[i] = src[i];
+            }
+            off += r.len[a];
+        }
+    }
+}
+
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
 __global__ void __launch_bounds__(RT) resolve_seg_kernel(QsaSegTable t, const int32_t* __restrict__ ids,
@@ -313,6 +332,25 @@ void kv_stream_copy_pages(const KvStreamMap& m, const QsaAttnPools& slots, const
     }
     copy_pages_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(m, r, pages);
     check("copy pages");
+}
+
+void kv_pack_blocks(void* destination, const KvHostPools& source, int fmt, const QsaShapes& s,
+                    int64_t first_block, int64_t count, void* stream) {
+    if (count <= 0) return;
+    const Runs r = runs_of(QsaAttnPools{}, source, fmt, s);
+    uint64_t bytes = 0;
+    for (int a = 0; a < r.n; ++a) bytes += r.len[a];
+    if (bytes > kKvNVMePagesPerBlock * kKvNVMePageBytes) {
+        halo::log::error("halo", "kv_stream: a block needs %llu bytes, above the %llu-byte MFlashKV layout",
+                         (unsigned long long) bytes,
+                         (unsigned long long) (kKvNVMePagesPerBlock * kKvNVMePageBytes));
+        std::exit(1);
+    }
+    const int threads = 256;
+    const int blocks = (int) ((count + threads - 1) / threads);
+    pack_blocks_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(r, static_cast<uint8_t*>(destination),
+                                                                       first_block, count);
+    check("pack blocks");
 }
 
 uint64_t kv_host_pools_single_block(void* buffer, int fmt, const QsaShapes& s, KvHostPools& out) {

@@ -38,6 +38,7 @@ struct MflashKvLayer {
     mflashkv::IoStatus* read_results = nullptr;
     uint32_t* append_count = nullptr;
     uint32_t* read_count = nullptr;
+    int32_t* stage_ctl = nullptr;
     mflashkv::IoBatch* append_batch = nullptr;
     mflashkv::IoBatch* read_batch = nullptr;
 };
@@ -141,6 +142,17 @@ __global__ void prepare_read(KvStreamMap m, uint64_t base, mflashkv::IoRequest* 
     if (!threadIdx.x) *count = 2 * need;
 }
 
+__global__ void prepare_range(uint64_t base, int64_t first, int count, mflashkv::IoRequest* req, uint8_t* pages,
+                              uint32_t* count_out) {
+    for (int k = threadIdx.x; k < count; k += blockDim.x) {
+        const uint64_t id = base + (first + k) * kKvNVMePagesPerBlock;
+        uint8_t* dst = pages + (long long) k * (kKvNVMePagesPerBlock * kKvNVMePageBytes);
+        req[2 * k] = {id, dst, 0};
+        req[2 * k + 1] = {id + 1, dst + kKvNVMePageBytes, 0};
+    }
+    if (!threadIdx.x) *count_out = 2 * count;
+}
+
 }  // namespace
 
 void qsa_set_mflashkv(bool enabled) { g_enabled = enabled; }
@@ -170,7 +182,7 @@ bool mflashkv_layer_init(QsaState& st, const QsaShapes& s) {
     const uint64_t total = append_bytes + read_bytes +
                            2 * sizeof(mflashkv::IoRequest) + (uint64_t) st.n_slots * 2 * sizeof(mflashkv::IoRequest) +
                            2 * sizeof(mflashkv::IoStatus) + (uint64_t) st.n_slots * 2 * sizeof(mflashkv::IoStatus) +
-                           2 * sizeof(uint32_t) + 2 * sizeof(mflashkv::IoBatch) + 4096;
+                           2 * sizeof(uint32_t) + kKvCtlInts * sizeof(uint32_t) + 2 * sizeof(mflashkv::IoBatch) + 4096;
     uint8_t* raw = nullptr;
     check_cuda(cudaMalloc(&raw, total), "cudaMalloc");
     l->device = raw;
@@ -183,6 +195,7 @@ bool mflashkv_layer_init(QsaState& st, const QsaShapes& s) {
     l->read_results = (mflashkv::IoStatus*) c.take((uint64_t) st.n_slots * 2 * sizeof(mflashkv::IoStatus), 64);
     l->append_count = (uint32_t*) c.take(sizeof(uint32_t), 64);
     l->read_count = (uint32_t*) c.take(sizeof(uint32_t), 64);
+    l->stage_ctl = (int32_t*) c.take(kKvCtlInts * sizeof(int32_t), 64);
     l->append_batch = (mflashkv::IoBatch*) c.take(sizeof(mflashkv::IoBatch), 64);
     l->read_batch = (mflashkv::IoBatch*) c.take(sizeof(mflashkv::IoBatch), 64);
 
@@ -239,22 +252,24 @@ void mflashkv_layer_release(QsaState& st) {
     free_layer(l);
 }
 
-void mflashkv_append(const QsaState& st, const QsaShapes& s, const QsaBuffers& b, void* stream) {
+void mflashkv_append(const QsaState& st, const QsaShapes& s, const QsaBuffers& b, void* stream,
+                     const int32_t* step_override) {
     auto* l = static_cast<MflashKvLayer*>(st.mflashkv);
     if (!l) die("append without a layer");
-    prepare_append<<<1, 32, 0, (cudaStream_t) stream>>>(st.step, l->base_block, (int) s.page_size,
+    const int32_t* step = step_override ? step_override : st.step;
+    prepare_append<<<1, 32, 0, (cudaStream_t) stream>>>(step, l->base_block, (int) s.page_size,
                                                         l->append_requests, l->append_pages);
     check_cuda(cudaGetLastError(), "prepare append");
     check_rc(mflashkv::cuda::submit_batches(l->append_batch, 1, (cudaStream_t) stream, mflashkv::Operation::Read),
              "submit append read");
     check_rc(mflashkv::cuda::finish_batches(l->append_batch, 1, (cudaStream_t) stream), "finish append read");
     if (st.kv_q4) {
-        kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, st.step, b.kcur, b.vcur, s, stream, &st.host);
+        kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host);
     } else if (st.kv_int8) {
-        kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, st.step, b.kcur, b.vcur, s, stream,
+        kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, step, b.kcur, b.vcur, s, stream,
                           &st.host);
     } else {
-        kv_append_step(st.k_pool, st.v_pool, st.page_table, st.step, b.kcur, b.vcur, s, stream, &st.host);
+        kv_append_step(st.k_pool, st.v_pool, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host);
     }
     check_rc(mflashkv::cuda::submit_batches(l->append_batch, 1, (cudaStream_t) stream, mflashkv::Operation::Write),
              "submit append write");
@@ -273,6 +288,45 @@ void mflashkv_resolve(const QsaState& st, const QsaShapes& s, const int32_t* ids
              "submit resolve read");
     check_rc(mflashkv::cuda::finish_batches(l->read_batch, 1, (cudaStream_t) stream), "finish resolve read");
     kv_stream_copy_pages(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), s, l->read_pages, stream);
+}
+
+void mflashkv_read_range(const QsaState& st, const QsaShapes& s, int64_t first_block, int64_t count,
+                         const QsaAttnPools& destinations, void* stream) {
+    auto* l = static_cast<MflashKvLayer*>(st.mflashkv);
+    if (!l) die("read range without a layer");
+    if (!destinations.page_table) die("read range without a destination page table");
+    for (int64_t first = 0; first < count; first += st.n_slots) {
+        const int64_t n = std::min<int64_t>(st.n_slots, count - first);
+        KvStreamMap view = st.map;
+        view.miss_block = nullptr;
+        view.miss_slot = const_cast<int32_t*>(destinations.page_table) + first_block + first;
+        view.ctl = l->stage_ctl;
+        const uint32_t n32 = (uint32_t) n;
+        check_cuda(cudaMemcpy(l->stage_ctl + 2, &n32, sizeof(n32), cudaMemcpyHostToDevice), "range count");
+        prepare_range<<<128, 128, 0, (cudaStream_t) stream>>>(l->base_block, first_block + first, (int) n,
+                                                               l->read_requests, l->read_pages, l->read_count);
+        check_cuda(cudaGetLastError(), "prepare range read");
+        check_rc(mflashkv::cuda::submit_batches(l->read_batch, 1, (cudaStream_t) stream, mflashkv::Operation::Read),
+                 "submit range read");
+        check_rc(mflashkv::cuda::finish_batches(l->read_batch, 1, (cudaStream_t) stream), "finish range read");
+        kv_stream_copy_pages(view, destinations, st.host, qsa_kv_format(st), s, l->read_pages, stream);
+    }
+}
+
+void mflashkv_write_range(const QsaState& st, const QsaShapes& s, const KvHostPools& source,
+                          int64_t source_first_block, int64_t first_block, int64_t count, void* stream) {
+    auto* l = static_cast<MflashKvLayer*>(st.mflashkv);
+    if (!l) die("write range without a layer");
+    for (int64_t first = 0; first < count; first += st.n_slots) {
+        const int64_t n = std::min<int64_t>(st.n_slots, count - first);
+        kv_pack_blocks(l->read_pages, source, qsa_kv_format(st), s, source_first_block + first, n, stream);
+        prepare_range<<<128, 128, 0, (cudaStream_t) stream>>>(l->base_block, first_block + first, (int) n,
+                                                               l->read_requests, l->read_pages, l->read_count);
+        check_cuda(cudaGetLastError(), "prepare range write");
+        check_rc(mflashkv::cuda::submit_batches(l->read_batch, 1, (cudaStream_t) stream, mflashkv::Operation::Write),
+                 "submit range write");
+        check_rc(mflashkv::cuda::finish_batches(l->read_batch, 1, (cudaStream_t) stream), "finish range write");
+    }
 }
 
 }  // namespace halo::core

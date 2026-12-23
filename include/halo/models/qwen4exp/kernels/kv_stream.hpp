@@ -88,6 +88,10 @@ void kv_stream_copy_pages(const KvStreamMap& m, const QsaAttnPools& slots, const
 /// Partition one device buffer into a single-block host pool bundle. Returns the required bytes.
 uint64_t kv_host_pools_single_block(void* buffer, int fmt, const QsaShapes& s, KvHostPools& out);
 
+/// Pack logical blocks from full host pools into two 4 KiB pages per block.
+void kv_pack_blocks(void* destination, const KvHostPools& source, int fmt, const QsaShapes& s,
+                    int64_t first_block, int64_t count, void* stream);
+
 /// The static ring table `block -> block % n_slots`.
 void kv_ring_table(int32_t* page_table, int64_t n_blocks, int64_t n_slots, void* stream);
 

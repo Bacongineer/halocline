@@ -134,6 +134,50 @@ int main() {
             return 1;
     }
 
+    int8_t* stage_k = dalloc<int8_t>(pages * rows * dim);
+    int8_t* stage_v = dalloc<int8_t>(pages * rows * dim);
+    uint16_t* stage_ks = dalloc<uint16_t>(pages * rows * (dim / 64));
+    uint16_t* stage_vs = dalloc<uint16_t>(pages * rows * (dim / 64));
+    k::QsaAttnPools range{};
+    range.k_q = stage_k;
+    range.v_q = stage_v;
+    range.k_scale = stage_ks;
+    range.v_scale = stage_vs;
+    range.page_table = ref_table;
+    core::mflashkv_read_range(st, s, 0, pages, range, nullptr);
+    ck(cudaDeviceSynchronize(), "range read sync");
+    for (int64_t block = 0; block < 2; ++block) {
+        if (!same(stage_k + block * codes, ref_k + block * codes, codes, "range K codes") ||
+            !same(stage_v + block * codes, ref_v + block * codes, codes, "range V codes") ||
+            !same(stage_ks + block * rows * (dim / 64), ref_ks + block * rows * (dim / 64), scales,
+                  "range K scales") ||
+            !same(stage_vs + block * rows * (dim / 64), ref_vs + block * rows * (dim / 64), scales,
+                  "range V scales"))
+            return 1;
+    }
+    k::KvHostPools source{};
+    source.k_q = stage_k;
+    source.v_q = stage_v;
+    source.k_scale = stage_ks;
+    source.v_scale = stage_vs;
+    core::mflashkv_write_range(st, s, source, 0, 0, 2, nullptr);
+    ck(cudaDeviceSynchronize(), "range write sync");
+    ck(cudaMemset(stage_k, 0, pages * rows * dim), "clear stage K");
+    ck(cudaMemset(stage_v, 0, pages * rows * dim), "clear stage V");
+    ck(cudaMemset(stage_ks, 0, pages * rows * (dim / 64) * sizeof(uint16_t)), "clear stage K scales");
+    ck(cudaMemset(stage_vs, 0, pages * rows * (dim / 64) * sizeof(uint16_t)), "clear stage V scales");
+    core::mflashkv_read_range(st, s, 0, pages, range, nullptr);
+    ck(cudaDeviceSynchronize(), "range reread sync");
+    for (int64_t block = 0; block < 2; ++block) {
+        if (!same(stage_k + block * codes, ref_k + block * codes, codes, "rewrite K codes") ||
+            !same(stage_v + block * codes, ref_v + block * codes, codes, "rewrite V codes") ||
+            !same(stage_ks + block * rows * (dim / 64), ref_ks + block * rows * (dim / 64), scales,
+                  "rewrite K scales") ||
+            !same(stage_vs + block * rows * (dim / 64), ref_vs + block * rows * (dim / 64), scales,
+                  "rewrite V scales"))
+            return 1;
+    }
+
     core::mflashkv_layer_release(st);
     core::qsa_set_mflashkv(false);
     std::puts("mflashkv_kv_parity: pass");

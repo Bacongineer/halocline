@@ -1162,6 +1162,11 @@ target_include_directories(mflashkv_layout_test PRIVATE ${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(mflashkv_layout_test PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_cpu_test(NAME mflashkv_layout_test COMMAND mflashkv_layout_test)
 
+add_executable(mflashkv_options_test tests/models/qwen4exp/mflashkv_options_test.cpp)
+target_include_directories(mflashkv_options_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+target_link_libraries(mflashkv_options_test PRIVATE model_qwen4exp)
+halo_cpu_test(NAME mflashkv_options_test COMMAND mflashkv_options_test)
+
 add_executable(mflashkv_kv_parity tests/models/qwen4exp/kernels/mflashkv_kv_parity.cpp)
 target_include_directories(mflashkv_kv_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories} ${MFLASHKV_ROOT}/include)
 target_link_libraries(mflashkv_kv_parity PRIVATE model_qwen4exp_engine model_qwen4exp_kernels mflashkv_cuda ${_gpu_runtime_target})
