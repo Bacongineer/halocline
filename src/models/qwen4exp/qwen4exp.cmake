@@ -1,9 +1,6 @@
 # QFN (Qwen3.8-Flash-Next) targets. Per-file flags (--use_fast_math) are set in CMakeLists.txt by source path.
 
-set(MFLASHKV_ROOT "/home/sam/MFlashKV" CACHE PATH "MFlashKV source root")
-if(NOT EXISTS "${MFLASHKV_ROOT}/include/mflashkv/cuda.hpp")
-  message(FATAL_ERROR "MFlashKV source root ${MFLASHKV_ROOT} has no include/mflashkv/cuda.hpp")
-endif()
+set(MFLASHKV_ROOT "${PROJECT_SOURCE_DIR}/third_party/mflashkv")
 add_library(mflashkv_cuda STATIC
   ${MFLASHKV_ROOT}/src/cuda/batch_kernels.cu
   ${MFLASHKV_ROOT}/src/cuda/local_host.cc)

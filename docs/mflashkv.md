@@ -4,7 +4,7 @@ This project adds an experimental MFlashKV backend for Halocline QSA KV streamin
 
 ## Dependency
 
-The build uses `/home/sam/MFlashKV` with `MFLASHKV_IO_DEPTH=128`. The MFlashKV target must be running with one available QID. The current target uses controller `0000:0c:00.0` and queue depth 128.
+The CUDA-local initiator and local target sources are vendored under `third_party/mflashkv` (MIT). The Halocline build uses this tree with `MFLASHKV_IO_DEPTH=128`; no external MFlashKV checkout is needed. The target module is built separately with the kernel toolchain, for example `make -C third_party/mflashkv/target TRANSPORT=local LLVM=1` for a Clang-built kernel, and loaded with one available QID.
 
 ## Build
 
