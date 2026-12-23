@@ -27,7 +27,7 @@ build/mflashkv_kv_parity
 
 ## Enable
 
-Pass `--mflashkv` with `--kv-resident N`, where N is greater than zero. The backend then replaces the pinned host mirror for the streamed QSA layers.
+Run with `CAP_SYS_RAWIO` and access to `/dev/mflashkv_target`, for example through `sudo -n`. Pass `--mflashkv` with `--kv-resident N`, where N is greater than zero, and use a context longer than N cells so streaming activates. The backend then replaces the pinned host mirror for the streamed QSA layers. The local target retires the claimed QID when the process exits; reload `mflashkv_target` before the next run.
 
 ## Current scope
 
