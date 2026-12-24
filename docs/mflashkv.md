@@ -31,6 +31,9 @@ Run with `CAP_SYS_RAWIO` and access to `/dev/mflashkv_target`, for example throu
 
 ## Current scope
 
+- Cost: at `--max-context 65536 --kv-resident 20480`, a 32768-token prefill measured 549-550 tok/s
+  against 2231-2262 tok/s for the reference build's RAM KV; decode measured 66.8-75.1 tok/s against
+  88.9-91.7 tok/s. Pinned RAM fell from 0.77 GiB to 0.00 GiB (`evals/2026-12-23/mflashkv/mflash-abba/`).
 - The backend supports QSA decode append and resolve.
 - Prefill stages prior blocks and appends new cells through MFlashKV.
 - Conversation snapshot save, restore, copy, and verify use ranged MFlashKV I/O.
@@ -39,4 +42,5 @@ Run with `CAP_SYS_RAWIO` and access to `/dev/mflashkv_target`, for example throu
 - One shared MFlashKV QID is used sequentially by all layers.
 - Each Halocline KV block uses two 4 KiB NVMe pages.
 - Each allocated NVMe region is zeroed during backend initialization.
+- A 128-entry queue submits at most 96 requests per wave; the Optane M10 stops a wave after 102 completions until the completion-queue head advances.
 - GPU acceptance requires an operator window.

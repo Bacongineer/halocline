@@ -355,7 +355,6 @@ void kv_pack_blocks(void* destination, const KvHostPools& source, int fmt, const
 
 uint64_t kv_host_pools_single_block(void* buffer, int fmt, const QsaShapes& s, KvHostPools& out) {
     out = KvHostPools{};
-    out.single_block = true;
     auto* p = static_cast<uint8_t*>(buffer);
     const uint64_t rows = (uint64_t) (s.n_head_kv * s.page_size);
     if (fmt == kKvQ4) {

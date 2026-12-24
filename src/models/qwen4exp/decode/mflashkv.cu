@@ -264,12 +264,12 @@ void mflashkv_append(const QsaState& st, const QsaShapes& s, const QsaBuffers& b
              "submit append read");
     check_rc(mflashkv::cuda::finish_batches(l->append_batch, 1, (cudaStream_t) stream), "finish append read");
     if (st.kv_q4) {
-        kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host);
+        kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host, true);
     } else if (st.kv_int8) {
         kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, step, b.kcur, b.vcur, s, stream,
-                          &st.host);
+                          &st.host, true);
     } else {
-        kv_append_step(st.k_pool, st.v_pool, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host);
+        kv_append_step(st.k_pool, st.v_pool, st.page_table, step, b.kcur, b.vcur, s, stream, &st.host, true);
     }
     check_rc(mflashkv::cuda::submit_batches(l->append_batch, 1, (cudaStream_t) stream, mflashkv::Operation::Write),
              "submit append write");

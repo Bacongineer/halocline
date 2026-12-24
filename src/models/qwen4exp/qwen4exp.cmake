@@ -7,7 +7,7 @@ add_library(mflashkv_cuda STATIC
 target_include_directories(mflashkv_cuda PUBLIC ${MFLASHKV_ROOT}/include ${_gpu_include_directories})
 target_compile_definitions(mflashkv_cuda PRIVATE MFLASHKV_CUDA_LOCAL_ONLY)
 target_compile_definitions(mflashkv_cuda PUBLIC MFLASHKV_IO_DEPTH=128)
-target_link_libraries(mflashkv_cuda PUBLIC CUDA::cudart CUDA::cuda_driver)
+target_link_libraries(mflashkv_cuda PUBLIC CUDA::cudart)
 
 # The model's CUDA kernels: GDN, gated residual, QSA, heads, router, shared expert, verify, KV, control vectors.
 add_library(model_qwen4exp_kernels STATIC

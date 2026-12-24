@@ -68,11 +68,13 @@ static int cuda_error(cudaError_t e) {
     }
     return cuda_process_exit_required(e) ? kProcessExitRequired : -EIO;
 }
+#ifndef MFLASHKV_CUDA_LOCAL_ONLY
 static int cuda_error(CUresult e) {
     if (e == CUDA_SUCCESS)
         return 0;
     return cuda_process_exit_required(e) ? kProcessExitRequired : -EIO;
 }
+#endif
 static void checked(cudaError_t e) {
     if (int rc = cuda_error(e))
         throw rc;
@@ -100,13 +102,13 @@ static void map_staging(LinkResources& r, RemoteMemory& memory, const mflashkv_l
     size_t cq_offset = sq_bytes;
     uint8_t *queues, *pool;
     if (e.buffer_kind == MFLASHKV_BUFFER_HBM) {
-        CUipcMemHandle handle;
+        cudaIpcMemHandle_t handle;
         static_assert(sizeof(handle) == sizeof(claim.ipc.ipc_handle));
         memcpy(&handle, claim.ipc.ipc_handle, sizeof(handle));
-        CUdeviceptr ptr;
-        if (int rc = cuda_error(cuIpcOpenMemHandle(&ptr, handle, CU_IPC_MEM_LAZY_ENABLE_PEER_ACCESS)))
+        void* ptr = nullptr;
+        if (int rc = cuda_error(cudaIpcOpenMemHandle(&ptr, handle, cudaIpcMemLazyEnablePeerAccess)))
             throw rc;
-        queues = reinterpret_cast<uint8_t*>(ptr);
+        queues = static_cast<uint8_t*>(ptr);
         cq_offset = MFLASHKV_SQ_BYTES;
         pool = queues + MFLASHKV_QUEUE_BYTES;
     } else {
@@ -232,7 +234,7 @@ int close_link(IoLink* link) {
     }
     const auto& memory = link->remote.memory;
     if (memory.buffer_kind == MFLASHKV_BUFFER_HBM && memory.sq.addr) {
-        if (int rc = detail::cuda_error(cuIpcCloseMemHandle(memory.sq.addr)))
+        if (int rc = detail::cuda_error(cudaIpcCloseMemHandle(reinterpret_cast<void*>(memory.sq.addr))))
             return rc;
     }
     const int rc = close(r->target_fd) ? -errno : 0;

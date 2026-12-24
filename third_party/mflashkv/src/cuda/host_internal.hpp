@@ -1,9 +1,9 @@
 #pragma once
 #include "mflashkv/cuda.hpp"
-#include <cuda.h>
 #include <vector>
 
 #ifndef MFLASHKV_CUDA_LOCAL_ONLY
+#include <cuda.h>
 #include <infiniband/verbs.h>
 #include <doca_verbs.h>
 #include <memory>

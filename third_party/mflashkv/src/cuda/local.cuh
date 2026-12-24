@@ -63,6 +63,7 @@ __device__ inline bool post_local(DeviceLink* q, const Lanes& lanes, Operation o
         sq[pos] = block_command(q, op, i, req[i].block_id);
         results[i] = {IoCode::Pending};
     }
+    __threadfence_system();
     sync(lanes);
     if (!lanes.rank)
         nvme_doorbell(q->remote.memory.sqdb.addr, tail);

@@ -59,7 +59,9 @@ MFLASH_NVME_FN inline uint32_t cid_slot(uint16_t cid, uint16_t base)
 }
 MFLASH_NVME_FN inline uint32_t wave_size(uint32_t remaining, uint32_t depth)
 {
-    return remaining < depth ? remaining : depth - 1;
+    // A 128-entry target stops a wave after 102 completions until the CQ head doorbell advances.
+    const uint32_t limit = depth == 128 ? 96 : depth - 1;
+    return remaining < limit ? remaining : limit;
 }
 MFLASH_NVME_FN inline uint32_t ring_advance(uint32_t position, uint32_t count, uint32_t depth)
 {

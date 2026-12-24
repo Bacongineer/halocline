@@ -2,7 +2,6 @@
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 
 #include <cuda_runtime.h>
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstring>
@@ -36,10 +35,12 @@ bool same(const void* a, const void* b, size_t bytes, const char* what) {
 }
 
 int main() {
-    if (access("/dev/mflashkv_target", F_OK) != 0) {
+    std::FILE* target = std::fopen("/dev/mflashkv_target", "rb");
+    if (target == nullptr) {
         std::puts("mflashkv_kv_parity: target absent, skipping");
         return 77;
     }
+    std::fclose(target);
     core::qsa_set_mflashkv(true);
     const k::QsaShapes s = k::qsa_real_shapes();
     const int64_t pages = 8, slots = k::kKvStreamMinSlots;

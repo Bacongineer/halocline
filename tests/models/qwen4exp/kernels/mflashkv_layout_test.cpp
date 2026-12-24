@@ -19,7 +19,7 @@ int main() {
         std::vector<uint8_t> storage(2 * k::kKvNVMePageBytes, 0);
         k::KvHostPools p;
         const uint64_t bytes = k::kv_host_pools_single_block(storage.data(), fmt, s, p);
-        if (bytes != k::kv_block_bytes(s, fmt) || !p.single_block || !p.present()) {
+        if (bytes != k::kv_block_bytes(s, fmt) || !p.present()) {
             std::fprintf(stderr, "single-block layout mismatch for format %d: %llu vs %llu\n", fmt,
                          (unsigned long long) bytes, (unsigned long long) k::kv_block_bytes(s, fmt));
             return 1;
