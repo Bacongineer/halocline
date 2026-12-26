@@ -9,7 +9,7 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 root = here.parents[2]
-base = 'ac81c6f802105002966dd98a7017074f9f6552ee'
+base = '7d6b8db528ccabd218eddb337eda7d52f4cdc2af'
 source = Path('src/kernels/cpu/iq_avx512.cpp')
 assert root == Path(subprocess.check_output(['git', '-C', root, 'rev-parse', '--show-toplevel'], text=True).strip())
 sys.path.insert(0, str(root / 'tools'))

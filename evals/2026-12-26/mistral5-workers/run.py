@@ -1,4 +1,4 @@
-"""Run with the directory of the d8d115ee objects and a new directory for the output."""
+"""Run with the directory of the db801467 objects and a new directory for the output."""
 from pathlib import Path
 from statistics import median
 import hashlib
@@ -15,7 +15,7 @@ base, work = map(Path, sys.argv[1:])
 work.mkdir()
 header = 'include/halo/models/mistral5/kernels.hpp'
 (work / header).parent.mkdir(parents=True)
-(work / header).write_bytes(sp.check_output(['git', '-C', root, 'show', 'd8d115ee:' + header]))
+(work / header).write_bytes(sp.check_output(['git', '-C', root, 'show', 'db80146700e38b62671cf228a8e2bbe0dea8208a:' + header]))
 cuda = Path('/opt/cuda/targets/x86_64-linux')
 model = build / 'CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels'
 for arm, path in [('A', base), ('B', model)]:

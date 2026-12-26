@@ -1,0 +1,391 @@
+Ryzen 9 7950X3D. RTX 4090. CPUs 2-7,10-15. 11 workers and caller.
+A d7af61756c5d27219c7f297a60dcb0bf35b21ab9 2edc4722a8410fc850758fca1fcd4d4e42c1313143cc2b3bcbeb8d224efcd454
+B d32c03be0d6fcf6c8f67cdf3cbe582bda4c007a6d5aa56ffc1750605412fcce9
+Pack NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+Profile ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4
+AVX-512 objects A 93726ad717da7d374708330c3924b47b730a4d1ba6a4375c75e7886b4fe927a4 B ba4fb1ef96ea42e6021df04adc981de32f0e1a17382834e0ce87ce7d10517241
+
+Trace and CPU replay
+Add trace.cpp to the control link with -std=c++20 -I ROOT/src and -Wl,--wrap=SYMBOL for both START and WAIT.
+Run the adaptive workload. Select IQPAIR records with at most 80 entries and row indices below eight.
+Use the highest referenced row plus one, not the session count. Bands 0–3: 1, 2–3, 4–7, 8.
+Sample 96, 192, 192 and 192 batches in trace order. Use index floor(count * (2*i+1) / (2*samples)).
+batches.txt: band, original W1 tile, delay flag, ordered group sizes as digits.
+Set the flag when wait starts more than 2 us after the start_native call begins.
+The task counts apply each policy to the same groups. They exclude failed claims.
+Trace SHA-256 96be95efd8e456d47475daf34f610dca951ac1f7ca9d01c4b2a251534dbe21d0
+Batches SHA-256 f7801d644fa61e8b6e55dda3975be03cf0f4735e2ae708eb1e1e5964e2bc60e9
+Group size and frequency: 1:119599 2:24635 3:11898 4:4814 5:2219 6:972 7:1514 8:827
+Subset batches groups entries W1_tasks_A W1_tasks_B W2_tasks
+total 19358 166478 257960 1764776 1476800 1997736
+groups>=12 3988 68134 98913 560512 272536 817608
+
+Build the candidate. Provide iq_avx512.cpp.o from 23216ab5 in CONTROL_DIR. Use absolute paths.
+python3 build.py CONTROL_DIR OUTPUT_DIR
+Use an idle machine. Set the CPU mask before pool creation.
+OUTPUT_DIR/replay PACK batches.txt 16 288
+OUTPUT_DIR/replay PACK batches.txt 16 32
+Rotate real first-layer experts with synthetic activations. Delay caller participation until 6 us for flagged batches.
+Check hidden Q8_K bytes and FP32 partials before timing. Use the same pool and buffers for all arms.
+Arms: 0 control, 1 IQ3 prefetch, 2 also compact W1, 3 also larger tiles.
+Shuffle arms and reverse each order on the next pass. Exclude 14 warmups per arm, band and pass.
+Time from start_native through wait in microseconds. Report medians of 16 pass means and 16 pass p95 values.
+Use zero-based sorted index floor(0.95 * samples). Count pass wins by mean time.
+Raw replay-288.txt and replay-32.txt: band, pass, arm, then microseconds per batch in sample order.
+
+288 experts. Replay SHA-256 de367905ee78a3f08255563f8df2ca685803fe475d7149b9ceb2085e7f3483cb
+Band samples mean0 mean1 mean2 mean3 change3/0 wins3<0 wins3<2 p95_0 p95_1 p95_2 p95_3
+all 672 279.461 270.826 271.393 272.019 -2.66% 16 7 679.014 664.622 665.269 669.763
+below12 532 201.309 194.669 195.064 195.085 -3.09% 16 7 364.669 353.033 354.014 354.410
+from12 140 576.093 560.658 562.009 564.924 -1.94% 16 6 903.634 886.718 888.341 894.688
+12-15 66 444.246 431.140 431.848 432.093 -2.74% 16 7 508.031 491.851 493.102 490.478
+from16 74 693.592 676.132 677.992 682.748 -1.56% 16 4 954.701 930.551 931.697 938.150
+0 96 72.078 67.881 67.661 68.227 -5.34% 16 5 167.808 158.710 158.279 158.770
+1 192 215.286 207.948 208.327 208.286 -3.25% 16 11 394.762 382.804 381.241 385.399
+2 192 257.030 249.490 249.993 250.178 -2.67% 16 7 459.409 447.211 445.573 448.274
+3 192 467.955 456.530 458.077 459.261 -1.86% 16 6 874.154 853.084 860.708 864.620
+Pass means: subset arm us[16]
+all 0 284.120 277.803 278.603 279.415 278.251 280.861 278.206 279.680 279.554 278.201 277.776 280.071 279.124 279.508 280.072 280.420
+all 1 275.856 270.551 270.662 269.821 270.447 270.763 270.683 270.898 270.905 271.113 270.604 271.142 270.889 270.724 271.246 272.365
+all 2 270.852 271.584 271.266 272.199 270.510 272.429 270.974 271.520 272.504 270.970 270.588 269.672 272.843 270.869 271.647 272.133
+all 3 276.199 271.402 270.648 271.785 272.193 272.410 271.767 269.174 271.500 273.311 272.229 270.895 271.845 273.262 272.733 273.684
+from12 0 584.857 573.265 575.629 576.649 574.812 576.097 575.254 577.057 576.237 574.413 572.989 577.216 577.097 575.869 577.865 576.088
+from12 1 566.210 558.867 559.502 559.819 558.913 563.255 559.894 562.331 560.609 560.708 560.727 561.100 560.141 559.471 562.235 562.107
+from12 2 562.603 562.092 561.960 562.277 560.669 567.512 559.656 559.511 566.002 559.331 562.618 557.994 564.880 559.012 562.058 561.955
+from12 3 566.875 566.222 560.049 564.668 564.839 566.968 565.009 557.285 561.678 567.034 565.527 561.545 563.387 568.878 560.427 566.596
+
+32 experts. Replay SHA-256 8fb767ab6c37e84b71924ba187581b286d689b9d5a7d8c59bc0a3a72df4483fd
+Band samples mean0 mean1 mean2 mean3 change3/0 wins3<0 wins3<2 p95_0 p95_1 p95_2 p95_3
+all 672 196.312 196.083 196.051 195.621 -0.35% 15 12 452.206 454.075 454.009 451.108
+below12 532 146.912 146.733 146.695 146.574 -0.23% 14 10 296.351 296.446 296.050 296.240
+from12 140 383.891 383.837 383.783 382.040 -0.48% 15 14 581.481 583.103 580.338 578.154
+12-15 66 307.816 307.725 307.670 306.273 -0.50% 14 12 406.344 408.087 407.967 405.016
+from16 74 451.774 452.086 451.671 449.783 -0.44% 16 14 596.283 598.127 596.198 594.380
+0 96 60.793 60.694 60.700 60.716 -0.13% 11 7 131.999 131.800 131.935 131.759
+1 192 138.341 138.128 138.143 137.987 -0.26% 15 14 249.738 250.368 252.603 251.195
+2 192 177.079 177.069 177.125 176.913 -0.09% 15 14 291.320 291.707 291.486 289.663
+3 192 340.841 340.728 340.490 339.456 -0.41% 15 15 570.404 572.042 572.212 568.400
+Pass means: subset arm us[16]
+all 0 196.645 196.400 196.486 195.984 196.225 196.214 196.970 202.387 201.249 201.435 196.079 196.155 196.154 196.922 195.510 195.468
+all 1 197.233 206.727 196.280 196.075 196.091 198.976 195.908 196.016 201.481 201.389 197.314 195.977 195.486 195.365 195.189 195.348
+all 2 196.062 195.797 204.712 196.041 196.626 196.324 197.151 195.885 201.630 196.514 197.888 195.896 195.533 195.312 195.215 194.821
+all 3 195.600 196.186 196.599 195.802 195.466 195.514 195.703 200.534 200.764 200.927 195.526 195.641 195.167 194.906 194.956 195.131
+from12 0 384.074 384.237 383.684 383.309 383.543 383.633 385.388 390.337 389.897 390.052 383.310 383.731 383.814 387.455 383.889 383.892
+from12 1 385.018 415.999 383.514 383.674 384.122 389.163 383.609 383.194 390.003 390.720 388.931 383.729 383.749 383.924 383.199 383.671
+from12 2 383.457 383.450 413.089 383.758 384.115 384.606 384.264 383.210 390.548 384.397 390.530 383.718 383.808 383.727 382.941 383.053
+from12 3 381.909 383.086 384.308 382.916 382.012 381.728 382.017 387.524 387.764 387.878 381.532 381.892 381.617 382.063 381.815 382.204
+
+Single-thread matrix checks
+Link ../mistral5-misses/{misses,paired}.cpp with -Doriginal_rows=control_rows, control.o, candidate.o, cpu_expert.cpp.o and the same CPU libraries.
+Run on CPU 8: rows PACK row 144 96 OUTPUT. Use the following seven lines on stdin.
+21 18 110 98 4357881856
+16 22 66 82 5666504704
+18 22 98 82 6597640192
+18 18 98 98 9038725120
+18 21 98 110 10271850496
+21 22 110 82 19356712960
+21 21 110 110 21873295360
+Split-row output SHA-256 04cdcd6b2e3558c3c00cec121c4a26cb50aabdee1d79744e73624cb07a4ca375
+Compare one to eight tokens on five experts per matrix. Time 144 experts per pass.
+Input index, rowTYPE.WIDTH.TOKENS, ABBAABBA pass means in microseconds, medians A B and time change.
+0 row21.768.1 115.399 115.554 115.462 115.360 115.405 115.781 115.633 115.351 | 115.380 115.594 (+0.19%)
+0 row21.768.2 147.142 147.565 147.527 146.869 146.986 147.234 147.246 146.938 | 146.962 147.387 (+0.29%)
+0 row21.768.3 186.681 186.180 186.238 186.638 186.435 185.639 185.562 186.218 | 186.536 185.910 (-0.34%)
+0 row21.768.8 407.912 409.163 409.171 407.899 407.793 409.153 409.076 407.817 | 407.858 409.158 (+0.32%)
+0 row18.4096.1 104.418 104.214 104.088 104.764 104.824 104.207 104.370 105.035 | 104.794 104.210 (-0.56%)
+0 row18.4096.2 137.992 136.947 137.044 137.886 137.744 136.900 137.041 137.747 | 137.817 136.994 (-0.60%)
+0 row18.4096.3 170.226 172.173 172.333 169.889 169.901 172.249 172.308 169.881 | 169.895 172.279 (+1.40%)
+0 row18.4096.8 361.275 361.258 360.921 361.085 361.096 360.939 361.106 361.117 | 361.106 361.023 (-0.02%)
+1 row16.768.1 109.315 108.922 109.086 109.202 109.193 109.132 109.106 108.988 | 109.197 109.096 (-0.09%)
+1 row16.768.2 138.996 138.848 138.884 138.984 139.028 138.905 138.849 138.921 | 138.990 138.866 (-0.09%)
+1 row16.768.3 172.641 172.456 172.666 172.568 172.253 172.322 172.090 172.205 | 172.411 172.389 (-0.01%)
+1 row16.768.8 387.609 387.748 387.680 387.959 387.601 387.801 387.867 387.715 | 387.662 387.774 (+0.03%)
+1 row22.4096.1 144.245 144.258 144.249 144.160 144.178 144.153 144.180 144.194 | 144.186 144.214 (+0.02%)
+1 row22.4096.2 174.268 174.430 174.611 174.539 174.397 174.552 174.503 174.491 | 174.444 174.527 (+0.05%)
+1 row22.4096.3 209.602 210.011 209.766 209.192 209.385 209.728 209.843 209.156 | 209.288 209.804 (+0.25%)
+1 row22.4096.8 422.380 422.437 422.208 422.567 422.405 422.424 422.389 422.421 | 422.413 422.406 (-0.00%)
+2 row18.768.1 113.722 114.782 114.772 113.311 113.370 114.118 114.045 113.377 | 113.374 114.445 (+0.95%)
+2 row18.768.2 148.007 148.174 148.193 148.004 147.973 148.292 148.266 147.992 | 147.998 148.230 (+0.16%)
+2 row18.768.3 182.458 186.273 186.187 182.483 182.457 186.234 186.142 182.582 | 182.471 186.211 (+2.05%)
+2 row18.768.8 395.019 394.849 394.927 394.797 394.704 394.938 394.943 394.662 | 394.750 394.933 (+0.05%)
+2 row22.4096.1 144.252 144.236 144.257 144.120 144.130 144.221 144.191 144.224 | 144.177 144.228 (+0.04%)
+2 row22.4096.2 174.221 174.517 174.454 174.417 174.481 174.485 174.635 174.399 | 174.408 174.501 (+0.05%)
+2 row22.4096.3 209.696 209.889 209.844 209.452 209.264 209.690 209.680 209.352 | 209.402 209.767 (+0.17%)
+2 row22.4096.8 422.638 422.569 422.514 422.728 422.664 422.494 422.662 422.585 | 422.651 422.542 (-0.03%)
+3 row18.768.1 113.528 114.411 114.101 113.433 113.604 114.119 114.158 113.320 | 113.481 114.138 (+0.58%)
+3 row18.768.2 147.892 148.307 148.318 147.886 147.962 148.432 148.261 147.854 | 147.889 148.312 (+0.29%)
+3 row18.768.3 182.546 186.285 186.021 182.679 182.559 186.146 186.171 182.418 | 182.553 186.159 (+1.98%)
+3 row18.768.8 395.058 394.896 395.120 394.672 394.747 394.990 395.099 394.712 | 394.730 395.044 (+0.08%)
+3 row18.4096.1 104.540 104.362 104.517 104.906 104.898 104.318 104.603 104.839 | 104.868 104.439 (-0.41%)
+3 row18.4096.2 137.802 137.148 137.118 137.930 137.823 137.173 137.026 137.818 | 137.821 137.133 (-0.50%)
+3 row18.4096.3 170.092 172.176 172.324 169.884 169.991 172.354 172.443 170.001 | 169.996 172.339 (+1.38%)
+3 row18.4096.8 361.443 361.214 361.205 361.306 360.965 360.949 360.968 361.017 | 361.161 361.087 (-0.02%)
+4 row18.768.1 113.625 114.514 114.307 113.436 113.467 114.255 114.219 113.435 | 113.452 114.281 (+0.73%)
+4 row18.768.2 147.944 148.246 148.274 147.893 148.005 148.257 148.226 148.008 | 147.974 148.252 (+0.19%)
+4 row18.768.3 182.449 186.206 186.169 182.393 182.577 186.213 186.394 182.529 | 182.489 186.209 (+2.04%)
+4 row18.768.8 395.137 395.259 395.197 394.727 394.714 394.918 395.043 394.747 | 394.737 395.120 (+0.10%)
+4 row21.4096.1 109.145 107.577 107.901 108.974 109.160 107.838 107.909 109.331 | 109.153 107.869 (-1.18%)
+4 row21.4096.2 139.976 138.171 138.493 139.894 139.574 138.292 138.431 139.839 | 139.867 138.362 (-1.08%)
+4 row21.4096.3 176.071 174.073 174.182 175.819 175.741 173.928 174.113 175.727 | 175.780 174.093 (-0.96%)
+4 row21.4096.8 376.696 377.307 377.135 376.752 376.463 376.860 376.717 376.578 | 376.637 376.998 (+0.10%)
+5 row21.768.1 115.784 115.767 115.798 115.729 115.850 115.839 115.824 115.783 | 115.784 115.811 (+0.02%)
+5 row21.768.2 147.404 147.706 147.308 147.026 147.047 147.389 147.345 146.771 | 147.036 147.367 (+0.22%)
+5 row21.768.3 186.404 185.690 185.713 186.392 186.911 185.755 185.647 186.497 | 186.451 185.702 (-0.40%)
+5 row21.768.8 407.820 409.010 408.989 407.818 407.961 409.274 409.153 407.835 | 407.827 409.082 (+0.31%)
+5 row22.4096.1 144.266 144.192 144.324 144.480 144.475 144.427 144.417 144.454 | 144.464 144.370 (-0.07%)
+5 row22.4096.2 174.623 174.520 174.690 174.408 174.472 174.603 174.615 174.495 | 174.483 174.609 (+0.07%)
+5 row22.4096.3 209.487 210.100 209.938 209.478 209.409 209.709 209.774 209.225 | 209.444 209.856 (+0.20%)
+5 row22.4096.8 422.895 422.858 422.798 423.074 423.039 422.955 422.835 422.968 | 423.004 422.846 (-0.04%)
+6 row21.768.1 115.755 115.597 115.587 115.536 115.485 115.594 115.608 115.396 | 115.511 115.595 (+0.07%)
+6 row21.768.2 147.212 147.508 147.614 147.167 146.902 147.184 147.242 146.820 | 147.034 147.375 (+0.23%)
+6 row21.768.3 186.953 186.128 186.116 186.881 186.816 186.133 185.591 186.383 | 186.849 186.122 (-0.39%)
+6 row21.768.8 407.764 409.112 409.025 407.851 408.043 409.044 409.162 407.974 | 407.913 409.078 (+0.29%)
+6 row21.4096.1 108.825 107.745 107.849 109.098 109.116 107.862 107.989 109.197 | 109.107 107.856 (-1.15%)
+6 row21.4096.2 139.703 138.340 138.300 139.680 139.774 138.336 138.441 139.726 | 139.714 138.338 (-0.99%)
+6 row21.4096.3 175.849 174.285 174.197 175.888 175.936 174.101 174.150 175.947 | 175.912 174.173 (-0.99%)
+6 row21.4096.8 376.588 376.813 376.737 376.214 376.541 376.832 376.717 376.399 | 376.470 376.775 (+0.08%)
+
+Engine pairs
+Use ../mistral5-eight/workload.py run(child, log, case). Select adaptive for mix and fixed otherwise.
+fp --serve --mtp-max-t 1 --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv fp8 --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 6000 --adapt-swaps 0 --batch 8 --gpu 0 --grammar on
+bf --serve --mtp-max-t 1 --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv bf16 --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 6000 --adapt-swaps 0 --batch 8 --gpu 0 --grammar on
+mix --serve --draft-window 3 --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv fp8 --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 7000 --adapt-swaps 16 --batch 8 --gpu 0 --grammar on
+Each start includes the SHA-256 of json.dumps(ids) in request order. Engine times in ms. All outputs ended at EOS.
+Rates in tokens/s divide total tokens by total seconds across both orders. Batch overlap runs from last admission to first completion.
+Longsolo and prefill use the eight uncached prompts. Adaptive runs allow token differences.
+
+fp
+solo 155.98 -> 156.45 (+0.30%)
+short4 341.29 -> 346.21 (+1.44%)
+short8 466.09 -> 492.42 (+5.65%)
+prose8 287.52 -> 287.43 (-0.03%)
+deep8 468.19 -> 453.51 (-3.14%)
+longsolo 150.76 -> 148.68 (-1.38%)
+prefill 3199.35 -> 3199.15 (-0.01%)
+
+bf
+solo 148.85 -> 150.60 (+1.18%)
+short4 347.46 -> 333.78 (-3.94%)
+short8 501.63 -> 493.09 (-1.70%)
+prose8 303.80 -> 286.16 (-5.81%)
+deep8 425.12 -> 428.31 (+0.75%)
+longsolo 135.07 -> 131.46 (-2.67%)
+prefill 3028.49 -> 3002.46 (-0.86%)
+
+mix
+solo 283.24 -> 280.16 (-1.09%)
+short4 374.77 -> 374.64 (-0.03%)
+short8 556.26 -> 557.70 (+0.26%)
+prose8 366.46 -> 370.39 (+1.07%)
+mixed 534.89 -> 534.61 (-0.05%)
+
+
+fpab A 966360431a641986524ffed5536551f5640b07c56d6b686e395fe2a5225ed404
+warm {"prompt": 24, "prompt_ms": 99.3, "ms": 17.1, "count": 2, "rate": 116.95906432748536, "hits": 447, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 136.5, "ms": 1198.6, "count": 191, "rate": 159.35257800767565, "hits": 36887, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1542.4259870196693, "rate": 330.6479560717466, "overlap": [128, 128, 127, 127], "reused": [34, 0, 0, 0], "admission_ms": 421.62379203364253, "max_gap_ms": 21.123240992892534}
+short8 {"ms": 2289.032127999235, "rate": 444.7294502981918, "overlap": [128, 128, 127, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 973.9566069911234, "max_gap_ms": 23.77483603777364}
+prose8 {"ms": 3458.485927025322, "rate": 291.1678755524475, "overlap": [126, 126, 126, 126, 126, 126, 126, 125], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1237.4393619829789, "max_gap_ms": 37.33917698264122}
+slot0 {"prompt": 16393, "prompt_ms": 5267.3, "ms": 843.8, "count": 128, "rate": 151.69471438729556, "hits": 25043, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5178.6, "ms": 937.1, "count": 128, "rate": 136.59161242129974, "hits": 25268, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5154.8, "ms": 837.8, "count": 128, "rate": 152.78109333969923, "hits": 25295, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5192.2, "ms": 849.3, "count": 128, "rate": 150.71235134816908, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5122.3, "ms": 831.5, "count": 128, "rate": 153.9386650631389, "hits": 25148, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5168.4, "ms": 834.7, "count": 128, "rate": 153.34850844614832, "hits": 25166, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5401.6, "ms": 834.4, "count": 128, "rate": 153.40364333652926, "hits": 25024, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5405.2, "ms": 844.8, "count": 128, "rate": 151.51515151515153, "hits": 24924, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2165.3113110223785, "rate": 465.98380328211937, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 17.269750009290874, "max_gap_ms": 19.162209995556623}
+halo mistral5: host RAM read: 70.6 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 10.9 s; slot verified
+halo serve: 3932 MiB of VRAM free with everything loaded
+
+fpab B 966360431a641986524ffed5536551f5640b07c56d6b686e395fe2a5225ed404
+warm {"prompt": 24, "prompt_ms": 96.5, "ms": 16.5, "count": 2, "rate": 121.21212121212122, "hits": 447, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 137.2, "ms": 1216.3, "count": 191, "rate": 157.03362657239168, "hits": 36887, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1376.3210279867053, "rate": 370.5530829141167, "overlap": [128, 128, 127, 127], "reused": [34, 0, 0, 0], "admission_ms": 415.8620379748754, "max_gap_ms": 13.322684040758759}
+short8 {"ms": 2109.7255470231175, "rate": 482.52721849836195, "overlap": [128, 128, 127, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 937.9990510060452, "max_gap_ms": 26.362490956671536}
+prose8 {"ms": 3550.2867699833587, "rate": 283.63905938919976, "overlap": [126, 126, 126, 126, 126, 126, 126, 125], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1157.7813740004785, "max_gap_ms": 35.20338603993878}
+slot0 {"prompt": 16393, "prompt_ms": 5119.2, "ms": 864.2, "count": 128, "rate": 148.11386253182133, "hits": 25043, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5105.9, "ms": 864.3, "count": 128, "rate": 148.0967256739558, "hits": 25268, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5150.2, "ms": 857.7, "count": 128, "rate": 149.23632971901597, "hits": 25295, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5124.0, "ms": 865.8, "count": 128, "rate": 147.84014784014784, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5123.3, "ms": 855.4, "count": 128, "rate": 149.6375964461071, "hits": 25148, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5168.0, "ms": 858.1, "count": 128, "rate": 149.16676378044517, "hits": 25166, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5402.0, "ms": 859.8, "count": 128, "rate": 148.87183065829262, "hits": 25024, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5412.4, "ms": 867.3, "count": 128, "rate": 147.5844575118183, "hits": 24924, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2149.810202012304, "rate": 469.34375837250076, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 17.35374896088615, "max_gap_ms": 19.387466018088162}
+halo mistral5: host RAM read: 71.0 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 10.4 s; slot verified
+halo serve: 3932 MiB of VRAM free with everything loaded
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "slot0": true, "slot1": true, "slot2": true, "slot3": true, "slot4": true, "slot5": true, "slot6": true, "slot7": true, "deep8": true}
+
+fpba B 966360431a641986524ffed5536551f5640b07c56d6b686e395fe2a5225ed404
+warm {"prompt": 24, "prompt_ms": 320.9, "ms": 15.9, "count": 2, "rate": 125.78616352201257, "hits": 447, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 132.3, "ms": 1225.3, "count": 191, "rate": 155.88019260589243, "hits": 36887, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1569.8702179943211, "rate": 324.86761908992713, "overlap": [128, 128, 127, 127], "reused": [34, 0, 0, 0], "admission_ms": 475.9903379599564, "max_gap_ms": 20.56504401843995}
+short8 {"ms": 2024.974753963761, "rate": 502.72231691152143, "overlap": [128, 128, 127, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 998.9034599857405, "max_gap_ms": 20.788807014469057}
+prose8 {"ms": 3456.586842017714, "rate": 291.32784623232084, "overlap": [126, 126, 126, 126, 126, 126, 126, 125], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1051.7634470015764, "max_gap_ms": 45.88243697071448}
+slot0 {"prompt": 16393, "prompt_ms": 5186.4, "ms": 856.3, "count": 128, "rate": 149.480322316945, "hits": 25043, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5106.4, "ms": 853.3, "count": 128, "rate": 150.0058596038908, "hits": 25268, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5142.8, "ms": 909.0, "count": 128, "rate": 140.81408140814082, "hits": 25295, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5126.5, "ms": 850.2, "count": 128, "rate": 150.55281110326982, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5189.0, "ms": 850.7, "count": 128, "rate": 150.4643234982955, "hits": 25148, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5276.6, "ms": 850.1, "count": 128, "rate": 150.5705211151629, "hits": 25166, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5454.2, "ms": 850.1, "count": 128, "rate": 150.5705211151629, "hits": 25024, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5470.8, "ms": 862.1, "count": 128, "rate": 148.47465491242315, "hits": 24924, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2299.9562739860266, "rate": 438.7039925116986, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 17.910101043526083, "max_gap_ms": 28.221106971614063}
+halo mistral5: host RAM read: 73.6 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 9.8 s; slot verified
+halo serve: 3932 MiB of VRAM free with everything loaded
+
+fpba A 966360431a641986524ffed5536551f5640b07c56d6b686e395fe2a5225ed404
+warm {"prompt": 24, "prompt_ms": 142.8, "ms": 21.7, "count": 2, "rate": 92.16589861751153, "hits": 447, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 160.3, "ms": 1250.4, "count": 191, "rate": 152.75111964171464, "hits": 36887, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1446.2063880055211, "rate": 352.6467620595609, "overlap": [128, 128, 127, 127], "reused": [34, 0, 0, 0], "admission_ms": 460.4605560307391, "max_gap_ms": 13.854398974217474}
+short8 {"ms": 2079.189990006853, "rate": 489.6137461669122, "overlap": [128, 128, 127, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1042.6798060070723, "max_gap_ms": 19.4192259805277}
+prose8 {"ms": 3546.16058699321, "rate": 283.9690914431587, "overlap": [126, 126, 126, 126, 126, 126, 126, 125], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1151.9084160099737, "max_gap_ms": 36.44887200789526}
+slot0 {"prompt": 16393, "prompt_ms": 5135.2, "ms": 846.7, "count": 128, "rate": 151.17515058462266, "hits": 25043, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5114.6, "ms": 847.3, "count": 128, "rate": 151.06809866635194, "hits": 25268, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5157.8, "ms": 842.5, "count": 128, "rate": 151.9287833827893, "hits": 25295, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5127.0, "ms": 845.6, "count": 128, "rate": 151.37180700094606, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5128.3, "ms": 842.7, "count": 128, "rate": 151.89272576243027, "hits": 25148, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5180.0, "ms": 845.9, "count": 128, "rate": 151.31812270954015, "hits": 25166, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5405.0, "ms": 844.6, "count": 128, "rate": 151.55103007340753, "hits": 25024, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5414.4, "ms": 855.6, "count": 128, "rate": 149.6026180458158, "hits": 24924, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2144.8912600171752, "rate": 470.420118170429, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 17.345722997561097, "max_gap_ms": 18.923998984973878}
+halo mistral5: host RAM read: 71.8 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 7.6 s; slot verified
+halo serve: 3932 MiB of VRAM free with everything loaded
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "slot0": true, "slot1": true, "slot2": true, "slot3": true, "slot4": true, "slot5": true, "slot6": true, "slot7": true, "deep8": true}
+
+bfab A 03f7c43de99f741b21a7fefc9b80dcd006d05e9cf88100bb5f2cb1d2dd6c82fa
+warm {"prompt": 24, "prompt_ms": 356.2, "ms": 13.7, "count": 2, "rate": 145.98540145985402, "hits": 448, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 138.4, "ms": 1358.3, "count": 191, "rate": 140.6169476551572, "hits": 36970, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1489.1700390144251, "rate": 343.1441585664685, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 460.2713229833171, "max_gap_ms": 14.177380013279617}
+short8 {"ms": 2072.261091961991, "rate": 491.73340364906596, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 981.1104640248232, "max_gap_ms": 21.39693801291287}
+prose8 {"ms": 3611.068759986665, "rate": 294.92653582257816, "overlap": [134, 133, 133, 133, 133, 133, 133, 133], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1112.3988350154832, "max_gap_ms": 42.109859990887344}
+slot0 {"prompt": 16393, "prompt_ms": 5447.5, "ms": 984.5, "count": 128, "rate": 130.01523616048755, "hits": 25006, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5445.3, "ms": 961.3, "count": 128, "rate": 133.15302194944346, "hits": 25306, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5491.5, "ms": 953.5, "count": 128, "rate": 134.24226533822758, "hits": 25281, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5518.9, "ms": 958.3, "count": 128, "rate": 133.56986329959304, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5525.7, "ms": 979.1, "count": 128, "rate": 130.7323051782249, "hits": 25122, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5534.2, "ms": 971.5, "count": 128, "rate": 131.75501801338137, "hits": 25197, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5756.3, "ms": 969.2, "count": 128, "rate": 132.0676846884028, "hits": 25042, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5781.8, "ms": 978.0, "count": 128, "rate": 130.879345603272, "hits": 24931, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2452.660421957262, "rate": 411.39001182838103, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 18.524673010688275, "max_gap_ms": 23.364859982393682}
+halo mistral5: host RAM read: 73.8 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 10.2 s; slot verified
+halo serve: 3646 MiB of VRAM free with everything loaded
+
+bfab B 03f7c43de99f741b21a7fefc9b80dcd006d05e9cf88100bb5f2cb1d2dd6c82fa
+warm {"prompt": 24, "prompt_ms": 412.1, "ms": 13.1, "count": 2, "rate": 152.67175572519085, "hits": 448, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 133.1, "ms": 1264.7, "count": 191, "rate": 151.0239582509686, "hits": 36970, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1552.9002510011196, "rate": 329.06170223784164, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 436.9888069923036, "max_gap_ms": 16.260069038253278}
+short8 {"ms": 2033.506510022562, "rate": 501.1048624519496, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 973.2787329703569, "max_gap_ms": 19.65003297664225}
+prose8 {"ms": 3652.8915489907376, "rate": 291.54985460607236, "overlap": [134, 133, 133, 133, 133, 133, 133, 133], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1139.4333399948664, "max_gap_ms": 36.91046399762854}
+slot0 {"prompt": 16393, "prompt_ms": 5450.7, "ms": 980.4, "count": 128, "rate": 130.55895552835577, "hits": 25006, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5445.0, "ms": 964.6, "count": 128, "rate": 132.69749118805723, "hits": 25306, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5499.6, "ms": 965.1, "count": 128, "rate": 132.6287431354264, "hits": 25281, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5472.7, "ms": 966.1, "count": 128, "rate": 132.49146051133422, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5454.5, "ms": 963.5, "count": 128, "rate": 132.84898806434873, "hits": 25122, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5516.2, "ms": 970.1, "count": 128, "rate": 131.94516029275331, "hits": 25197, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5746.1, "ms": 971.3, "count": 128, "rate": 131.78214763718728, "hits": 25042, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5771.6, "ms": 974.7, "count": 128, "rate": 131.3224581922643, "hits": 24931, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2379.2976299882866, "rate": 424.0747299886847, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 18.485578999388963, "max_gap_ms": 20.745683985296637}
+halo mistral5: host RAM read: 70.4 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 10.8 s; slot verified
+halo serve: 3646 MiB of VRAM free with everything loaded
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "slot0": true, "slot1": true, "slot2": true, "slot3": true, "slot4": true, "slot5": true, "slot6": true, "slot7": true, "deep8": true}
+
+bfba B 03f7c43de99f741b21a7fefc9b80dcd006d05e9cf88100bb5f2cb1d2dd6c82fa
+warm {"prompt": 24, "prompt_ms": 364.0, "ms": 13.9, "count": 2, "rate": 143.88489208633092, "hits": 448, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 134.9, "ms": 1271.8, "count": 191, "rate": 150.18084604497562, "hits": 36970, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1508.9688660227694, "rate": 338.64184444497965, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 425.39033299544826, "max_gap_ms": 14.697713952045888}
+short8 {"ms": 2099.646563990973, "rate": 485.3197759451009, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1004.3445450137369, "max_gap_ms": 22.6961940061301}
+prose8 {"ms": 3790.517595014535, "rate": 280.96426762422567, "overlap": [134, 133, 133, 133, 133, 133, 133, 133], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1119.778381951619, "max_gap_ms": 37.716098013333976}
+slot0 {"prompt": 16393, "prompt_ms": 5455.1, "ms": 971.6, "count": 128, "rate": 131.74145738987238, "hits": 25006, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5446.0, "ms": 965.6, "count": 128, "rate": 132.56006628003314, "hits": 25306, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5503.4, "ms": 969.7, "count": 128, "rate": 131.99958750128906, "hits": 25281, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5551.1, "ms": 1002.7, "count": 128, "rate": 127.65533060736013, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5555.1, "ms": 972.2, "count": 128, "rate": 131.66015223205102, "hits": 25122, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5565.9, "ms": 975.2, "count": 128, "rate": 131.25512715340443, "hits": 25197, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5780.8, "ms": 986.9, "count": 128, "rate": 129.69905765528424, "hits": 25042, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5817.9, "ms": 979.0, "count": 128, "rate": 130.74565883554646, "hits": 24931, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2332.2492559673265, "rate": 432.6295731120326, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 18.50742002716288, "max_gap_ms": 20.48958995146677}
+halo mistral5: host RAM read: 72.7 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 10.6 s; slot verified
+halo serve: 3646 MiB of VRAM free with everything loaded
+
+bfba A 03f7c43de99f741b21a7fefc9b80dcd006d05e9cf88100bb5f2cb1d2dd6c82fa
+warm {"prompt": 24, "prompt_ms": 96.4, "ms": 13.1, "count": 2, "rate": 152.67175572519085, "hits": 448, "lookups": 560, "draft": [0, 0], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 129.8, "ms": 1208.1, "count": 191, "rate": 158.09949507491103, "hits": 36970, "lookups": 53480, "draft": [0, 0], "reused": 0}
+short4 {"ms": 1452.1454889909364, "rate": 351.8931153069811, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 408.2061349763535, "max_gap_ms": 14.155988988932222}
+short8 {"ms": 1990.5182190123014, "rate": 511.9269897994853, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 951.0260400129482, "max_gap_ms": 21.03452099254355}
+prose8 {"ms": 3400.096243014559, "rate": 313.2264276895175, "overlap": [134, 133, 133, 133, 133, 133, 133, 133], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 1068.7545759719796, "max_gap_ms": 31.928139040246606}
+slot0 {"prompt": 16393, "prompt_ms": 5380.1, "ms": 920.4, "count": 128, "rate": 139.06996957844416, "hits": 25006, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot1 {"prompt": 16480, "prompt_ms": 5376.0, "ms": 923.5, "count": 128, "rate": 138.60314022739578, "hits": 25306, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot2 {"prompt": 16570, "prompt_ms": 5422.9, "ms": 926.5, "count": 128, "rate": 138.15434430652996, "hits": 25281, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot3 {"prompt": 16665, "prompt_ms": 5403.7, "ms": 927.0, "count": 128, "rate": 138.07982740021575, "hits": 25087, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot4 {"prompt": 16751, "prompt_ms": 5380.4, "ms": 936.6, "count": 128, "rate": 136.66453128336536, "hits": 25122, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot5 {"prompt": 16840, "prompt_ms": 5442.4, "ms": 927.2, "count": 128, "rate": 138.05004314063848, "hits": 25197, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot6 {"prompt": 16935, "prompt_ms": 5666.5, "ms": 918.4, "count": 128, "rate": 139.37282229965157, "hits": 25042, "lookups": 35840, "draft": [0, 0], "reused": 0}
+slot7 {"prompt": 17023, "prompt_ms": 5693.1, "ms": 927.1, "count": 128, "rate": 138.0649336641139, "hits": 24931, "lookups": 35840, "draft": [0, 0], "reused": 0}
+deep8 {"ms": 2294.1982190241106, "rate": 439.80506637704616, "overlap": [127, 126, 126, 126, 126, 126, 126, 126], "reused": [16392, 16479, 16569, 16664, 16750, 16839, 16934, 17022], "admission_ms": 18.231238005682826, "max_gap_ms": 19.58762400317937}
+halo mistral5: host RAM read: 74.9 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 6000 slots in 9.2 s; slot verified
+halo serve: 3630 MiB of VRAM free with everything loaded
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "slot0": true, "slot1": true, "slot2": true, "slot3": true, "slot4": true, "slot5": true, "slot6": true, "slot7": true, "deep8": true}
+
+mixab A 36dcf2219ca4bc3d003bcbfb7a29b809698a7c2da632214abcb34d6182dbe355
+warm {"prompt": 24, "prompt_ms": 315.3, "ms": 19.6, "count": 2, "rate": 102.0408163265306, "hits": 953, "lookups": 1140, "draft": [0, 2], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 115.5, "ms": 673.0, "count": 191, "rate": 283.8038632986627, "hits": 39318, "lookups": 55320, "draft": [127, 128], "reused": 0}
+short4 {"ms": 1369.4880810217, "rate": 373.13212658175956, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 366.21635098708794, "max_gap_ms": 12.945128022693098}
+short8 {"ms": 1822.8941190172918, "rate": 559.0011999980202, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 834.7796419984661, "max_gap_ms": 17.782529001124203}
+prose8 {"ms": 3131.5179920056835, "rate": 369.1500425516003, "overlap": [145, 145, 145, 145, 144, 144, 144, 144], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 918.6386080109514, "max_gap_ms": 26.24477702192962}
+prime {"prompt": 16490, "prompt_ms": 5007.4, "ms": 710.0, "count": 128, "rate": 180.28169014084506, "hits": 40810, "lookups": 55320, "draft": [64, 128], "reused": 0}
+mixed {"ms": 1711.9945490267128, "rate": 533.8802045366434, "overlap": [115, 115, 114, 114, 114, 114, 114, 114], "reused": [0, 0, 0, 0, 0, 0, 0, 16384], "admission_ms": 1244.400882977061, "max_gap_ms": 124.29245398379862}
+halo mistral5: host RAM read: 75.1 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 7000 slots in 10.5 s; slot verified
+halo serve: 1572 MiB of VRAM free with everything loaded
+halo batch: prompt read shared the GPU: 2 chunks, 13 decode windows (152.9 ms)
+
+mixab B 36dcf2219ca4bc3d003bcbfb7a29b809698a7c2da632214abcb34d6182dbe355
+warm {"prompt": 24, "prompt_ms": 366.7, "ms": 19.3, "count": 2, "rate": 103.62694300518135, "hits": 953, "lookups": 1140, "draft": [0, 2], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 115.2, "ms": 680.5, "count": 191, "rate": 280.6759735488611, "hits": 39318, "lookups": 55320, "draft": [127, 128], "reused": 0}
+short4 {"ms": 1360.7359430170618, "rate": 375.53208072610806, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 364.4031209987588, "max_gap_ms": 13.27507197856903}
+short8 {"ms": 1825.4381300066598, "rate": 558.2221513014425, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 823.7443860271014, "max_gap_ms": 17.746892001014203}
+prose8 {"ms": 3126.9164939876646, "rate": 369.6932752194438, "overlap": [145, 145, 145, 145, 144, 144, 144, 144], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 923.1319280224852, "max_gap_ms": 25.982029968872666}
+prime {"prompt": 16490, "prompt_ms": 5016.5, "ms": 716.2, "count": 128, "rate": 178.72102764590895, "hits": 40810, "lookups": 55320, "draft": [64, 128], "reused": 0}
+mixed {"ms": 1708.0421510036103, "rate": 535.1155997309273, "overlap": [115, 115, 114, 114, 114, 114, 114, 114], "reused": [0, 0, 0, 0, 0, 0, 0, 16384], "admission_ms": 1237.508243008051, "max_gap_ms": 123.42176696984097}
+halo mistral5: host RAM read: 75.0 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 7000 slots in 10.8 s; slot verified
+halo serve: 1572 MiB of VRAM free with everything loaded
+halo batch: prompt read shared the GPU: 2 chunks, 13 decode windows (150.7 ms)
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "prime": true, "mixed": true}
+
+mixba B a689f2ffe6aaf6b89fe9665366e65b06b5667764bbf72346cc7f42bdc4a5f94c
+warm {"prompt": 24, "prompt_ms": 269.6, "ms": 20.7, "count": 2, "rate": 96.61835748792271, "hits": 953, "lookups": 1140, "draft": [0, 2], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 118.1, "ms": 683.0, "count": 191, "rate": 279.64860907759885, "hits": 39318, "lookups": 55320, "draft": [127, 128], "reused": 0}
+short4 {"ms": 1367.1856410219334, "rate": 373.76050820577785, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 374.57646598340943, "max_gap_ms": 13.112645014189184}
+short8 {"ms": 1828.8573850295506, "rate": 557.1784920689893, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 824.425193015486, "max_gap_ms": 17.779754009097815}
+prose8 {"ms": 3115.208631963469, "rate": 371.0826903016735, "overlap": [145, 145, 145, 145, 144, 144, 144, 144], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 924.1028020041995, "max_gap_ms": 26.410369959194213}
+prime {"prompt": 16490, "prompt_ms": 5029.6, "ms": 714.7, "count": 128, "rate": 179.0961242479362, "hits": 40810, "lookups": 55320, "draft": [64, 128], "reused": 0}
+mixed {"ms": 1726.2443409999833, "rate": 534.1074714057579, "overlap": [116, 116, 115, 115, 115, 115, 115, 115], "reused": [0, 0, 0, 0, 0, 0, 0, 16384], "admission_ms": 1237.628277973272, "max_gap_ms": 126.21663301251829}
+halo mistral5: host RAM read: 72.5 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 7000 slots in 10.3 s; slot verified
+halo serve: 1572 MiB of VRAM free with everything loaded
+halo batch: prompt read shared the GPU: 2 chunks, 12 decode windows (152.2 ms)
+
+mixba A a689f2ffe6aaf6b89fe9665366e65b06b5667764bbf72346cc7f42bdc4a5f94c
+warm {"prompt": 24, "prompt_ms": 275.5, "ms": 22.4, "count": 2, "rate": 89.28571428571429, "hits": 953, "lookups": 1140, "draft": [0, 2], "reused": 0}
+solo {"prompt": 35, "prompt_ms": 119.9, "ms": 675.7, "count": 191, "rate": 282.66982388634005, "hits": 39318, "lookups": 55320, "draft": [127, 128], "reused": 0}
+short4 {"ms": 1357.5514149852097, "rate": 376.41299943366585, "overlap": [128, 128, 128, 127], "reused": [34, 0, 0, 0], "admission_ms": 366.0811749869026, "max_gap_ms": 12.956679973285645}
+short8 {"ms": 1840.89196001878, "rate": 553.5360152203633, "overlap": [128, 128, 128, 127, 127, 127, 127, 127], "reused": [34, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 831.077205017209, "max_gap_ms": 18.02423596382141}
+prose8 {"ms": 3177.418481966015, "rate": 363.81735882795317, "overlap": [145, 145, 145, 145, 144, 144, 144, 144], "reused": [0, 0, 0, 0, 0, 0, 0, 0], "admission_ms": 921.6947259847075, "max_gap_ms": 26.287347020115703}
+prime {"prompt": 16490, "prompt_ms": 5011.0, "ms": 716.4, "count": 128, "rate": 178.6711334450028, "hits": 40810, "lookups": 55320, "draft": [64, 128], "reused": 0}
+mixed {"ms": 1720.4912450397387, "rate": 535.8934563940221, "overlap": [116, 116, 115, 115, 115, 115, 115, 115], "reused": [0, 0, 0, 0, 0, 0, 0, 16384], "admission_ms": 1233.6417299811728, "max_gap_ms": 127.06640601390973}
+halo mistral5: host RAM read: 75.1 GB/s (the CPU expert pool's batch stage rate)
+halo mistral5: profile: pre-filled 7000 slots in 6.6 s; slot verified
+halo serve: 1572 MiB of VRAM free with everything loaded
+halo batch: prompt read shared the GPU: 2 chunks, 12 decode windows (148.5 ms)
+Identical tokens {"warm": true, "solo": true, "short4": true, "short8": true, "prose8": true, "prime": true, "mixed": true}

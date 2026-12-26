@@ -14,7 +14,7 @@ assert 'no work to do' in sp.check_output(['ninja', '-C', build, '-n', 'mistral5
                                            'mistral5_colmajor_down_test'], text=True)
 base, work = map(Path, sys.argv[1:])
 work.mkdir()
-control = '9ee7e057'
+control = '1c5f6adf724dfb5c1855949de654d113da34ec3b'
 model = build / 'CMakeFiles/model_mistral5.dir/src/models/mistral5'
 cuda = Path('/opt/cuda/targets/x86_64-linux')
 pack = next((root / 'models').glob('*IQ3_S.halo'))

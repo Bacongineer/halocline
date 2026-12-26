@@ -77,6 +77,11 @@ struct CpuTiles {
     int w2;
 };
 
+inline constexpr CpuTiles native_decode_tiles(int up, int down, int groups, bool device_plan) {
+    if (up == 21 && down == 18 && groups >= 12) return {1024, 64};
+    return {groups >= (device_plan ? 8 : 16) ? 512 : 256, 64};
+}
+
 /// Persistent host workers for MXFP4 and native IQ routed experts whose weights are missing from VRAM.
 class CpuExpertPool {
 public:

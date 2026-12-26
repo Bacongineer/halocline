@@ -19,8 +19,7 @@
 #include "halo/kernels/cpu/expert_layout.hpp"
 #include "halo/kernels/cpu/iq_avx512.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"
-
-#include <immintrin.h>
+#include "halo/platform/compiler.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -34,17 +33,11 @@
 
 namespace cpu = halo::kernels::cpu;
 
-#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
-#define TEST_AVX512 __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq")))
-#else
-#define TEST_AVX512
-#endif
-
 namespace {
 
 // The old separate post-pass: the Mistral5 native expert activation (src/models/mistral5/cpu_expert.cpp)
 // followed by quantize_q8_K_avx512, kept here as the bitwise reference for the fused kernel.
-TEST_AVX512 inline __m512 ref_bf_round_ps(__m512 x) {
+HALO_TARGET_AVX512 inline __m512 ref_bf_round_ps(__m512 x) {
     const __m512i u = _mm512_castps_si512(x);
     const __m512i lsb = _mm512_and_si512(_mm512_srli_epi32(u, 16), _mm512_set1_epi32(1));
     const __m512i rnd = _mm512_and_si512(
@@ -59,7 +52,7 @@ TEST_AVX512 inline __m512 ref_bf_round_ps(__m512 x) {
     return _mm512_castsi512_ps(rnd);
 }
 
-TEST_AVX512 inline __m512 ref_tanh_ps(__m512 x) {
+HALO_TARGET_AVX512 inline __m512 ref_tanh_ps(__m512 x) {
     const __m512 absx = _mm512_abs_ps(x);
     const __mmask16 small = _mm512_cmp_ps_mask(absx, _mm512_set1_ps(0.5f), _CMP_LT_OQ);
     const __m512 y = _mm512_min_ps(absx, _mm512_set1_ps(10.f));
@@ -97,7 +90,7 @@ TEST_AVX512 inline __m512 ref_tanh_ps(__m512 x) {
     return nanm ? _mm512_mask_mov_ps(res, nanm, x) : res;
 }
 
-TEST_AVX512 inline __m512 ref_activate_ps(__m512 s) {
+HALO_TARGET_AVX512 inline __m512 ref_activate_ps(__m512 s) {
     const __m512 cl =
         _mm512_mul_ps(ref_tanh_ps(_mm512_mul_ps(s, _mm512_set1_ps(0.0625f))), _mm512_set1_ps(16.f));
     const __m512 cb = ref_bf_round_ps(cl);
@@ -105,7 +98,7 @@ TEST_AVX512 inline __m512 ref_activate_ps(__m512 s) {
     return ref_bf_round_ps(_mm512_mul_ps(r, r));
 }
 
-TEST_AVX512 void ref_activate(const float* src, float* dst, int n) {
+HALO_TARGET_AVX512 void ref_activate(const float* src, float* dst, int n) {
     for (int i = 0; i + 16 <= n; i += 16)
         _mm512_storeu_ps(dst + i, ref_activate_ps(_mm512_loadu_ps(src + i)));
 }

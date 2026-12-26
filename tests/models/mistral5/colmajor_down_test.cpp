@@ -199,6 +199,16 @@ bool test_native_pool() {
         int up, down;
         size_t up_block, down_block;
     };
+    for (bool device : {true, false}) {
+        for (int groups : {7, 8, 11, 12, 15, 16, 80}) {
+            const int small = groups >= (device ? 8 : 16) ? 512 : 256;
+            const auto mixed = native_decode_tiles(21, 18, groups, device);
+            if (mixed.w1 != (groups >= 12 ? 1024 : small) || mixed.w2 != 64 ||
+                native_decode_tiles(21, 22, groups, device).w1 != small ||
+                native_decode_tiles(18, 18, groups, device).w1 != small)
+                return fail("native decode tile boundary");
+        }
+    }
     constexpr Pair pairs[] = {{18, 18, 98, 98}, {21, 21, 110, 110}, {21, 18, 110, 98}, {16, 22, 66, 82},
                               {18, 22, 98, 82}, {18, 21, 98, 110}, {21, 22, 110, 82}};
     for (const auto& [up, down, up_block, down_block] : pairs) {
@@ -256,6 +266,34 @@ bool test_native_pool() {
             std::vector<float> out((size_t) nt * kLatent);
             const CpuGroup job{blob.data(), rows.data(), nt, out.data(), nullptr, hq.data()};
             const CpuNativeFmt fmt{up, down, w1_rb, w2_rb, w1_bytes, xq.data()};
+            if (up == 21 && down == 18 && nt == 8) {
+                constexpr int counts[] = {1, 3, 2, 1, 1, 2, 5, 1, 7, 2, 1, 8, 17};
+                std::vector<CpuGroup> jobs;
+                std::vector<uint8_t> hidden(80 * kCpuNativeHqBytes, 0x5a);
+                std::vector<float> partials(80 * kLatent, -1.f);
+                int32_t indices[80];
+                int used = 0;
+                for (int n : counts) {
+                    jobs.push_back({blob.data(), indices + used, n, partials.data() + used * kLatent, nullptr,
+                                    hidden.data() + used * kCpuNativeHqBytes});
+                    for (int i = 0; i < n; ++i, ++used) indices[used] = (used * 5 + 3) % nt;
+                }
+                for (int active : {1, 2}) {
+                    pool.set_active_workers(active);
+                    std::fill(hidden.begin(), hidden.end(), 0x5a);
+                    std::fill(partials.begin(), partials.end(), -1.f);
+                    if (!pool.start_native(jobs, native_decode_tiles(up, down, (int) jobs.size(), true), fmt))
+                        return fail("mixed native scheduling");
+                    pool.wait();
+                    for (int j = 0; j < used; ++j) {
+                        if (std::memcmp(hidden.data() + j * kCpuNativeHqBytes, hq_ptr[indices[j]], kCpuNativeHqBytes) ||
+                            std::memcmp(partials.data() + j * kLatent, op[indices[j]], kLatent * sizeof(float)))
+                            return fail("mixed native tile offsets");
+                    }
+                    if (hidden[used * kCpuNativeHqBytes] != 0x5a || partials[used * kLatent] != -1.f)
+                        return fail("mixed native tile guard");
+                }
+            }
             if (nt == 1 && up == down) {
                 for (CpuTiles shape : {CpuTiles{128, 64}, {768, 64}, {256, 55}, {256, 0}})
                     if (pool.start_native({&job, 1}, shape, fmt)) return fail("invalid native tile accepted");

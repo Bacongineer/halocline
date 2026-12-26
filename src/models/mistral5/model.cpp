@@ -7414,7 +7414,8 @@ private:
         if (mb->n_cpu > 0) {
             CpuGroup groups[kDevMoeMaxEntries];
             const int n_groups = mb->n_cpu_groups;
-            const CpuTiles tiles{n_groups >= 8 ? 512 : 256, !nf && n_groups >= 8 ? 128 : 64};
+            const CpuTiles tiles = nf ? native_decode_tiles(nf->w1_type, nf->w2_type, n_groups, true)
+                                      : (n_groups >= 8 ? CpuTiles{512, 128} : CpuTiles{256, 64});
             if (n_groups <= 0 || n_groups > entries || entries > kDevMoeMaxEntries ||
                 !prepare_cpu_groups(nf, mb->x, entries / kTopK, entries)) {
                 err = "mistral5: CPU expert preparation failed at layer " + std::to_string(label);
@@ -7963,9 +7964,10 @@ private:
         if (!cpu_specs.empty()) {
             if ((!early_input && cudaStreamSynchronize(cpu_stream_) != cudaSuccess) ||
                 !prepare_cpu_groups(native_fmt, cpu_x_host_, T, cpu_entries)) return false;
-            const bool native_decode = native && !pipeline;
-            const CpuTiles tiles{native_decode && cpu_specs.size() >= 16 ? 512 : 256,
-                                 !native_decode && cpu_specs.size() >= 8 ? 256 : 64};
+            const int groups = (int) cpu_specs.size();
+            const CpuTiles tiles = native_fmt && !pipeline
+                ? native_decode_tiles(native_fmt->w1_type, native_fmt->w2_type, groups, false)
+                : CpuTiles{256, groups >= 8 ? 256 : 64};
             cpu_groups_.clear();
             cpu_groups_.reserve(cpu_specs.size());
             for (const CpuSpec& s : cpu_specs)

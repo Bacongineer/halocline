@@ -1,5 +1,5 @@
-"""Compare sm_89 Release objects. Supply a directory with ops.cu.o, indexer.cu.o and iq_kernels.cu.o
-from the control build (537e527d), then a new directory path for executables and output bytes.
+"""Compare sm_89 Release objects. Supply the directory with ops.cu.o, indexer.cu.o and iq_kernels.cu.o from the control build (7b1b08f7).
+Supply a new directory path for executables and output bytes as the second argument.
 Run with python3 -B after ninja -C build mistral5_shared_kv_test iq_multi_parity. No engine load.
 """
 import hashlib
@@ -11,7 +11,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 root = here.parents[2]
-base = '537e527ddde25a46aabdc4e23d00617c317e0760'
+base = '7b1b08f74605b6d6ddfc86a1e025118f5a9ec422'
 control, work = map(Path, sys.argv[1:])
 assert root == Path(sp.check_output(['git', '-C', root, 'rev-parse', '--show-toplevel'], text=True).strip())
 build = root / 'build'

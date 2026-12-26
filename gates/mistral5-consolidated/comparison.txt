@@ -1,0 +1,46 @@
+Base: halo-mistral 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930
+Candidate: the revision containing this record.
+Prior local build: 1af00d87 (measurement ID, not a revision on this branch).
+
+CUDA 13.5.79, GCC 16.2.1, Release, sm_89, WERROR=ON, BUILD_TESTING=ON.
+Models: qwen4exp, qwen35, mistral5.
+All CUDA objects in each Ninja manifest, including test targets.
+70 objects have a changed input in the combined Ninja dependency lists.
+Every changed, added or removed object has a changed input.
+
+Use tools/halocline/sass_gate.py in the candidate tree for both builds.
+Run hash and funcs with the respective build directories.
+Run compare on sass-old.txt and sass-new.txt.
+Run compare-funcs on sass-old.funcs.txt and sass-new.funcs.txt.
+Both comparisons with the base return 1 for differences.
+The tool compares names within an object. Signature changes count as removals and additions.
+
+hash vs base: 79 identical, 36 differ, 1 gone, 9 new
+hash vs before consolidation: 124 identical, 0 differ, 0 gone, 0 new
+funcs vs base: 1166 identical, 280 differ, 1366 gone, 1976 new
+funcs vs before consolidation: 3422 identical, 0 differ, 0 gone, 0 new
+
+Independent instruction check against the pre-consolidation build:
+Use cuobjdump -xelf all for each object with device functions.
+Match each .text section to its function. Only the anonymous namespace path hash may differ in the name.
+All 3422 instruction sections matched byte for byte (76714752 bytes).
+The CPU objects cpu_expert.cpp.o and iq_avx512.cpp.o matched the measured locality build B.
+SHA-256 cpu_expert.cpp.o 0fc6400077d7c16a7615b7b090a3ecc56c4bc91a06ee72bacbf632284743e5e8
+SHA-256 iq_avx512.cpp.o ba4fb1ef96ea42e6021df04adc981de32f0e1a17382834e0ce87ce7d10517241
+
+ninja -C build -j8: all targets built, exit 0
+tools/verify.sh build: exit 0
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+Local CPU tests: 124 passed, including 17 mistral5 tests.

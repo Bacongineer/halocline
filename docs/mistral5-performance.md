@@ -27,9 +27,22 @@ input row.
 
 ## Which build to use
 
-Use local `master` for the IQ3_S optimizations on the `m5-consolidated` base.
+Use `m5-consolidated` on `halo-mistral` for the integrated IQ3_S build.
 The [branch guide](../branches/halo-mistral/README.md) describes the architecture and pack format.
-Use the measurements here for the integrated build.
+
+The raw measurements retain the original build IDs. Use these revisions for the corresponding evaluation inputs.
+
+| Recorded ID | Revision on this branch | Identical input |
+|---|---|---|
+| `ac81c6f8` | `7d6b8db5` | CPU IQ row source only |
+| `537e527d` | `7b1b08f7` | Decode control tree |
+| `d8d115ee` | `db801467` | GDP control tree |
+| `9ee7e057` | `1c5f6adf` | Dispatch control tree |
+| `3e800271` | `0b41360e` | Long-context corpus and engine tree |
+| `d7af6175` | `23216ab5` | CPU locality control tree |
+
+Other intermediate build IDs in the samples identify measurements, not checkout targets.
+Use the recorded object or executable digests to check those inputs.
 
 | Reference | Role |
 |---|---|
@@ -147,6 +160,47 @@ Rates divide total output tokens by total decode seconds. Batch rates count only
 Adaptive mixed throughput rose from 502.56 to 511.20 tokens/s with one 17,023-token prompt and seven short prompts.
 The adaptive mixed and short batches improved in both orders. Solo and prose changed direction.
 Fixed FP8 results also changed direction. The startup RAM probe ranged from 67.3 to 73.9 GB/s in those runs.
+
+### IQ3_S W1 and IQ3_XXS W2 on the CPU
+
+This pair accounts for 15 of 28 target layers in the Nano IQ3_S pack.
+The [adaptive FP8 trace](../evals/2026-12-26/mistral5-locality/trace.cpp) recorded 19,358 nonempty batches with input row indices below eight.
+Of 166,478 expert groups, 119,599 had one token. For those same batches, the new schedule requires 1,476,800 W1 tasks instead of 1,764,776.
+Only 3,988 batches reached 12 groups. Their W1 task count falls 51.4%. W2 task counts do not change.
+
+The [pool replay](../evals/2026-12-26/mistral5-locality/pool.cpp) compares three cumulative changes with `d7af6175` in one process.
+It preserves group sizes and order within 672 sampled batches, not token identities or session counts.
+It rotates real weights, uses synthetic activations and alternates the four paths on the same 11 workers and caller.
+Hidden Q8_K bytes and FP32 partials matched for every batch.
+
+[Results and commands](../evals/2026-12-26/mistral5-locality/results.txt): median of 16 pass means in µs per batch. Each column adds one change.
+For p95, take the median of each variant’s 16 pass percentiles.
+
+| Rotating weights | Control | IQ3 prefetch | Compact scratch | Larger W1 tasks | p95, µs | Faster passes vs. control |
+|---|---:|---:|---:|---:|---:|---:|
+| 288 experts, 702 MiB | 279.46 | 270.83 | 271.39 | 272.02 | 679.01 → 669.76 | 16/16 |
+| 32 experts, 78 MiB | 196.31 | 196.08 | 196.05 | 195.62 | 452.21 → 451.11 | 15/16 |
+
+Prefetch alone was fastest with 288 experts. Larger W1 tasks helped the smaller working set at 12 or more groups.
+Against compact scratch alone, those batches improved in 14/16 passes with 32 experts but only 6/16 with 288.
+The sample proportions differ from live traffic. On one thread, IQ3_XXS W2 took 1.39% longer for three tokens per expert.
+
+Two starts per build used the [eight-slot workload](../evals/2026-12-26/mistral5-eight/workload.py) in opposite build orders for each row below.
+Fixed placement used 6,000 expert slots without drafts. Adaptive FP8 used 7,000 slots, 16 swaps per round and solo drafts.
+Token IDs, solo hit and draft counts, and batch overlap counts matched within all six pairs.
+The mixed adaptive trace differed between orders. The rates divide tokens by elapsed seconds across both orders.
+For concurrent streams, count only the time and tokens between the last admission and the first completion.
+
+| KV and placement | Short solo, tokens/s | Short four | Short eight | Prose eight | Cached 16K–17K eight |
+|---|---:|---:|---:|---:|---:|
+| FP8 fixed | 155.98 → 156.45 | 341.29 → 346.21 | 466.09 → 492.42 | 287.52 → 287.43 | 468.19 → 453.51 |
+| BF16 fixed | 148.85 → 150.60 | 347.46 → 333.78 | 501.63 → 493.09 | 303.80 → 286.16 | 425.12 → 428.31 |
+| FP8 adaptive | 283.24 → 280.16 | 374.77 → 374.64 | 556.26 → 557.70 | 366.46 → 370.39 | Not measured |
+
+Short eight-stream FP8 improved in both fixed runs. Fixed BF16 lost throughput on four short streams and eight prose streams in both orders.
+Solo decode after uncached 16K–17K prompts fell 1.38% with fixed FP8 and 2.67% with fixed BF16.
+Adaptive FP8 gained 1.07% on eight prose streams and lost 1.09% on short solo decode.
+With seven short prompts and one 17,023-token prompt, adaptive throughput changed from 534.89 to 534.61 tokens/s.
 
 ### Decode projections and routing
 
@@ -329,7 +383,7 @@ Different depths use different excerpts. Compare perplexities within a row, not 
 At 300K and 500K, FP8 raised perplexity by 0.232% across 6,400 targets. Lower perplexity is better.
 The 95% paired bootstrap interval was −0.013% to +0.482%. It resamples the 50 excerpts, not independent archives.
 
-**Reproduction.** Use `evals/2026-12-26/mistral5-kv-quality/` and the matching Ninja build from `3e800271`.
+**Reproduction.** Use `evals/2026-12-26/mistral5-kv-quality/` and the matching Ninja build from `0b41360e`.
 Use the [expert profile](../evals/2026-12-26/mistral5-dispatch/results.txt) identified by SHA-256, not a newly trained profile.
 
 ```text
@@ -1226,9 +1280,17 @@ These changes remove redundant work; no new end-to-end wall-time claim is record
 
 On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 sizes its CPU pool with the shared `auto_pool_workers`
 layout. Native IQ decode and verification can process GPU cache misses from resident RAM for `T <= 8`.
-The pool runs W1, clamped ReLU² and W2 with Q8_K activations. W1 tasks cover 256 rows by default.
-Device plans use 512-row W1 tasks from eight CPU groups. Native host decode plans use them from 16 groups.
-Native decode uses 64-row W2 tasks. Host plans copy native target activations with router IDs before attention.
+The pool runs W1, clamped ReLU² and W2 with Q8_K activations.
+Native decode uses 1,024-row W1 tasks for IQ3_S W1 with IQ3_XXS W2 from 12 CPU groups.
+Otherwise, device plans use 512 rows from eight groups and host plans from 16. Smaller plans use 256 rows.
+W2 tasks cover 64 rows. Host plans copy native target activations with router IDs before attention.
+
+Workers pack native W1 results at the tile width instead of a 4,096-float stride.
+Eight tokens occupy 8, 16 or 32 KiB of contiguous scratch at these widths. The allocation does not change.
+The AVX-512 row kernel prefetches IQ3_S and IQ3_XXS weights 40 cache lines ahead with non-temporal hints.
+It skips the second hint if the next block targets that line.
+Each full pass over the 2,555,904-byte pair uses 39,936 hints instead of 49,152. This does not measure DRAM traffic.
+
 All eligible decode misses fit the CPU budget, even with 80 distinct experts. Only prompt blocks need budget ranking.
 The GPU uses Q8_1, so activation rounding differs by roughly `1e-3` relative.
 `--no-pool` disables both native and MXFP4 host experts.

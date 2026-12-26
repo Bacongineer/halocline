@@ -576,7 +576,14 @@ void dot_rows_batch(const uint8_t* w, size_t row_bytes, int nblocks, const void*
             for (int q = 0; q < R; ++q) {
                 blk[q] = w + (size_t) (r + q) * row_bytes + (size_t) i * Fmt<TY>::bytes;
                 if constexpr (TY == 16 || TY == 18 || TY == 21) fmt[q].load(blk[q]);
-                if (prefetch_ahead > 0) {
+                if constexpr (TY == 21 || TY == 18) {
+                    // Stream IQ3 weights once. Skip the second line if the next block will request it.
+                    constexpr int line = 64;
+                    const uintptr_t ahead = reinterpret_cast<uintptr_t>(blk[q]) + 40 * line;
+                    _mm_prefetch(reinterpret_cast<const char*>(ahead), _MM_HINT_NTA);
+                    if (ahead % line + Fmt<TY>::bytes >= 2 * line)
+                        _mm_prefetch(reinterpret_cast<const char*>(ahead + line), _MM_HINT_NTA);
+                } else {
                     const uint8_t* ahead = blk[q] + (size_t) prefetch_ahead;
                     _mm_prefetch((const char*) ahead, _MM_HINT_T0);
                     _mm_prefetch((const char*) ahead + 64, _MM_HINT_T0);
