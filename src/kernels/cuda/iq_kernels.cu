@@ -1703,13 +1703,10 @@ struct MmvqBatchArgs {
     int total_rows;
 };
 
-// NC is the call's active column count; EXACT skips the guard columns of the generic width-8 fallback.
-// The per-type weight loop leaves the row's per-lane partial sums in s; the warp reduction and store run after
-// the type switch, where ptxas keeps the shuffles inline instead of outlining them around a divergent branch.
-template<int TY, int NC, bool EXACT = false>
+// Keep the reduction outside the type switch so ptxas can inline the shuffles.
+template<int TY, int NC>
 __device__ __forceinline__ void batch_row_dot(const uint8_t* __restrict__ row_ptr,
-                                              const block_q8_1* __restrict__ x, int n_in, int ncols, int lane,
-                                              float (&s)[NC]) {
+                                              const block_q8_1* __restrict__ x, int n_in, int lane, float (&s)[NC]) {
     using F = Fmt<TY>;
     using S = Split<TY>;
     const int nb = n_in / F::qk, xb = n_in / 32;
@@ -1718,138 +1715,44 @@ __device__ __forceinline__ void batch_row_dot(const uint8_t* __restrict__ row_pt
         const typename S::W ww = S::template load<false>(row_ptr, kbx, iqs, nullptr);
 #pragma unroll
         for (int c = 0; c < NC; ++c)
-            if (EXACT || c < ncols) s[c] += S::apply(ww, x + (size_t) c * xb + kbx * (F::qk / 32), iqs);
+            s[c] += S::apply(ww, x + (size_t) c * xb + kbx * (F::qk / 32), iqs);
     }
 }
 
-// Staged batch block: all warps of the block share one matrix type and stage the block's activation columns
-// into shared memory once.  Lane L still visits k = L, L + 32, ... in that order, so every output keeps the
-// bits of batch_row_dot / mmvq_kernel.
 constexpr int kBatchRows = 8;
-constexpr int kBatchQ8Words = 9;
 
-template<int TY, int ROWS, int NC, bool EXACT>
-__device__ __forceinline__ void batch_block_dot(const uint8_t* __restrict__ base_row, size_t rb,
-                                                const block_q8_1* __restrict__ x, int n_in, int ncols,
-                                                int row_in_block, int lane, uint32_t* __restrict__ s_buf,
-                                                float (&s)[NC]) {
-    using F = Fmt<TY>;
-    using S = Split<TY>;
-    constexpr int cb_blocks = F::qk / 32;
-    const int nb = n_in / F::qk, xb = n_in / 32;
-    const int calls = nb * F::ipb;
-    const int stage_cols = EXACT ? NC : ncols;
-    const int words_per_col = xb * kBatchQ8Words;
-    const int tid = row_in_block * 32 + lane;
-    constexpr int nthreads = ROWS * 32;
-    const uint8_t* row = base_row + (size_t) row_in_block * rb;
-    for (int c = 0; c < stage_cols; ++c) {
-        const uint32_t* src = reinterpret_cast<const uint32_t*>(x + (size_t) c * xb);
-        uint32_t* dst = s_buf + (size_t) c * words_per_col;
-        for (int i = tid; i < words_per_col; i += nthreads) dst[i] = src[i];
+template<int NC, int ROWS>
+__global__ void __launch_bounds__(ROWS * 32) mmvq_batch_kernel(MmvqBatchArgs a, int n_in,
+                                                              const block_q8_1* __restrict__ x) {
+    const block_q8_1* act = x;
+    if constexpr (ROWS == kBatchRows) {
+        // All matrices share the same input, even when a block spans a descriptor boundary.
+        extern __shared__ __align__(16) uint32_t buf[];
+        const int words = NC * (n_in / 32) * (sizeof(block_q8_1) / sizeof(uint32_t));
+        for (int i = threadIdx.y * 32 + threadIdx.x; i < words; i += ROWS * 32)
+            buf[i] = reinterpret_cast<const uint32_t*>(x)[i];
+        __syncthreads();
+        act = reinterpret_cast<const block_q8_1*>(buf);
     }
-    __syncthreads();
-    for (int k = lane; k < calls; k += 32) {
-        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
-        const typename S::W ww = S::template load<false>(row, kbx, iqs, nullptr);
-#pragma unroll
-        for (int c = 0; c < NC; ++c) {
-            if (EXACT || c < ncols) {
-                const block_q8_1* xs =
-                    reinterpret_cast<const block_q8_1*>(s_buf + (size_t) c * words_per_col) + kbx * cb_blocks;
-                s[c] += S::apply(ww, xs, iqs);
-            }
-        }
-    }
-}
-
-template<int NC, bool EXACT>
-__global__ void __launch_bounds__(kBatchRows * 32) mmvq_batch_kernel(MmvqBatchArgs a, int n_in, int ncols,
-                                                                     const block_q8_1* __restrict__ x) {
-    extern __shared__ __align__(16) uint32_t s_buf[];
-    const int row0 = blockIdx.x * kBatchRows;
-    if (row0 >= a.total_rows) return;
-    int mbase = 0;
-    while (mbase + 1 < a.n && row0 >= a.row0[mbase + 1]) ++mbase;
-    const int warp = threadIdx.y, lane = threadIdx.x;
-    float s[NC];
-    const bool uniform = row0 + kBatchRows <= a.total_rows && row0 + kBatchRows <= a.row0[mbase + 1];
-    if (uniform) {
-#pragma unroll
-        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
-        const uint8_t* wbase = a.w[mbase] + (size_t) (row0 - a.row0[mbase]) * a.rb[mbase];
-        switch (a.type[mbase]) {
-#define BATCH_BLOCK_CASE(T)                                                                                           \
-    case T:                                                                                                           \
-        batch_block_dot<T, kBatchRows, NC, EXACT>(wbase, a.rb[mbase], x, n_in, ncols, warp, lane, s_buf, s);          \
-        break;
-            MMVQ_FMTS(BATCH_BLOCK_CASE)
-#undef BATCH_BLOCK_CASE
-            default: break;
-        }
-#pragma unroll
-        for (int c = 0; c < NC; ++c)
-            if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
-        const int row = row0 - a.row0[mbase] + warp;
-#pragma unroll
-        for (int c = 0; c < NC; ++c)
-            if ((EXACT || c < ncols) && lane == c) a.y[mbase][(size_t) c * a.n_out[mbase] + row] = s[c];
-        return;
-    }
-    const int global_row = row0 + warp;
-    if (global_row >= a.total_rows) return;
-    int m = mbase;
-    while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
-    const int row = global_row - a.row0[m];
-    const uint8_t* wr = a.w[m] + (size_t) row * a.rb[m];
-#pragma unroll
-    for (int c = 0; c < NC; ++c) s[c] = 0.0f;
-    switch (a.type[m]) {
-#define BATCH_CASE(T)                                                                                                 \
-    case T:                                                                                                           \
-        batch_row_dot<T, NC, EXACT>(wr, x, n_in, ncols, lane, s);                                                     \
-        break;
-        MMVQ_FMTS(BATCH_CASE)
-#undef BATCH_CASE
-        default: break;
-    }
-#pragma unroll
-    for (int c = 0; c < NC; ++c)
-        if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
-#pragma unroll
-    for (int c = 0; c < NC; ++c)
-        if ((EXACT || c < ncols) && lane == c) a.y[m][(size_t) c * a.n_out[m] + row] = s[c];
-}
-
-// Large n_in / ncols batches whose activation does not fit the staged shared budget: per-warp global loads.
-template<int NC, bool EXACT>
-__global__ void __launch_bounds__(128) mmvq_batch_global_kernel(MmvqBatchArgs a, int n_in, int ncols,
-                                                                const block_q8_1* __restrict__ x) {
-    const int global_row = blockIdx.x * 4 + threadIdx.y;
+    const int global_row = blockIdx.x * ROWS + threadIdx.y;
     if (global_row >= a.total_rows) return;
     int m = 0;
     while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
     const int row = global_row - a.row0[m];
     const int lane = threadIdx.x;
     const uint8_t* wr = a.w[m] + (size_t) row * a.rb[m];
-    float s[NC];
-#pragma unroll
-    for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+    float s[NC] = {};
     switch (a.type[m]) {
-#define BATCH_GLOBAL_CASE(T)                                                                                          \
-    case T:                                                                                                           \
-        batch_row_dot<T, NC, EXACT>(wr, x, n_in, ncols, lane, s);                                                     \
-        break;
-        MMVQ_FMTS(BATCH_GLOBAL_CASE)
-#undef BATCH_GLOBAL_CASE
+#define BATCH_CASE(T) case T: batch_row_dot<T, NC>(wr, act, n_in, lane, s); break;
+        MMVQ_FMTS(BATCH_CASE)
+#undef BATCH_CASE
         default: break;
     }
 #pragma unroll
-    for (int c = 0; c < NC; ++c)
-        if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
+    for (int c = 0; c < NC; ++c) s[c] = warp_sum(s[c]);
 #pragma unroll
     for (int c = 0; c < NC; ++c)
-        if ((EXACT || c < ncols) && lane == c) a.y[m][(size_t) c * a.n_out[m] + row] = s[c];
+        if (lane == c) a.y[m][(size_t) c * a.n_out[m] + row] = s[c];
 }
 
 // ---------------------------------------------------------------- grouped native experts
@@ -3675,41 +3578,33 @@ bool iq_mmvq_batch(const void* x_q8_1, int n_in, int ncols, const MmvqBatchDesc*
     a.row0[n_matrices] = total;
     const cudaStream_t s = (cudaStream_t) stream;
     const auto* X = static_cast<const block_q8_1*>(x_q8_1);
-    const size_t smem = (size_t) ncols * (size_t) (n_in / 32) * kBatchQ8Words * sizeof(uint32_t);
-    if (smem <= 25 * 1024) {
-        const dim3 grid((unsigned) ((total + kBatchRows - 1) / kBatchRows)), block(32, kBatchRows);
-        switch (ncols) {
-#define BATCH_WIDTH_CASE(N)                                                                                           \
-    case N: mmvq_batch_kernel<N, true><<<grid, block, smem, s>>>(a, n_in, ncols, X); break;
-            BATCH_WIDTH_CASE(1)
-            BATCH_WIDTH_CASE(2)
-            BATCH_WIDTH_CASE(3)
-            BATCH_WIDTH_CASE(4)
-            BATCH_WIDTH_CASE(5)
-            BATCH_WIDTH_CASE(6)
-            BATCH_WIDTH_CASE(7)
-            BATCH_WIDTH_CASE(8)
+    const size_t smem = (size_t) ncols * (n_in / 32) * sizeof(block_q8_1);
+    auto launch = [&]<int NC>() {
+        // One warp per block avoids staging and the barrier for short, cache-resident columns.
+        if constexpr (NC <= 4) {
+            if (n_in == 3072) {
+                mmvq_batch_kernel<NC, 1><<<total, 32, 0, s>>>(a, n_in, X);
+                return;
+            }
+        }
+        if (smem <= 25 * 1024) {
+            const unsigned grid = (unsigned(total) + kBatchRows - 1) / kBatchRows;
+            mmvq_batch_kernel<NC, kBatchRows><<<grid, dim3(32, kBatchRows), smem, s>>>(a, n_in, X);
+        } else {
+            mmvq_batch_kernel<NC, 4><<<(unsigned(total) + 3) / 4, dim3(32, 4), 0, s>>>(a, n_in, X);
+        }
+    };
+    switch (ncols) {
+#define BATCH_WIDTH_CASE(N) case N: launch.template operator()<N>(); break;
+        BATCH_WIDTH_CASE(1)
+        BATCH_WIDTH_CASE(2)
+        BATCH_WIDTH_CASE(3)
+        BATCH_WIDTH_CASE(4)
+        BATCH_WIDTH_CASE(5)
+        BATCH_WIDTH_CASE(6)
+        BATCH_WIDTH_CASE(7)
+        BATCH_WIDTH_CASE(8)
 #undef BATCH_WIDTH_CASE
-            default: mmvq_batch_kernel<kBatchWidth, false><<<grid, block, smem, s>>>(a, n_in, ncols, X); break;
-        }
-    } else {
-        const dim3 grid((unsigned) ((total + 3) / 4)), block(32, 4);
-        switch (ncols) {
-#define BATCH_GLOBAL_WIDTH_CASE(N)                                                                                    \
-    case N: mmvq_batch_global_kernel<N, true><<<grid, block, 0, s>>>(a, n_in, ncols, X); break;
-            BATCH_GLOBAL_WIDTH_CASE(1)
-            BATCH_GLOBAL_WIDTH_CASE(2)
-            BATCH_GLOBAL_WIDTH_CASE(3)
-            BATCH_GLOBAL_WIDTH_CASE(4)
-            BATCH_GLOBAL_WIDTH_CASE(5)
-            BATCH_GLOBAL_WIDTH_CASE(6)
-            BATCH_GLOBAL_WIDTH_CASE(7)
-            BATCH_GLOBAL_WIDTH_CASE(8)
-#undef BATCH_GLOBAL_WIDTH_CASE
-            default:
-                mmvq_batch_global_kernel<kBatchWidth, false><<<grid, block, 0, s>>>(a, n_in, ncols, X);
-                break;
-        }
     }
     check("iq_mmvq_batch");
     return true;

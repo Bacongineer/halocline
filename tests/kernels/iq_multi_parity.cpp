@@ -755,11 +755,10 @@ void check_q8_1_finite(cudaStream_t s, std::mt19937& rng) {
 }
 
 // ------------------------------------------------------------------------------ batch & native dev-plan checks
-void check_mmvq_batch(cudaStream_t s, std::mt19937& rng) {
+void check_mixed_batch(cudaStream_t s, std::mt19937& rng, int n_in) {
     const int all[] = {16, 17, 18, 19, 20, 21, 22, 23, 29, 42, 10, 11, 12, 13, 7, 6, 8, 40};
-    const int n_in = 768;
     const int max_T = 8;
-    int bad = 0, bad_small = 0;
+    int bad_small = 0;
     for (int g = 0; g < 18; g += 4) {
         const int nm = std::min(4, 18 - g);
         int types[4], outs[4];
@@ -823,9 +822,16 @@ void check_mmvq_batch(cudaStream_t s, std::mt19937& rng) {
         for (int i = 0; i < nm; ++i) { cudaFree(dw[i]); cudaFree(d_old[i]); cudaFree(d_one[i]); cudaFree(d_bat[i]); }
         cudaFree(dx); cudaFree(dxq);
     }
-    std::printf("iq_mmvq_batch 18 mixed types x ncols 1..8: %s\n",
+    std::printf("iq_mmvq_batch 18 mixed types x ncols 1..8, width %d: %s\n", n_in,
                 bad_small ? "FAIL" : "bitwise equal to iq_mmvq (old and new)");
     g_fail += bad_small;
+}
+
+void check_mmvq_batch(cudaStream_t s, std::mt19937& rng) {
+    check_mixed_batch(s, rng, 768);
+    auto extra = rng;
+    for (int n_in : {3072, 8192}) check_mixed_batch(s, extra, n_in);
+    int bad = 0;
     // Real GDP shapes and the pack's mixed IQ formats at n_in 3072.
     {
         const int types[4] = {22, 21, 18, 23};
@@ -848,7 +854,7 @@ void check_mmvq_batch(cudaStream_t s, std::mt19937& rng) {
             ck(cudaMalloc((void**) &done[i], (size_t) max_T * outs[i] * 4), "gdp y");
             ck(cudaMalloc((void**) &dbat[i], (size_t) max_T * outs[i] * 4), "gdp y");
         }
-        for (int T : {1, 3, 8}) {
+        for (int T = 1; T <= max_T; ++T) {
             k::MmvqBatchDesc desc[4];
             for (int i = 0; i < 4; ++i) {
                 k::iq_mmvq(types[i], dw[i], dxq, done[i], n_in_gdp, outs[i], T, s);
@@ -868,7 +874,7 @@ void check_mmvq_batch(cudaStream_t s, std::mt19937& rng) {
             }
             if (!eq) { std::printf("  iq_mmvq_batch GDP shapes T=%d: FAIL\n", T); ++bad; }
         }
-        std::printf("iq_mmvq_batch GDP shapes (IQ2_S/IQ3_S/IQ3_XXS/IQ4_XS, n_in 3072) T=1,3,8: %s\n",
+        std::printf("iq_mmvq_batch GDP shapes (IQ2_S/IQ3_S/IQ3_XXS/IQ4_XS, n_in 3072) T=1..8: %s\n",
                     bad ? "FAIL" : "bitwise equal to iq_mmvq");
         for (int i = 0; i < 4; ++i) { cudaFree(dw[i]); cudaFree(done[i]); cudaFree(dbat[i]); }
         cudaFree(dx); cudaFree(dxq);

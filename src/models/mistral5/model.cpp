@@ -69,6 +69,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <system_error>
 #include <stdexcept>
@@ -249,7 +250,7 @@ struct RowArena {
     int32_t *router_ids_dev = nullptr, *pick_dev = nullptr;
     float* expert_w_dev = nullptr;
     uint64_t* expert_ptrs_dev = nullptr;
-    int32_t *group_rows_dev = nullptr, *group_entries_dev = nullptr, *group_order_dev = nullptr;
+    int32_t* group_rows_dev = nullptr;
     uint64_t* group_blob_dev = nullptr;
     uint8_t* idx_q8 = nullptr;
     float* idx_w8 = nullptr;
@@ -312,9 +313,7 @@ void layout_row_arena(RowBump& b, int rows, bool kv_fp8, bool native_trunk, bool
     tmp.pick_dev = b.take<int32_t>(R);
     tmp.expert_w_dev = b.take<float>(R * kTopK);
     tmp.expert_ptrs_dev = b.take<uint64_t>(R * kTopK);
-    tmp.group_rows_dev = b.take<int32_t>(R * kTopK);
-    tmp.group_entries_dev = b.take<int32_t>(R * kTopK);
-    tmp.group_order_dev = b.take<int32_t>(R * kTopK);
+    tmp.group_rows_dev = b.take<int32_t>(3 * R * kTopK);
     tmp.group_blob_dev = b.take<uint64_t>(R * kTopK);
     if (kv_fp8) {
         tmp.idx_q8 = b.take<uint8_t>(R * 512);
@@ -808,8 +807,7 @@ struct Model {
         uint16_t* tc_weight16 = nullptr;
         uint16_t* host_rows = nullptr;
         uint64_t* host_ptrs = nullptr;
-        int32_t *router_ids_host = nullptr, *group_rows_host = nullptr, *group_entries_host = nullptr,
-                *group_order_host = nullptr;
+        int32_t *router_ids_host = nullptr, *group_rows_host = nullptr;
         uint64_t* group_blob_host = nullptr;
         unsigned long long* pcie_src_dev = nullptr;
         int32_t* pcie_n_dev = nullptr;
@@ -3127,8 +3125,6 @@ public:
         expert_w_dev_ = a.expert_w_dev;
         expert_ptrs_dev_ = a.expert_ptrs_dev;
         group_rows_dev_ = a.group_rows_dev;
-        group_entries_dev_ = a.group_entries_dev;
-        group_order_dev_ = a.group_order_dev;
         group_blob_dev_ = a.group_blob_dev;
         idx_q8_ = a.idx_q8;
         idx_w8_ = a.idx_w8;
@@ -3683,7 +3679,6 @@ public:
                 pend();
                 pbegin(kProfGdp, kProfBucketGdp);
                 kernels::GdpBatchSeg batch[kMaxRows];
-                int max_rows = 0;
                 for (int i = 0; i < nseg; ++i) {
                     Session& own = *segs[i].s;
                     const int row0 = segs[i].row0;
@@ -3705,25 +3700,24 @@ public:
                     d.gate = gdp_gate_ + (size_t) row0 * 1536;
                     d.decay = decay_ + (size_t) row0 * 24;
                     d.beta = beta_ + (size_t) row0 * 72;
-                    d.raw = norm_ + (size_t) row0 * 1536;
-                    d.gated = norm_ + (size_t) kMaxRows * 1536 + (size_t) row0 * 1536;
+                    d.raw = nullptr;
+                    d.gated = gdp_gated_ + (size_t) row0 * 1536;
+                    d.gated_q8 = fuse_wide_q8 ? native_act_ + (size_t) row0 * (1536 / 32) * kQ8_1BlockBytes : nullptr;
                     d.state = own.gdp_state_ + (size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK;
                     d.gdp_slot = segs[i].save_rows
                                      ? own.gdp_slots_ + (size_t) own.state_slot_base_ * own.gdp_total_floats()
                                      : nullptr;
                     d.gdp_slot_stride = segs[i].save_rows ? own.gdp_total_floats() : 0;
                     d.rows = segs[i].rows;
-                    max_rows = std::max(max_rows, segs[i].rows);
                 }
                 conv4_silu_qkv_batch(batch, nseg, b.gdp_qconv, b.gdp_kconv, b.gdp_vconv,
                                      b.gdp_index, stream_);
-                gdp_recurrence_batch(batch, nseg, b.gdp_alog, b.gdp_dtbias, b.gdp_index, stream_);
-                rmsnorm_gated_batch(batch, nseg, b.gdp_onorm, kGdpHeads, kGdpV, kEps, 1536, 1536,
-                                    max_rows, stream_);
+                gdp_recurrence_batch(batch, nseg, b.gdp_alog, b.gdp_dtbias, b.gdp_index, b.gdp_onorm, kEps, stream_);
                 pend();
                 pbegin(kProfProj, kProfBucketGdp);
-                invalidate_tc_split(norm_ + (size_t) kMaxRows * 1536);
-                if (!proj(b.gdp_wo, norm_ + (size_t) kMaxRows * 1536, update_, 1536, kH, total)) return false;
+                invalidate_tc_split(gdp_gated_);
+                if (fuse_wide_q8) mark_native_q8(gdp_gated_, 1536, total);
+                if (!proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, total)) return false;
                 pend();
             } else {
                 pbegin(kProfProj, kProfBucketSparse);
@@ -4388,9 +4382,7 @@ public:
             ok = ok && spin_shared(R * kH * sizeof(uint16_t), (void**) &sh.host_rows) &&
                  spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(uint64_t), (void**) &sh.host_ptrs) &&
                  spin_shared(R * kTopK * sizeof(int32_t), (void**) &sh.router_ids_host) &&
-                 spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(int32_t), (void**) &sh.group_rows_host) &&
-                 spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(int32_t), (void**) &sh.group_entries_host) &&
-                 spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(int32_t), (void**) &sh.group_order_host) &&
+                 spin_shared((size_t) m_->expert_layers * 3 * R * kTopK * sizeof(int32_t), (void**) &sh.group_rows_host) &&
                  spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(uint64_t), (void**) &sh.group_blob_host) &&
                  SA((size_t) kPciePlanSlots * core::kPcieStageBlobs, sizeof(unsigned long long),
                     sh.pcie_src_dev) &&
@@ -4430,8 +4422,6 @@ public:
             host_ptrs_ = sh.host_ptrs;
             router_ids_host_ = sh.router_ids_host;
             group_rows_host_ = sh.group_rows_host;
-            group_entries_host_ = sh.group_entries_host;
-            group_order_host_ = sh.group_order_host;
             group_blob_host_ = sh.group_blob_host;
             q8_weight_ = sh.q8_weight;
             if (kv_scratch_fp8_ != nullptr)
@@ -7387,7 +7377,7 @@ private:
             w2.clear();
             const int n_groups = mb->n_cpu_groups;
             const int w1_step = n_groups >= 8 ? 512 : 256;
-            const int w2_step = n_groups >= 8 ? 128 : 64;
+            const int w2_step = nf == nullptr && n_groups >= 8 ? 128 : 64;
             if (nf != nullptr) {
                 const int T = std::max(1, entries / kTopK);
                 if (cpu_native_xq_work_.size() < (size_t) T * kCpuNativeXqBytes)
@@ -7584,28 +7574,27 @@ private:
                    expert_partials_ + (size_t) chunk_start * kMoeLatent, work, m_->colmajor_down_);
     }
 
+    bool upload_group_plan(const ExpertGroupPlan& plan, int32_t* rows, bool indexed_w2, cudaStream_t work) {
+        const int entries = plan.entries;
+        int32_t* order = rows + entries;
+        for (int i = 0; i < entries; ++i) {
+            const auto& use = plan.uses[(size_t) i];
+            rows[i] = use.row;
+            order[use.row * kTopK + use.sel] = i;
+        }
+        if (indexed_w2) std::iota(order + entries, order + 2 * entries, 0);
+        const size_t words = (size_t) entries * (indexed_w2 ? 3 : 2);
+        return cudaMemcpyAsync(group_rows_dev_, rows, words * sizeof(int32_t), cudaMemcpyHostToDevice, work) == cudaSuccess;
+    }
+
     bool run_grouped_moe_layer_major(int layer, int T, const ExpertGroupPlan& plan) {
         const int entries = plan.entries;
         update_expert_history(plan, m_->expert_heat.data() + (size_t) layer * kExperts, kExperts);
         lookups_ += entries;
         hits_ += entries;
         const size_t layer_off = (size_t) layer * (size_t) prefill_rows_ * (size_t) kTopK;
-        int32_t* hr = group_rows_host_ + layer_off;
-        int32_t* he = group_entries_host_ + layer_off;
-        int32_t* ho = group_order_host_ + layer_off;
-        for (int i = 0; i < entries; ++i) {
-            hr[i] = plan.uses[(size_t) i].row;
-            const int selection = hr[i] * kTopK + plan.uses[(size_t) i].sel;
-            he[i] = i;
-            ho[selection] = i;
-        }
         const cudaStream_t work = moe_stream_;
-        if (cudaMemcpyAsync(group_rows_dev_, hr, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, work) !=
-                cudaSuccess ||
-            cudaMemcpyAsync(group_entries_dev_, he, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice,
-                            work) != cudaSuccess ||
-            cudaMemcpyAsync(group_order_dev_, ho, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, work) !=
-                cudaSuccess) {
+        if (!upload_group_plan(plan, group_rows_host_ + 3 * layer_off, false, work)) {
             halo::log::error("halo mistral5", "layer-major group copy failed: %s", cudaGetErrorString(cudaGetLastError()));
             return false;
         }
@@ -7667,7 +7656,7 @@ private:
                 return false;
             }
         }
-        kernels::mxfp4_expert_combine(group_order_dev_, expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent,
+        kernels::mxfp4_expert_combine(group_rows_dev_ + entries, expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent,
                                       moe_latent_out_, work);
         if (cudaEventRecord(moe_done_, work) != cudaSuccess ||
             cudaStreamWaitEvent(stream_, moe_done_, 0) != cudaSuccess ||
@@ -7743,7 +7732,6 @@ private:
             int e;
             int plan_offset;
             int count;
-            int cpu_slot;
         };
         uint8_t cpu_expert[kExperts] = {};
         std::vector<CpuSpec> cpu_specs;
@@ -7890,11 +7878,14 @@ private:
                 used += cost;
             }
         }
-        std::vector<uint8_t> chunk_resident = resident;
-        for (int e = 0; e < kExperts; ++e)
-            if (pcie_expert[e]) chunk_resident[(size_t) e] = 1;
-        const auto schedule = schedule_experts(plan, cached, chunk_resident.data(), heat, kExperts, pipeline,
-                                               cpu_expert, scratch_slots);
+        std::vector<uint8_t> staged;
+        if (pcie_slots) {
+            staged = resident;
+            for (int e = 0; e < kExperts; ++e)
+                if (pcie_expert[e]) staged[(size_t) e] = 1;
+        }
+        const auto schedule = schedule_experts(plan, cached, pcie_slots ? staged.data() : resident.data(), heat,
+                                               kExperts, pipeline, cpu_expert, scratch_slots);
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
             const int e = plan.group_expert[g];
             if (!resident[(size_t) e] && !cpu_expert[e]) {
@@ -7903,7 +7894,7 @@ private:
                 offloaded_ += count;
             }
             if (!cpu_expert[e]) continue;
-            cpu_specs.push_back({e, plan.group_offset[g], plan.group_count[g], 0});
+            cpu_specs.push_back({e, plan.group_offset[g], plan.group_count[g]});
         }
         std::sort(cpu_specs.begin(), cpu_specs.end(), [](const CpuSpec& a, const CpuSpec& b) {
             return a.count != b.count ? a.count > b.count : a.plan_offset < b.plan_offset;
@@ -7966,23 +7957,10 @@ private:
                             cudaMemcpyDeviceToHost, cpu_stream_) != cudaSuccess)
             return false;
         const size_t layer_off = (size_t) layer * (size_t) prefill_rows_ * (size_t) kTopK;
-        int32_t* hr = group_rows_host_ + layer_off;
-        int32_t* he = group_entries_host_ + layer_off;
-        int32_t* ho = group_order_host_ + layer_off;
+        int32_t* hr = group_rows_host_ + 3 * layer_off;
         uint64_t* hb = group_blob_host_ + layer_off;
-        for (int i = 0; i < entries; ++i) {
-            hr[i] = plan.uses[(size_t) i].row;
-            const int selection = hr[i] * kTopK + plan.uses[(size_t) i].sel;
-            he[i] = i;
-            ho[selection] = i;
-        }
-        if (cudaMemcpyAsync(group_rows_dev_, hr, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, work) !=
-                cudaSuccess ||
-            cudaMemcpyAsync(group_entries_dev_, he, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, work) !=
-                cudaSuccess ||
-            cudaMemcpyAsync(group_order_dev_, ho, (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice, work) !=
-                cudaSuccess)
-            return false;
+        if (!upload_group_plan(plan, hr, !native && !tensor, work)) return false;
+        const int cpu_begin = entries - cpu_entries;
 
         std::vector<CpuTask>& cpu_w1 = cpu_w1_buf_;
         std::vector<CpuTask>& cpu_w2 = cpu_w2_buf_;
@@ -7991,25 +7969,23 @@ private:
         CpuWaitGuard cpu_guard;
         if (!cpu_specs.empty()) {
             if (cudaStreamSynchronize(cpu_stream_) != cudaSuccess) return false;
-            int slot = 0;
-            for (const CpuSpec& s : cpu_specs) slot += s.count;
             if (native) {
                 if (cpu_native_xq_work_.size() < (size_t) T * kCpuNativeXqBytes)
                     cpu_native_xq_work_.resize((size_t) T * kCpuNativeXqBytes);
                 if (!cpu_native_quant_x(cpu_x_host_, T, cpu_native_xq_work_.data())) return false;
-                if (cpu_native_hq_work_.size() < (size_t) slot * kCpuNativeHqBytes)
-                    cpu_native_hq_work_.resize((size_t) slot * kCpuNativeHqBytes);
+                if (cpu_native_hq_work_.size() < (size_t) cpu_entries * kCpuNativeHqBytes)
+                    cpu_native_hq_work_.resize((size_t) cpu_entries * kCpuNativeHqBytes);
             } else {
-                if ((size_t) slot * kMoeHidden > cpu_h_work_.size()) cpu_h_work_.resize((size_t) slot * kMoeHidden);
+                if ((size_t) cpu_entries * kMoeHidden > cpu_h_work_.size())
+                    cpu_h_work_.resize((size_t) cpu_entries * kMoeHidden);
             }
             const int w1_step = 256;
-            const int w2_step = cpu_specs.size() >= 8 ? 256 : 64;
+            const int w2_step = (pipeline || !native) && cpu_specs.size() >= 8 ? 256 : 64;
             cpu_w1.reserve(cpu_specs.size() * ((size_t) (kMoeHidden + w1_step - 1) / (size_t) w1_step));
             cpu_w2.reserve(cpu_specs.size() * ((size_t) (kMoeLatent + w2_step - 1) / (size_t) w2_step));
-            slot = 0;
             int group_id = 0;
-            for (CpuSpec& s : cpu_specs) {
-                s.cpu_slot = slot;
+            for (const CpuSpec& s : cpu_specs) {
+                const int slot = s.plan_offset - cpu_begin;
                 const uint8_t* blob = m_->expert_blob(layer, s.e);
                 const int32_t* rows = hr + s.plan_offset;
                 float* out = cpu_partial_host_ + (size_t) slot * kMoeLatent;
@@ -8031,7 +8007,6 @@ private:
                         cpu_w2.push_back(
                             {blob, nullptr, nullptr, s.count, r0, std::min(kMoeLatent, r0 + w2_step), h, out, group_id});
                 }
-                slot += s.count;
                 ++group_id;
             }
             if (native) {
@@ -8169,8 +8144,8 @@ private:
                     return false;
                 kernels::mxfp4_expert_w1_group(group_blob_dev_, group_rows_dev_, start, count, moe_latent_in_, group_h_,
                                                kMoeLatent, kMoeHidden, work);
-                kernels::mxfp4_expert_w2_group(group_blob_dev_, group_entries_dev_, start, count, group_h_, expert_partials_,
-                                               kMoeLatent, kMoeHidden, work);
+                kernels::mxfp4_expert_w2_group(group_blob_dev_, group_rows_dev_ + 2 * entries, start, count,
+                                               group_h_, expert_partials_, kMoeLatent, kMoeHidden, work);
             }
             if (pipeline && start + count < entries && cudaEventRecord(scratch_done_, work) != cudaSuccess)
                 return false;
@@ -8178,15 +8153,12 @@ private:
         if (!cpu_w1.empty()) {
             m_->cpu_pool->wait();
             cpu_guard.pool = nullptr;
-            for (const CpuSpec& s : cpu_specs) {
-                if (cudaMemcpyAsync(expert_partials_ + (size_t) s.plan_offset * kMoeLatent,
-                                    cpu_partial_host_ + (size_t) s.cpu_slot * kMoeLatent,
-                                    (size_t) s.count * kMoeLatent * sizeof(float), cudaMemcpyHostToDevice,
-                                    work) != cudaSuccess)
-                    return false;
-            }
+            if (cudaMemcpyAsync(expert_partials_ + (size_t) cpu_begin * kMoeLatent, cpu_partial_host_,
+                                (size_t) cpu_entries * kMoeLatent * sizeof(float), cudaMemcpyHostToDevice,
+                                work) != cudaSuccess)
+                return false;
         }
-        kernels::mxfp4_expert_combine(group_order_dev_, expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent,
+        kernels::mxfp4_expert_combine(group_rows_dev_ + entries, expert_w_dev_, expert_partials_, T, kTopK, kMoeLatent,
                                       moe_latent_out_, work);
         if ((tensor || async_moe) &&
             (cudaEventRecord(moe_done_, work) != cudaSuccess ||
@@ -8729,6 +8701,9 @@ private:
             conv4_silu_qkv_window({qraw_, kraw_, vraw_, qhist, khist, vhist, b.gdp_qconv, b.gdp_kconv, b.gdp_vconv,
                                    qconv_, kconv_, vconv_}, slots, stride, b.gdp_index, T, stream_);
         }
+        const size_t gdp_q8_bytes = (size_t) T * (1536 / 32) * kQ8_1BlockBytes;
+        const bool fuse_gdp_q8 = T <= 8 && native_act_ != nullptr && gdp_q8_bytes <= native_act_bytes_;
+        invalidate_tc_split(gdp_gated_);
         if (T > 8) {
             if (gdp_tc_bf16) {
                 if (!gdp_prefill_normalized_bf16(reinterpret_cast<const uint16_t*>(qconv_),
@@ -8742,6 +8717,8 @@ private:
             else
                 gdp_prefill(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, state, T, gdp_raw_,
                             stream_, m_->shared.gdp_tc_scratch);
+            rmsnorm_gated_groups_window(gdp_raw_, gdp_gate_, b.gdp_onorm, kGdpHeads, kGdpV, kEps, T, 1536,
+                                        gdp_gated_, 1536, stream_);
         } else {
             gdp_recurrence_window(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
                                   kGdpK, kGdpV, kHouse, T, b.gdp_index, 3072, 9216, 4608, state,
@@ -8749,17 +8726,8 @@ private:
                                       ? gdp_slots_ + (size_t) state_slot_base_ * gdp_total_floats()
                                       : nullptr,
                                   save_state_rows ? gdp_total_floats() : 0,
-                                  gdp_raw_, 1536, stream_);
-        }
-        const size_t gdp_q8_bytes = (size_t) T * (1536 / 32) * kQ8_1BlockBytes;
-        const bool fuse_gdp_q8 = T <= 8 && native_act_ != nullptr && gdp_q8_bytes <= native_act_bytes_;
-        invalidate_tc_split(gdp_gated_);
-        if (T == 1) {
-            rmsnorm_gated_groups(gdp_raw_, gdp_gate_, b.gdp_onorm, kGdpHeads, kGdpV, kEps, gdp_gated_, stream_,
-                                 fuse_gdp_q8 ? native_act_ : nullptr);
-        } else {
-            rmsnorm_gated_groups_window(gdp_raw_, gdp_gate_, b.gdp_onorm, kGdpHeads, kGdpV, kEps, T, 1536,
-                                        gdp_gated_, 1536, stream_, fuse_gdp_q8 ? native_act_ : nullptr);
+                                  {gdp_gate_, b.gdp_onorm, kEps, gdp_gated_, fuse_gdp_q8 ? native_act_ : nullptr,
+                                   nullptr}, 1536, stream_);
         }
         if (fuse_gdp_q8) {
             mark_native_q8(gdp_gated_, 1536, T);
@@ -9822,15 +9790,11 @@ private:
     float* nat_hact_ = nullptr;
     void* nat_hq_ = nullptr;
     int32_t* group_rows_dev_ = nullptr;
-    int32_t* group_entries_dev_ = nullptr;
-    int32_t* group_order_dev_ = nullptr;
     uint64_t* group_blob_dev_ = nullptr;
     std::unordered_map<uint64_t, cudaGraphExec_t> graphs_;  // single-row GDP mixer captures, keyed by graph_plan_key
     int graph_captures_ = 0;                                // logged once per capture
     bool graph_poisoned_ = false;                           // a capture or launch failure disabled graphs
     int32_t* group_rows_host_ = nullptr;
-    int32_t* group_entries_host_ = nullptr;
-    int32_t* group_order_host_ = nullptr;
     uint64_t* group_blob_host_ = nullptr;
     DeviceMoeLayerPlan* dev_plans_ = nullptr;
     MoeLayerMailbox* dev_mailboxes_h_ = nullptr;

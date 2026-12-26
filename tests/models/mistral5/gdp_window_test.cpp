@@ -40,6 +40,7 @@ constexpr int kVHist = 3 * kVCh;                     // 13824
 constexpr int kConvLayer = kQHist + kKHist + kVHist; // 50688, the [3][3072]|[3][9216]|[3][4608] layout
 constexpr int kGdpLayer = kHeads * kVdim * kKdim;    // 196608
 constexpr int kOutStride = kHeads * kVdim;           // 1536
+constexpr int kPackedStride = kOutStride / 32 * 36;
 constexpr int kMaxT = 4;
 constexpr float kEps = 1e-5f;
 constexpr uint32_t kPoisonBits = 0x3f800000u;        // float 1.0
@@ -233,6 +234,7 @@ struct PathBufs {
     float *hist = nullptr, *state = nullptr;
     float *qconv = nullptr, *kconv = nullptr, *vconv = nullptr;
     float *gdp_out = nullptr, *gated = nullptr;
+    uint8_t* packed = nullptr;
 
     void alloc(const Inputs& in) {
         const size_t rows = in.qraw.size() / kQCh;
@@ -243,6 +245,7 @@ struct PathBufs {
         check(cudaMalloc((void**) &vconv, rows * kVCh * sizeof(float)) == cudaSuccess, "malloc vconv");
         check(cudaMalloc((void**) &gdp_out, rows * kOutStride * sizeof(float)) == cudaSuccess, "malloc gdp_out");
         check(cudaMalloc((void**) &gated, rows * kOutStride * sizeof(float)) == cudaSuccess, "malloc gated");
+        check(cudaMalloc(&packed, rows * kPackedStride) == cudaSuccess, "malloc gated Q8_1");
         h2d(hist, in.hist, "upload hist");
         h2d(state, in.state, "upload state");
     }
@@ -250,7 +253,7 @@ struct PathBufs {
     void free() {
         cudaFree(hist); cudaFree(state);
         cudaFree(qconv); cudaFree(kconv); cudaFree(vconv);
-        cudaFree(gdp_out); cudaFree(gated);
+        cudaFree(gdp_out); cudaFree(gated); cudaFree(packed);
     }
 };
 
@@ -316,7 +319,8 @@ void run_old_chain(const DevInputs& din, PathBufs& pb, SlotBufs& slots, int laye
                        din.beta + (size_t) t * kHeads * kHouse, din.a_log, din.dt_bias, kHeads, kKdim, kVdim, kHouse,
                        pb.state, pb.gdp_out + (size_t) t * kOutStride, nullptr);
         rmsnorm_gated_groups(pb.gdp_out + (size_t) t * kOutStride, din.gate + (size_t) t * kOutStride, din.onorm,
-                             kHeads, kVdim, kEps, pb.gated + (size_t) t * kOutStride, nullptr);
+                             kHeads, kVdim, kEps, pb.gated + (size_t) t * kOutStride, nullptr,
+                             pb.packed + (size_t) t * kPackedStride);
         if (slots.gdp && t < T - 1) {
             device_copy(slots.gdp + (size_t) (t + 1) * slots.gdp_stride + (size_t) layer * kGdpLayer, pb.state,
                         kGdpLayer, "copy GDP state into reference slot");
@@ -333,10 +337,8 @@ void run_window_chain(const DevInputs& din, PathBufs& pb, SlotBufs& slots, int l
     conv4_silu_window(din.vraw, pb.hist + kQHist + kKHist, din.vw, kVCh, pb.vconv, slots.conv, slots.conv_stride,
                       layer, T, nullptr);
     gdp_recurrence_window(pb.qconv, pb.kconv, pb.vconv, din.decay, din.beta, din.a_log, din.dt_bias, kHeads, kKdim,
-                          kVdim, kHouse, T, layer, kQCh, kKCh, kVCh, pb.state, slots.gdp, slots.gdp_stride, pb.gdp_out,
-                          kOutStride, nullptr);
-    rmsnorm_gated_groups_window(pb.gdp_out, din.gate, din.onorm, kHeads, kVdim, kEps, T, kOutStride, pb.gated,
-                                kOutStride, nullptr);
+                          kVdim, kHouse, T, layer, kQCh, kKCh, kVCh, pb.state, slots.gdp, slots.gdp_stride,
+                          {din.gate, din.onorm, kEps, pb.gated, pb.packed, pb.gdp_out}, kOutStride, nullptr);
 }
 
 void compare_run(const PathBufs& ref, const PathBufs& got, int T, const char* tag) {
@@ -350,6 +352,7 @@ void compare_run(const PathBufs& ref, const PathBufs& got, int T, const char* ta
     cmp(got.vconv, ref.vconv, (size_t) T * kVCh, "conv v results match per-token chain bitwise");
     cmp(got.gdp_out, ref.gdp_out, (size_t) T * kOutStride, "GDP outputs match per-token chain bitwise");
     cmp(got.gated, ref.gated, (size_t) T * kOutStride, "gated outputs match per-token chain bitwise");
+    expect_bits_device(got.packed, ref.packed, (size_t) T * kPackedStride, "gated Q8_1 matches per-token chain");
     cmp(got.state, ref.state, kGdpLayer, "live GDP state matches per-token chain bitwise");
     cmp(got.hist, ref.hist, kConvLayer, "live conv history matches per-token chain bitwise");
 }
@@ -492,7 +495,7 @@ bool run_abort_mode(const char* mode) {
     }
     if (std::strcmp(mode, "--abort-geom") == 0) {
         gdp_recurrence_window(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, kHeads, 96, kVdim,
-                              kHouse, 2, 0, kQCh, kKCh, kVCh, nullptr, nullptr, 0, nullptr, kOutStride, nullptr);
+                              kHouse, 2, 0, kQCh, kKCh, kVCh, nullptr, nullptr, 0, {}, kOutStride, nullptr);
         std::printf("no abort\n");
         return true;
     }
@@ -559,7 +562,7 @@ void run_microbench() {
     //   conv (q, k, v; three launches per window stage): for each C in {kQCh, kKCh, kVCh},
     //     raw 4*T*C + hist in 12*C + weights 8*C + out 4*T*C + hist out 12*C + conv slots 12*(T-1)*C
     //     = (20*T + 20) * C; summed over the three sections it is (20*T + 20) * (kQCh + kKCh + kVCh).
-    //   GDP recurrence:
+    //   GDP recurrence with gated output:
     //     q 4*T*kQCh + k 4*T*kKCh + v 4*T*kVCh + decay 4*T*kHeads + beta 4*T*kHeads*kHouse
     //     + out 4*T*kOutStride + a_log/dt_bias 4*kHeads + state read/write 8*kGdpLayer
     //     + gdp slots 4*(T-1)*kGdpLayer
@@ -620,8 +623,8 @@ void run_microbench() {
     };
     auto gdp_win = [&]() {
         gdp_recurrence_window(qconv.p, kconv.p, vconv.p, decay.p, beta.p, a_log.p, dt_bias.p, kHeads, kKdim, kVdim,
-                              kHouse, kMaxT, 0, kQCh, kKCh, kVCh, state.p, gdp_slot.p, (size_t) kGdpLayer, gdp_out.p,
-                              kOutStride, nullptr);
+                              kHouse, kMaxT, 0, kQCh, kKCh, kVCh, state.p, gdp_slot.p, (size_t) kGdpLayer,
+                              {gate.p, onorm.p, kEps, gated.p, nullptr, gdp_out.p}, kOutStride, nullptr);
     };
     auto gdp_tok = [&]() {
         for (int t = 0; t < kMaxT; ++t) {
@@ -663,7 +666,7 @@ void run_microbench() {
                     bytes / (us * 1e3), us_tok);
     };
     report("conv", us_conv, bytes_conv, us_conv_tok);
-    report("gdp_recurrence", us_gdp, bytes_gdp, us_gdp_tok);
+    report("gdp_recurrence_and_gate", us_gdp, bytes_gdp + bytes_norm - 4 * t * kOutStride, us_gdp_tok + us_norm_tok);
     report("gated_norm", us_norm, bytes_norm, us_norm_tok);
 }
 
@@ -804,6 +807,7 @@ int main(int argc, char** argv) {
         expected.vconv += kVCh;
         expected.gdp_out += kOutStride;
         expected.gated += kOutStride;
+        expected.packed += kPackedStride;
         compare_run(expected, replay, 3, "T=3 suffix");
         compare_slot0(saved, tail.state, tail.hist, "T=3 suffix");
         for (int s = 1; s < 3; ++s) {
@@ -952,6 +956,8 @@ int main(int argc, char** argv) {
                               micro_upload(gate.p, fgate) && micro_upload(decay.p, fdecay) &&
                               micro_upload(beta.p, fbeta);
         check(uploaded, "batch parity buffers");
+        MicroDev<uint8_t> packed((size_t) total * kPackedStride);
+        check(packed.p != nullptr, "batch gated Q8_1 buffer");
         GdpBatchSeg batch[nseg] = {};
         for (int i = 0; i < nseg; ++i) {
             GdpBatchSeg& d = batch[i];
@@ -971,15 +977,14 @@ int main(int argc, char** argv) {
             d.beta = beta.p + (size_t) row0[i] * kHeads * kHouse;
             d.raw = raw.p + (size_t) row0[i] * kOutStride;
             d.gated = gated.p + (size_t) row0[i] * kOutStride;
+            d.gated_q8 = packed.p + (size_t) row0[i] * kPackedStride;
             d.state = batch_pb[i].state;
             d.gdp_slot = batch_slots[i].gdp;
             d.gdp_slot_stride = batch_slots[i].gdp_stride;
             d.rows = ts[i];
         }
         conv4_silu_qkv_batch(batch, nseg, seg_din[0].qw, seg_din[0].kw, seg_din[0].vw, 1, nullptr);
-        gdp_recurrence_batch(batch, nseg, seg_din[0].a_log, seg_din[0].dt_bias, 1, nullptr);
-        rmsnorm_gated_batch(batch, nseg, seg_din[0].onorm, kHeads, kVdim, kEps, kOutStride, kOutStride, 4,
-                            nullptr);
+        gdp_recurrence_batch(batch, nseg, seg_din[0].a_log, seg_din[0].dt_bias, 1, seg_din[0].onorm, kEps, nullptr);
         check(cudaDeviceSynchronize() == cudaSuccess, "batch parity sync");
         for (int i = 0; i < nseg; ++i) {
             char name[192];
@@ -994,6 +999,8 @@ int main(int argc, char** argv) {
             expect_same_device(raw.p + (size_t) r * kOutStride, ref_pb[i].gdp_out, (size_t) T * kOutStride, name);
             std::snprintf(name, sizeof name, "batch segment %d: gated norm matches per-token chain bitwise", i);
             expect_same_device(gated.p + (size_t) r * kOutStride, ref_pb[i].gated, (size_t) T * kOutStride, name);
+            expect_bits_device(packed.p + (size_t) r * kPackedStride, ref_pb[i].packed, (size_t) T * kPackedStride,
+                               "batch gated Q8_1 matches per-token chain");
             std::snprintf(name, sizeof name, "batch segment %d: live state matches per-token chain", i);
             expect_same_device(batch_pb[i].state, ref_pb[i].state, kGdpLayer, name);
             std::snprintf(name, sizeof name, "batch segment %d: live conv history matches", i);

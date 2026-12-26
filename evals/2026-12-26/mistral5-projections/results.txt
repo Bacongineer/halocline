@@ -1,0 +1,171 @@
+RTX 4090, 450 W. Ryzen 9 7950X3D, 11 workers. CPU affinity 2-7,10-15.
+A 39d17d74 964ce8540a30b4bc9dfff485af7e79fe8839407ed0d76fa182050ec18dc764a7
+B cfda15d588107f6e3cf2e838586d757d5a9e04f286d99b4f97e307f70a910548
+PACK NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+PROFILE baeef8c19d0332a6e0561a981796b9bc00b5af64df28ac0f077289b2dce40474
+IMAGE --serve --draft-window 3 --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv KV --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 7200 --adapt-swaps 0 --batch 4 --gpu 0 --grammar on
+Run workload.run(child, log) on each native child. Each pair gets one exclusive lease.
+BF16 ABBA. FP8 BAAB. Each timed pair uses two cold loads. No profiling or adaptive swaps.
+Long: separate SGENT per slot followed by simultaneous BGENT on the same prompts. Short: new BGENT prompts.
+Four-stream intervals: final BADM to first BDONE. Times in ms, tokens including EOS. All final replies stopped naturally.
+Trace SHA-256 covers json.dumps(traces), ordered by request and slot. Compare only within KV type.
+
+fixedFA-CANDIDATE 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 363.8 23.3 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 159.1 309.0 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 236.5 1462.3 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4583.7 584.8 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4533.0 601.0 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4559.5 573.3 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4540.6 604.2 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1797.7, 0, 0], [1, 128, 1808.1, 0, 0], [2, 128, 1806.8, 0, 0], [3, 191, 2106.8, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1793.711948004784, "wall_ms": 2122.295456007123}
+batch {"slots": [[0, 128, 2189.2, 0, 0], [1, 128, 2043.5, 0, 0], [2, 191, 2219.8, 38, 44], [3, 128, 1735.1, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1724.4525470014196, "wall_ms": 2691.2258499942254}
+
+fixedFA-CONTROL 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 350.5 20.0 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 132.6 237.8 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 182.4 1101.2 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4560.6 459.6 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4517.6 476.2 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4554.3 476.8 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4525.0 499.7 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1506.3, 0, 0], [1, 128, 1514.9, 0, 0], [2, 128, 1513.6, 0, 0], [3, 191, 1757.8, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1502.3626770125702, "wall_ms": 1770.2834789815824}
+batch {"slots": [[0, 128, 1796.1, 0, 0], [1, 128, 1674.8, 0, 0], [2, 191, 1788.7, 41, 44], [3, 128, 1415.7, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1406.3624760019593, "wall_ms": 2178.3626590040512}
+
+fixedBA-CONTROL 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+warm DONE 2 24 365.3 18.8 stop 0 2 0 931 1140 0 0 0.0 24 0
+short DONE 64 35 126.5 226.7 stop 42 42 0 13202 18340 0 0 0.0 35 0
+prose DONE 169 56 186.1 912.6 stop 85 168 0 55534 72520 0 0 0.0 56 0
+slot0 DONE 128 16393 4852.9 508.9 stop 85 86 0 26564 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4842.4 515.0 stop 83 88 0 27561 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4861.3 535.6 stop 82 90 0 28346 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4874.3 563.3 stop 80 94 0 29366 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1594.0, 0, 0], [1, 128, 1603.2, 0, 0], [2, 128, 1601.8, 0, 0], [3, 191, 1876.4, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1590.0398090016097, "wall_ms": 1891.6848459921312}
+batch {"slots": [[0, 128, 1814.5, 0, 0], [1, 191, 2191.5, 0, 0], [2, 191, 2052.6, 0, 0], [3, 128, 1415.4, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1405.5187590129208, "wall_ms": 2463.790030014934}
+
+fixedBA-CANDIDATE 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+warm DONE 2 24 381.1 18.8 stop 0 2 0 931 1140 0 0 0.0 24 0
+short DONE 64 35 132.9 234.1 stop 42 42 0 13202 18340 0 0 0.0 35 0
+prose DONE 169 56 184.5 923.5 stop 85 168 0 55534 72520 0 0 0.0 56 0
+slot0 DONE 128 16393 4858.6 504.3 stop 85 86 0 26564 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4853.3 550.4 stop 83 88 0 27561 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4864.5 537.8 stop 82 90 0 28346 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4873.5 562.5 stop 80 94 0 29366 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1563.1, 0, 0], [1, 128, 1572.3, 0, 0], [2, 128, 1571.0, 0, 0], [3, 191, 1840.9, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1559.1190959967207, "wall_ms": 1855.5902009829879}
+batch {"slots": [[0, 128, 1767.9, 0, 0], [1, 191, 2140.0, 0, 0], [2, 191, 2011.2, 0, 0], [3, 128, 1390.7, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1380.746521987021, "wall_ms": 2405.0403400033247}
+
+fixedBB-CANDIDATE 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+warm DONE 2 24 292.7 18.1 stop 0 2 0 931 1140 0 0 0.0 24 0
+short DONE 64 35 129.8 227.6 stop 42 42 0 13202 18340 0 0 0.0 35 0
+prose DONE 169 56 187.2 893.9 stop 85 168 0 55534 72520 0 0 0.0 56 0
+slot0 DONE 128 16393 4839.1 506.4 stop 85 86 0 26564 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4848.2 525.9 stop 83 88 0 27561 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4864.8 536.1 stop 82 90 0 28346 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4877.7 565.3 stop 80 94 0 29366 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1599.8, 0, 0], [1, 128, 1608.9, 0, 0], [2, 128, 1607.6, 0, 0], [3, 191, 1879.2, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1595.8757999760564, "wall_ms": 1893.2244390016422}
+batch {"slots": [[0, 128, 1798.3, 0, 0], [1, 191, 2183.0, 0, 0], [2, 191, 2052.7, 0, 0], [3, 128, 1412.8, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1403.0819809995592, "wall_ms": 2449.0271400136407}
+
+fixedBB-CONTROL 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+warm DONE 2 24 407.7 18.7 stop 0 2 0 931 1140 0 0 0.0 24 0
+short DONE 64 35 137.2 229.5 stop 42 42 0 13202 18340 0 0 0.0 35 0
+prose DONE 169 56 188.6 922.1 stop 85 168 0 55534 72520 0 0 0.0 56 0
+slot0 DONE 128 16393 4850.7 508.7 stop 85 86 0 26564 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4838.9 524.4 stop 83 88 0 27561 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4858.4 545.8 stop 82 90 0 28346 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4872.0 562.6 stop 80 94 0 29366 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1592.6, 0, 0], [1, 128, 1602.5, 0, 0], [2, 128, 1601.2, 0, 0], [3, 191, 1884.0, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1588.6617490032222, "wall_ms": 1898.0221749807242}
+batch {"slots": [[0, 128, 1835.6, 0, 0], [1, 191, 2231.1, 0, 0], [2, 191, 2087.5, 0, 0], [3, 128, 1420.5, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1410.291503998451, "wall_ms": 2510.75525698252}
+
+fixedFB-CONTROL 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 373.1 22.8 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 127.3 227.1 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 180.0 1088.5 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4532.1 454.4 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4499.0 479.7 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4549.9 474.3 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4519.0 513.2 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1510.6, 0, 0], [1, 128, 1520.3, 0, 0], [2, 128, 1519.0, 0, 0], [3, 191, 1797.7, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1506.6323210194241, "wall_ms": 1810.1077179890126}
+batch {"slots": [[0, 128, 1805.2, 0, 0], [1, 128, 1681.7, 0, 0], [2, 191, 1794.9, 41, 44], [3, 128, 1420.9, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1411.432153021451, "wall_ms": 2193.9871750073507}
+
+fixedFB-CANDIDATE 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 317.6 21.5 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 126.8 222.1 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 178.9 1087.1 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4549.3 452.7 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4499.2 480.2 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4555.1 474.1 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4528.8 519.0 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1488.7, 0, 0], [1, 128, 1498.0, 0, 0], [2, 128, 1496.6, 0, 0], [3, 191, 1749.1, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1484.6379680093378, "wall_ms": 1762.709454022115}
+batch {"slots": [[0, 128, 1811.4, 0, 0], [1, 128, 1692.6, 0, 0], [2, 191, 1807.0, 41, 44], [3, 128, 1433.9, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1423.7767159938812, "wall_ms": 2195.967763022054}
+bf16 short: 280.58 -> 277.24 tokens/s (-1.2%), per start [[282.31, 278.87], [273.39, 281.2]]
+bf16 prose: 184.23 -> 185.98 tokens/s (+1.0%), per start [[185.19, 183.28], [183.0, 189.06]]
+bf16 long: 240.13 -> 238.77 tokens/s (-0.6%), per start [[241.19, 239.08], [237.59, 239.96]]
+bf16 four short: 358.69 -> 362.81 tokens/s (+1.1%), per start [[359.3, 358.08], [365.74, 359.92]]
+bf16 four long: 317.74 -> 320.13 tokens/s (+0.8%), per start [[317.6, 317.88], [323.9, 316.44]]
+fp8 short: 275.33 -> 241.01 tokens/s (-12.5%), per start [[269.13, 281.81], [207.12, 288.16]]
+fp8 prose: 191.81 -> 164.74 tokens/s (-14.1%), per start [[190.7, 192.93], [143.61, 193.17]]
+fp8 long: 267.09 -> 238.73 tokens/s (-10.6%), per start [[267.74, 266.44], [216.65, 265.84]]
+fp8 four short: 358.44 -> 320.82 tokens/s (-10.5%), per start [[359.08, 357.79], [292.85, 354.69]]
+fp8 four long: 335.66 -> 308.08 tokens/s (-8.2%), per start [[336.14, 335.18], [281.54, 340.15]]
+
+group
+all grouped MoE GPU parity tests passed
+
+draft
+initial: no restore PASS
+decode: expect restore PASS
+draft: expect restore PASS
+already settled: no restore PASS
+full acceptance: no restore PASS
+
+memory
+========= ERROR SUMMARY: 0 errors
+
+growth
+all sparse bypass GPU fixture sections passed
+
+Diagnostic controls outside the timed comparison. Each two-row probe followed an FP8 pair in the same lease.
+Policy: omit --draft-window. Two: replace --draft-window 3 with --draft-window 2.
+Prose: token count, decode ms, accepted/offered, stop reason. Trace digest covers all nine requests or batches.
+bfA-CONTROL 169 953.8 [74, 139] stop 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+bfA-CANDIDATE 169 920.5 [77, 146] stop 077128aef595d93eb8e5ef03fcfb5d7c309a8cd0569b4141cf4b4d57c8ef5a10
+fpA-CANDIDATE 171 900.5 [71, 141] stop df37539fae4f57b5707036992a06648bc1a2ffc7112cb9a0368287b04c9ae456
+fpA-CONTROL 191 1006.5 [81, 154] stop 9d262a67e907766d55f79ed96c941125e99e5dbcfd37c8b62fc8e773c29b3f04
+fixedFA-two-CONTROL 204 1007.4 [79, 125] stop 8e10360ead76a1def7982b761d5c9f8c074a6229ba717bc64cfbbf5801c9ea25
+fixedFB-two-CANDIDATE 204 1008.3 [79, 125] stop 8e10360ead76a1def7982b761d5c9f8c074a6229ba717bc64cfbbf5801c9ea25
+fpA-CONTROL vs fpA-CANDIDATE: 118 equal prose tokens out of 191 and 171
+fixedFA-CONTROL vs fixedFA-two-CONTROL: 81 equal prose tokens out of 210 and 204
+fixedFA-CANDIDATE vs fixedFB-two-CANDIDATE: 81 equal prose tokens out of 210 and 204
+fixedFA-CONTROL vs fixedFA-CANDIDATE: 210 equal prose tokens out of 210 and 210
+fixedFA-two-CONTROL vs fixedFB-two-CANDIDATE: 204 equal prose tokens out of 204 and 204
+
+FP8 repeat, same arguments. The first candidate overlapped a separate CPU test workload.
+Initial FP8 candidate 09:29:32 to 09:30:26. Concurrent tests 09:29:45 to 09:30:41. Times are local.
+The repeat replaces both members of that pair, not just the slower candidate. Use fixedFB then quietFA (ABBA).
+
+quietFA-CANDIDATE 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 309.0 20.2 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 124.8 226.5 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 177.7 1094.0 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4533.7 455.7 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4491.9 473.0 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4553.8 478.0 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4523.2 503.2 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1500.3, 0, 0], [1, 128, 1508.7, 0, 0], [2, 128, 1507.4, 0, 0], [3, 191, 1753.6, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1496.3969250093214, "wall_ms": 1765.965127007803}
+batch {"slots": [[0, 128, 1813.5, 0, 0], [1, 128, 1694.3, 0, 0], [2, 191, 1807.3, 41, 44], [3, 128, 1436.3, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1426.503923983546, "wall_ms": 2195.5819000140764}
+
+quietFA-CONTROL 51391f7a3ce3d36269b441c591bdbd7b29940c51d4f71bded43468c1a564b7d7
+warm DONE 2 24 331.5 21.2 stop 0 2 0 925 1140 0 0 0.0 24 0
+short DONE 64 35 125.1 223.2 stop 42 44 0 13864 19200 0 0 0.0 35 0
+prose DONE 210 56 180.0 1086.5 stop 102 216 0 70793 93160 0 0 0.0 56 0
+slot0 DONE 128 16393 4535.6 455.9 stop 85 86 0 26638 37260 0 0 0.0 16393 0
+slot1 DONE 128 16480 4498.6 467.6 stop 84 88 0 27578 38120 0 0 0.0 16480 0
+slot2 DONE 128 16570 4558.6 476.8 stop 82 90 0 28340 38980 0 0 0.0 16570 0
+slot3 DONE 128 16665 4529.2 498.8 stop 80 94 0 29436 40700 0 0 0.0 16665 0
+deep {"slots": [[0, 128, 1501.5, 0, 0], [1, 128, 1510.2, 0, 0], [2, 128, 1508.9, 0, 0], [3, 191, 1759.9, 40, 44]], "overlap": [127, 126, 126, 126], "reused": [16392, 16479, 16569, 16664], "four_ms": 1497.4373290024232, "wall_ms": 1772.3467370087747}
+batch {"slots": [[0, 128, 1781.3, 0, 0], [1, 128, 1661.3, 0, 0], [2, 191, 1775.1, 41, 44], [3, 128, 1402.7, 0, 0]], "overlap": [127, 126, 126, 126], "reused": [0, 0, 0, 0], "four_ms": 1393.0102850135881, "wall_ms": 2168.487476010341}
+fp8 short: 284.25 -> 285.33 tokens/s (+0.4%), per start [[281.81, 286.74], [288.16, 282.56]]
+fp8 prose: 193.10 -> 192.56 tokens/s (-0.3%), per start [[192.93, 193.28], [193.17, 191.96]]
+fp8 long: 268.01 -> 266.95 tokens/s (-0.4%), per start [[266.44, 269.6], [265.84, 268.08]]
+fp8 four short: 360.14 -> 354.35 tokens/s (-1.6%), per start [[357.79, 362.52], [354.69, 354.01]]
+fp8 four long: 336.21 -> 338.81 tokens/s (+0.8%), per start [[335.18, 337.24], [340.15, 337.48]]

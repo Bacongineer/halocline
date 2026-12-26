@@ -22,7 +22,7 @@ int run_child(int argc, char** argv) {
     }
     if (mode == "geom") {
         gdp_recurrence_window(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 24, 96, 64, 3, 2, 0,
-                              3072, 9216, 4608, nullptr, nullptr, 0, nullptr, 1536, nullptr);
+                              3072, 9216, 4608, nullptr, nullptr, 0, {}, 1536, nullptr);
         std::printf("no abort\n");
         return 0;
     }

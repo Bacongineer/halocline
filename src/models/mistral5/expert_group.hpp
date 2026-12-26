@@ -348,19 +348,21 @@ inline ExpertSchedule schedule_experts(ExpertGroupPlan& plan, const uint8_t* cac
                                        const uint8_t* skip = nullptr, int max_bypass = kGroupScratchBlobs) {
     if (max_bypass <= 0) throw std::invalid_argument("expert_group: bad scratch capacity");
     // Two adjacent prompt chunks must fit together. Count new admissions against the upload limit too.
-    // Group GPU experts ahead of CPU-skipped experts so each kernel launch fills more of the GPU.
+    // All CPU groups form one contiguous suffix. Their partials need one transfer regardless of task order.
+    plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts, skip);
     if (pipeline) {
-        plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts, skip);
         return {chunk_expert_group_plan(plan, cached, n_experts, kGroupEntries, max_bypass / 2, skip), 0};
     }
 
     // Launch verification hits before staging any misses. Only retained residents are ready.
-    plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts);
     int ready = 0;
-    for (size_t g = 0; g < plan.group_expert.size() && cached[plan.group_expert[g]]; ++g)
+    for (size_t g = 0; g < plan.group_expert.size(); ++g) {
+        const int e = plan.group_expert[g];
+        if (!cached[e] || (skip && skip[e])) break;
         ready += plan.group_count[g];
+    }
     auto chunks = chunk_expert_group_plan(plan, resident, n_experts, kGroupEntries, max_bypass, skip);
-    if (ready && ready < plan.entries) {
+    if (ready && ready < chunks.front().count) {
         chunks.front().start += ready;
         chunks.front().count -= ready;
         chunks.insert(chunks.begin(), {0, ready});

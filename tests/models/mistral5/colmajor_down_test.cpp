@@ -262,6 +262,24 @@ bool test_native_pool() {
                 w2.push_back({blob.data(), nullptr, nullptr, nt, r0, std::min(kLatent, r0 + 64), nullptr, out.data(),
                               0, hq.data()});
             const CpuNativeFmt fmt{type, type, w1_rb, w2_rb, w1_bytes, xq.data()};
+            if (nt == 1) {
+                // Tiny jobs can retire before some workers see the publication. Reuse the output immediately.
+                std::vector<CpuTask> none;
+                std::vector<CpuTask> single{w2.front()};
+                std::copy(hq_ref.begin(), hq_ref.end(), hq.begin());
+                for (int j = 0; j < 1024; ++j) {
+                    auto& job = single.front();
+                    job.row0 = j % (kLatent - 1);
+                    job.row1 = job.row0 + 1;
+                    job.group = j % 127;
+                    std::fill(out.begin(), out.end(), -1.f);
+                    pool.start_native(fmt, none, single);
+                    if (j % 13 == 0) pool.set_active_workers(1 + j % 2);
+                    pool.wait();
+                    for (int r = 0; r < kLatent; ++r)
+                        if (out[r] != (r == job.row0 ? out_ref[r] : -1.f)) return fail("native pool epoch isolation");
+                }
+            }
             for (int active : {1, 2}) {
                 pool.set_active_workers(active);
                 std::fill(hq.begin(), hq.end(), 0);

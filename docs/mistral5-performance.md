@@ -81,7 +81,9 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 
 - The pack name does not specify each matrix type. Read `experts.layout` for the W1 and W2 types and byte offsets.
 - The AVX-512 CPU pool uses VBMI byte permutes for all 64 IQ3 indices per block. VNNI accumulates scaled products.
-  IQ3_S uses two packed nibble planes. IQ3_XXS uses four byte planes. Both retain the Q8_K signs, scales and FP32 reduction order.
+  IQ3_S uses two packed nibble planes. IQ3_XXS uses four byte planes.
+  IQ3_S expands all eight scale codes with one BMI2 deposit. IQ3_XXS decodes 32 sign indices and eight scales per block.
+  Each format preserves the Q8_K arithmetic and FP32 reduction order.
 - IQ2_S and IQ2_XS use BMI2 to expand four packed scale codes at once.
   The CPU forms Q8_K sums from packed bytes. Squared ReLU outputs need no second scan for the peak sign.
 - For prompt groups above eight rows, MMQ takes device pointers and row boundaries as launch arguments.
@@ -91,15 +93,32 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 - Check `iq_avx512_test`, `mistral5_colmajor_down_test`, `mistral5_native_prompt_group_test` and `mistral5_prefill_parity_test`.
   The prompt group test compares scattered and strided matrices at the W1, quantized activation and W2 boundaries.
 
-[CPU row benchmark](../evals/2026-12-25/mistral5-iq3s/run.py) and [samples](../evals/2026-12-25/mistral5-iq3s/results.txt):
+[CPU row benchmark](../evals/2026-12-25/mistral5-iq3s/rows.cpp) and [samples](../evals/2026-12-26/mistral5-projections/cpu.txt):
 144 first-layer experts, one Ryzen 9 7950X3D thread, synthetic activations, median microseconds per matrix.
-Outputs matched `ac81c6f8` bitwise for one to eight tokens. The timings exclude quantization, scheduling and GPU work.
+Outputs matched `39d17d74` bitwise for one to eight tokens. Timings exclude quantization, scheduling and GPU work.
+Single-token W1 and W2 improved. W2 took slightly longer at three and eight tokens.
 
-| Tokens per expert | IQ3_S W1 control / VBMI | IQ3_XXS W2 control / VBMI |
+| Tokens per expert | IQ3_S W1 | IQ3_XXS W2 |
 |---:|---:|---:|
-| 1 | 328.20 / 128.35 | 231.97 / 115.30 |
-| 3 | 389.69 / 193.02 | 276.81 / 168.57 |
-| 8 | 619.13 / 404.67 | 497.75 / 359.11 |
+| 1 | 128.25 → 119.28 | 115.32 → 104.46 |
+| 3 | 193.41 → 188.19 | 168.80 → 169.53 |
+| 8 | 413.88 → 411.82 | 359.17 → 361.77 |
+
+### Decode projections and routing
+
+[GPU samples](../evals/2026-12-26/mistral5-projections/gpu.txt) and [runner](../evals/2026-12-26/mistral5-projections/bench.py): RTX 4090 at 450 W, median microseconds per call versus `39d17d74`.
+The native projections rotate at least 96 MiB of real weights through separate buffers. The router and BF16 tests use warm buffers.
+All output bytes matched across eight starts. The router used no stack space instead of 128 bytes per thread.
+
+| Operation | One row | Three rows | Four rows |
+|---|---:|---:|---:|
+| Layer 4 GDP, IQ3_S | 30.16 → 28.00 | 30.87 → 28.66 | 32.60 → 31.45 |
+| Layer 27 GDP, mixed | 35.85 → 34.24 | 38.36 → 34.79 | 39.66 → 35.35 |
+| Layer 36 GDP, IQ4_XS | 35.60 → 33.66 | 36.47 → 33.69 | 36.98 → 33.64 |
+| Routed Q8_0 projection | 5.52 → 5.02 | 6.19 → 6.00 | 6.59 → 6.12 |
+| Draft Q8_0 projections | 19.25 → 18.38 | 20.01 → 18.84 | 20.60 → 18.90 |
+| Router top-10 | 4.87 → 4.47 | 4.94 → 4.51 | 4.93 → 4.52 |
+| BF16 decay and beta | 2.94 → 2.62 | 3.51 → 3.51 | 4.33 → 4.16 |
 
 ### Batched BF16 attention
 
@@ -170,19 +189,36 @@ All output bytes matched `537e527d`. These timings exclude host traffic and do n
 
 ### IQ3_S decode with one and four active slots
 
-[Setup and native records](../evals/2026-12-26/mistral5-rank/results.txt): RTX 4090 at 450 W, BF16 trunk, 7,200 fixed expert slots and 5,120 resident KV cells.
-Each KV type reproduced all token IDs from `6deae107`. Rates divide total generated tokens by total decode time across two runs.
+[Setup and native records](../evals/2026-12-26/mistral5-projections/results.txt): RTX 4090 at 450 W, BF16 trunk, 7,200 fixed expert slots and 5,120 resident KV cells.
+The comparison uses `--spec 3 --draft-window 3` and reverses the launch order for the second pair.
+Each KV type reproduced every token ID from `39d17d74`. Solo draft counts and expert hits matched. All requests stopped naturally.
+Rates divide total output tokens by total decode seconds across two starts per build.
 
-| KV | Solo, 35 input tokens | Solo, 6,543 input tokens | Four active slots, aggregate |
-|---|---:|---:|---:|
-| BF16 | 227.76 → 228.94 | 210.20 → 224.15 | 295.19 → 294.09 |
-| FP8 | 282.62 → 235.94 | 258.51 → 240.22 | 302.05 → 297.77 |
+| KV | Workload | Solo, tokens/s | Four active slots, aggregate tokens/s |
+|---|---|---:|---:|
+| BF16 | 35-token input | 280.58 → 277.24 | 358.69 → 362.81 |
+| BF16 | 16,393–16,665 tokens | 240.13 → 238.77 | 317.74 → 320.13 |
+| BF16 | Prose | 184.23 → 185.98 | Not measured |
+| FP8 | 35-token input | 284.25 → 285.33 | 360.14 → 354.35 |
+| FP8 | 16,393–16,665 tokens | 268.01 → 266.95 | 336.21 → 338.81 |
+| FP8 | Prose | 193.10 → 192.56 | Not measured |
 
-These rates are tokens per second on integer sequences. Solo requests accept nearly every draft.
-The four-slot test measures batches `a` and `b` from last admission to first completion.
-These short BF16 requests bypass selection. The FP8 score and top-k savings at longer contexts do not predict short chat throughput.
-FP8 solo decode slowed on both short runs. The longer FP8 result changed direction when the launch order reversed.
-The measurements do not establish the cause or compare KV quality.
+The [integer sequences](../evals/2026-12-26/mistral5-projections/workload.py) favor draft acceptance. The separate prose prompt asks for a cache explanation.
+Four seeded requests reused all but the last input token for each long prompt. The short prompts had no reuse.
+The four-slot interval counts 505 output tokens from the last admission to the first completion.
+Throughput changed by −1.6% to +1.1%. Short FP8 batches slowed in both orders.
+A concurrent CPU test overlapped the first FP8 candidate. The table uses `fixedFB` and the complete repeated pair `quietFA`.
+The records retain the original pair and its slower rates.
+
+With adaptive draft widths, the FP8 prose replies diverged after 118 tokens. The policy uses measured window times.
+Changing only the width on the control changed its reply after 81 tokens. FP8 attention uses different reduction partitions at different widths.
+The builds matched at both fixed widths: 204 tokens at two rows and 210 at three.
+These tests do not establish adaptive throughput, full-context performance or relative KV quality.
+
+[Isolated GDP latency](../evals/2026-12-26/mistral5-workers/gdp.txt) fell 33.5% for one row and 39.6% for four independent rows.
+FP32 outputs, Q8_1 blocks, live state and snapshots matched byte for byte.
+[CPU pool medians](../evals/2026-12-26/mistral5-workers/worker.txt) fell 4.0% to 23.5% across the six group counts. Some tails grew.
+At three groups, the median fell from 115.79 to 106.79 µs, but p95 rose 10.9% and p99 rose 14.6%.
 
 [Sampler results](../evals/2026-12-26/mistral5-iq3s/results.txt): four independent rows took 88.55 µs instead of 306.83 µs on the same GPU.
 
@@ -224,12 +260,11 @@ throughput in that pair. A single-slot pair with the same profile measured 69.8 
 median (hit 86.3% to 89.4%), within clock variance. Read paired order and hit share, not the
 absolute rates across runs.
 
-The exact GDP path fuses the six BF16 input projections into one launch for 1-8 rows and fuses the
-Q, K and V convolution windows into one launch with the same arithmetic and verification-slot
-layout as the separate calls. Batched decode windows pass one `GdpBatchSeg` descriptor per session:
-convolution, recurrence and gated RMSNorm each use one launch for all segments of a layer, and the
-descriptors travel by value in the kernel arguments. The fused and batched kernels are covered by
-bitwise parity tests.
+The exact GDP path batches six BF16 input projections for one to eight rows.
+Each layer uses one QKV convolution launch and one recurrence launch across the active sessions.
+The recurrence computes gated RMSNorm and optional Q8_1 blocks before the output projection.
+Each kernel receives `GdpBatchSeg` descriptors by value. They contain pointers to session state and verification slots.
+`mistral5_gdp_window_test` compares raw outputs, gated outputs, quantized bytes, live state and rollback snapshots with the per-token reference.
 
 For decode-size projections, BF16 rows at or above 1,024 output columns use a warp-per-row kernel
 with grouped pair loads when the input width is a multiple of 8; smaller output matrices keep the
@@ -374,6 +409,9 @@ Native IQ decode and verification group all routed entries into W1, clamped-ReLU
 The results match the per-entry `iq_mmvq` sequence bitwise.
 Trunk projections of up to eight rows use `native_mmvq` for Q8_0, Q4_K and IQ4_XS.
 One `iq_mmvq_batch` launch covers the four quantized GDP input matrices.
+For 3,072 inputs and one to four tokens, each block reads the Q8_1 input directly and computes one output row.
+Other batches stage up to 25 KiB of activations per eight warps. Larger inputs use four warps with direct reads.
+Each warp retains the same dot order and XOR reduction, including at matrix boundaries.
 Q8_1 activation quantization is fused into wide residual read/write, gated RMSNorm, RMSNorm rows/vectors
 and the clamped-ReLU² epilogue, using the same block arithmetic and warp reduction order as the separate
 quantizer. Producers invalidate old cache keys before writing and mark the fused Q8_1 result after writing, so
@@ -964,14 +1002,13 @@ settled.
   each token's reused activations remain cached. Sparse column-major decode W2 uses the same
   streaming loads for its selected code and scale bytes. BF16X GDP lossless corrections use
   the same streaming entry loads as the other BF16X projection paths.
-- The router copies its 32-entry exp2 table into shared memory once per block instead of reading
-  divergent constant-memory entries for every expert.
-- The single and batched GDP window kernels compute each head's decay exponent once per
-  timestep in the control thread instead of once per output state row, and compute the
-  query scale once per block. The gated RMSNorm window uses a two-dimensional grid so each
-  block reads its row and group directly. Their state and snapshot transpose loops unroll
-  four rows to overlap global loads and stores. Gated RMSNorm kernels omit per-thread group
-  bounds checks because their block size equals the group size.
+- The router stages its 32-entry exp2 table and pads each group of 16 keys to avoid shared-memory bank conflicts.
+  The selection warp keeps keys in registers. It reads only the winning scores and normalizes them in rank order.
+- Batched BF16 projections assign one warp per token to reduce the eight partial sums. Extra lanes supply zeroes.
+  This removes the shared-memory clear and one barrier. Up to four tokens use six unrolled input pairs per thread.
+- GDP windows compute one decay exponent per head and step, and one query scale per block.
+  The state and snapshot loops unroll all 64 rows. Each block retains eight rows of gated values in shared memory.
+  Two warp pairs normalize the outputs after the final state write.
 - Multi-token one-term grouped verify W1 launches use four warps per block so the activation
   tile is staged once per 64 output rows; single-token windows keep the one-warp path.
 - The grouped prompt expert kernel loads each weight fragment and scale word once per four K
@@ -1025,10 +1062,11 @@ These changes remove redundant work; no new end-to-end wall-time claim is record
 ## CPU expert assist
 
 On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 sizes its CPU pool with the shared `auto_pool_workers`
-layout. In native IQ packs, resident-RAM target experts that are not in the GPU cache can run on the same pool
-during decode and verify windows (`T <= 8`): the blob is read directly as single W1 + clamped ReLU² + W2 with
-256-row W1 scheduling and IQ row kernels using Q8_K activations. This differs from the GPU native path's Q8_1
-activation rounding by roughly `1e-3` relative; `--no-pool` disables both native and MXFP4 host experts.
+layout. Native IQ decode and verification can process GPU cache misses from resident RAM for `T <= 8`.
+The pool runs W1, clamped ReLU² and W2 with Q8_K activations. W1 tasks cover 256 rows by default.
+Device plans with at least eight CPU groups use 512-row W1 tasks.
+The GPU uses Q8_1, so activation rounding differs by roughly `1e-3` relative.
+`--no-pool` disables both native and MXFP4 host experts.
 The embedded MXFP4 MTP layer also uses the pool for its decode misses. Grouped-MoE MXFP4 experts
 excluded from VRAM residency (the ones that would stream through scratch) are computed from the mapped MXFP4
 blobs on the host while the GPU computes resident experts. The host copies `moe_latent_in_` once per
@@ -1146,18 +1184,20 @@ previous binary, and the kernel parity tests passed.
 
 ## Device-planned MoE tail and decode graphs
 
-Each target MoE layer uses a device-planned tail during decode and verification windows. The plan kernel reads the
-device residency table and the logical-to-physical slot pointer table, classifies the window's entries, groups
-resident entries by expert for the MXFP4 grouped kernels, and publishes CPU entries, token rows and input rows to a
-mapped per-layer mailbox. Resident entries run on the GPU. The service thread runs the CPU entries through the
-shared topology worker pool and expert source, writes their partials into mapped memory, and raises the layer ack;
-a device wait kernel holds combine until the ack lands. Heat, usage, hit/lookup and adaptive counters are updated
-from the same plan. Nonresident experts use the same expert source as the existing CPU assist path; with
-`--resident-experts` they stay in the RAM source and add no file reads.
+The plan kernel reads device residency and slot addresses, then groups resident entries by expert.
+It publishes CPU entries, token rows and input rows to a mapped mailbox for each layer.
+The GPU processes resident entries while the CPU pool writes partials to mapped memory.
+The combine kernel waits for the service thread to acknowledge completion.
+Heat, usage and hit counters use the same plan.
 
-Prefill, batched multi-session windows and hosts without a usable CPU pool keep the existing host-planned path with
-the shared PCIe stage rates and `fetch_blobs`. Solo MTP drafter steps use the same device tail for their expert
-layer. `--no-capture` disables the GDP, decode-window and MTP chain graphs.
+Both single-session and multi-session decode can use the device plan with a full cache and supported expert formats.
+The CPU pool closes each job after completing its tasks. It waits only for workers that joined that job.
+Native decode splits W2 into 64-row tasks. Solo MTP can also use the device plan for its MXFP4 expert layer.
+
+Prefill and incomplete residency use host planning. A single transfer carries token rows and the original combine order.
+Only indexed MXFP4 W2 also needs an entry map. CPU groups occupy a contiguous suffix, independent of worker scheduling.
+One transfer returns all CPU partials before the ordered combine.
+`--no-capture` disables the GDP, decode-window and MTP chain graphs.
 
 Target decode and verify windows capture the full forward sequence in a CUDA graph when the FP8 streamed sparse path
 is active and the context has reached `kSparseTopK` (2048); at that point causal widths are fixed and the moving

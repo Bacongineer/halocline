@@ -594,12 +594,9 @@ struct BF16BatchArgs {
     int n;
     int total_rows;
 };
-constexpr int kBF16BatchWidth = kBF16BatchMax;
 
-// NC is the call's active row count; Exact skips the guard columns of the generic width-8 fallback.
-template <int NC, bool Exact>
-__global__ void __launch_bounds__(256) bf16_batch_mmvf_kernel(BF16BatchArgs a, int n_in, int n_tok,
-                                                              const float* __restrict__ x) {
+template <int NC>
+__global__ void __launch_bounds__(256) bf16_batch_mmvf_kernel(BF16BatchArgs a, int n_in, const float* __restrict__ x) {
     const int global_row = (int) blockIdx.x;
     if (global_row >= a.total_rows) return;
     int m = 0;
@@ -608,42 +605,32 @@ __global__ void __launch_bounds__(256) bf16_batch_mmvf_kernel(BF16BatchArgs a, i
     const int t = (int) threadIdx.x;
     const uint16_t* wrow = a.w[m] + (size_t) row * (size_t) n_in;
     const uint32_t* weights2 = reinterpret_cast<const uint32_t*>(wrow);
-    __shared__ float partials[NC][32];
-    if (t < 32)
-#pragma unroll
-        for (int k = 0; k < NC; ++k) partials[k][t] = 0.0f;
-    __syncthreads();
-    float acc[NC];
-#pragma unroll
-    for (int k = 0; k < NC; ++k) acc[k] = 0.0f;
+    __shared__ float partials[NC][8];
+    const int warp = t >> 5, lane = t & 31;
+    float acc[NC] = {};
+#pragma unroll (NC <= 4 ? 6 : 1)
     for (int pair = t; pair < n_in / 2; pair += 256) {
         const uint32_t weight = __ldcs(weights2 + pair);
         const float w0 = f32_from_bf16((uint16_t) weight), w1 = f32_from_bf16((uint16_t) (weight >> 16));
 #pragma unroll
         for (int k = 0; k < NC; ++k) {
-            if (Exact || k < n_tok) {
-                const float2 input = reinterpret_cast<const float2*>(x + (size_t) k * n_in)[pair];
-                acc[k] = __fmaf_rn(w0, input.x, acc[k]);
-                acc[k] = __fmaf_rn(w1, input.y, acc[k]);
-            }
+            const float2 input = reinterpret_cast<const float2*>(x + (size_t) k * n_in)[pair];
+            acc[k] = __fmaf_rn(w0, input.x, acc[k]);
+            acc[k] = __fmaf_rn(w1, input.y, acc[k]);
         }
     }
 #pragma unroll
-    for (int k = 0; k < NC; ++k)
-        if (Exact || k < n_tok) acc[k] = mmvf_warp_sum(acc[k]);
-    if ((t & 31) == 0)
+    for (int k = 0; k < NC; ++k) acc[k] = mmvf_warp_sum(acc[k]);
+    if (lane == 0) {
 #pragma unroll
-        for (int k = 0; k < NC; ++k)
-            if (Exact || k < n_tok) partials[k][t / 32] = acc[k];
+        for (int k = 0; k < NC; ++k) partials[k][warp] = acc[k];
+    }
     __syncthreads();
-    if (t < 32)
-#pragma unroll
-        for (int k = 0; k < NC; ++k)
-            if (Exact || k < n_tok) acc[k] = mmvf_warp_sum(partials[k][t]);
-    if (t == 0)
-#pragma unroll
-        for (int k = 0; k < NC; ++k)
-            if (Exact || k < n_tok) a.y[m][(size_t) k * (size_t) a.n_out[m] + row] = acc[k];
+    // One warp per token keeps the zero-padded reduction tree without a shared-memory clear.
+    if (warp < NC) {
+        const float result = mmvf_warp_sum(lane < 8 ? partials[warp][lane] : 0.f);
+        if (lane == 0) a.y[m][(size_t) warp * a.n_out[m] + row] = result;
+    }
 }
 }  // namespace
 
@@ -669,7 +656,7 @@ bool bf16_proj_batch(const float* x, int n_in, int n_tok, const BF16BatchDesc* m
     const dim3 grid((unsigned) total);
     const cudaStream_t st = (cudaStream_t) stream;
     switch (n_tok) {
-#define BF16_BATCH_CASE(N) case N: bf16_batch_mmvf_kernel<N, true><<<grid, 256, 0, st>>>(a, n_in, n_tok, x); break;
+#define BF16_BATCH_CASE(N) case N: bf16_batch_mmvf_kernel<N><<<grid, 256, 0, st>>>(a, n_in, x); break;
         BF16_BATCH_CASE(1)
         BF16_BATCH_CASE(2)
         BF16_BATCH_CASE(3)
@@ -679,7 +666,6 @@ bool bf16_proj_batch(const float* x, int n_in, int n_tok, const BF16BatchDesc* m
         BF16_BATCH_CASE(7)
         BF16_BATCH_CASE(8)
 #undef BF16_BATCH_CASE
-        default: bf16_batch_mmvf_kernel<kBF16BatchWidth, false><<<grid, 256, 0, st>>>(a, n_in, n_tok, x); break;
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {

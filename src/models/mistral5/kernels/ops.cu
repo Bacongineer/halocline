@@ -2054,12 +2054,12 @@ bool gdp_prefill_normalized_bf16(const uint16_t* q, const uint16_t* k, const flo
 
 // Each of the first 64 threads keeps one state row across the sequence. The padded tile
 // transposes state at the global memory boundary, including the intermediate verify snapshots.
-__global__ void gdp_window_kernel(const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
-                                  const float* __restrict__ decay_logits, const float* __restrict__ beta_logits,
-                                  const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias, int heads,
-                                  int kdim, float* __restrict__ state, float* __restrict__ gdp_slot,
-                                  size_t slot_stride, int layer_base, int T, size_t q_stride, size_t k_stride,
-                                  size_t v_stride, float* __restrict__ out, size_t out_stride) {
+__device__ __forceinline__ void gdp_window(
+    const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
+    const float* __restrict__ decay_logits, const float* __restrict__ beta_logits,
+    const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias, int heads,
+    int kdim, float* __restrict__ state, float* __restrict__ gdp_slot, size_t slot_stride, int layer_base,
+    int T, size_t q_stride, size_t k_stride, size_t v_stride, GdpOutput out, size_t out_stride) {
     constexpr int vdim = 64, house = 3;
     const int h = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
@@ -2070,9 +2070,11 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
     __shared__ float qscale;
     __shared__ float betash[3];
     __shared__ float tile[128][65];
+    __shared__ float squares[8][2];
+    __shared__ float activated[8][64];
     const int warp = tid >> 5, lane = tid & 31;
     float values[128];
-#pragma unroll 4
+#pragma unroll
     for (int i = 0; i < 64; ++i) tile[tid][i] = state[((size_t) h * 64 + i) * 128 + tid];
     if (tid == 0) qscale = rsqrtf((float) kdim);
     __syncthreads();
@@ -2111,8 +2113,10 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
 #pragma unroll
         for (int j = 0; j < 3; ++j) kn[j][tid] = kv[j] * red[j + 1][0];
         __syncthreads();
+        const size_t index = (size_t) t * out_stride + h * vdim + tid;
         if (tid < vdim) {
             const int vi = tid;
+            const float z = out.gate[index];
             const float decay = gsh;
             // Fold each state update into the next dot product without changing its summation order.
             float o = 0.f;
@@ -2133,7 +2137,11 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
                     o += values[d] * next[d];
                 }
             }
-            out[(size_t) t * out_stride + (size_t) h * vdim + vi] = o;
+            if (out.raw) out.raw[index] = o;
+            const float gated = o * (z / (1.f + __expf(-z)));
+            const float sq = warp_sum(gated * gated);
+            if (!lane) squares[t][warp] = sq;
+            activated[t][tid] = gated;
         }
         if (tid < 64 && (gdp_slot || t == T - 1)) {
 #pragma unroll
@@ -2142,23 +2150,40 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
         __syncthreads();
         if (gdp_slot != nullptr && t < T - 1) {
             float* base = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + (size_t) h * vdim * kdim;
-#pragma unroll 4
+#pragma unroll
             for (int k = 0; k < vdim; ++k) {
                 base[(size_t) k * kdim + tid] = tile[tid][k];
             }
         }
     }
 
-#pragma unroll 4
+#pragma unroll
     for (int k = 0; k < vdim; ++k) {
         state[((size_t) h * vdim + k) * kdim + tid] = tile[tid][k];
     }
+    // Both warp pairs normalize in parallel after the recurrence releases its state registers.
+    for (int t = tid / vdim; t < T; t += 2) {
+        const int vi = tid % vdim;
+        const size_t index = (size_t) t * out_stride + h * vdim + vi;
+        const float inv = rsqrtf((squares[t][0] + squares[t][1]) / vdim + out.eps);
+        const float y = activated[t][vi] * inv * bf_to_f(out.norm[h * vdim + vi]);
+        out.gated[index] = y;
+        if (out.q8) q8_store_lane(y, static_cast<Q81Block*>(out.q8) + index / 32, lane);
+    }
+}
+
+__global__ void gdp_window_kernel(const float* q, const float* k, const float* v, const float* decay, const float* beta,
+                                  const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, float* state,
+                                  float* slots, size_t slot_stride, int layer_base, int T, size_t qs, size_t ks,
+                                  size_t vs, GdpOutput out, size_t stride) {
+    gdp_window(q, k, v, decay, beta, a_log, dt_bias, heads, kdim, state, slots, slot_stride, layer_base, T,
+               qs, ks, vs, out, stride);
 }
 
 void gdp_recurrence_window(const float* q, const float* k, const float* v, const float* decay_logits,
                            const float* beta_logits, const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim,
                            int vdim, int house, int T, int gdp_index, size_t q_stride, size_t k_stride, size_t v_stride,
-                           float* state, float* gdp_slot, size_t slot_stride, float* out, size_t out_stride, void* stream) {
+                           float* state, float* gdp_slot, size_t slot_stride, GdpOutput out, size_t out_stride, void* stream) {
     if (T < 1 || (slot_stride && T > 8)) {
         halo::log::error("halo mistral5", "gdp_window: bad rows T=%d", T);
         std::abort();
@@ -2175,123 +2200,43 @@ void gdp_recurrence_window(const float* q, const float* k, const float* v, const
         halo::log::error("halo mistral5", "gdp_window: bad layer %d", gdp_index);
         std::abort();
     }
-    gdp_window_kernel<<<heads, 128, 0, (cudaStream_t) stream>>>(
-        q, k, v, decay_logits, beta_logits, a_log, dt_bias, heads, kdim, state, gdp_slot, slot_stride,
-        (size_t) gdp_index * 24 * 64 * 128, T, q_stride, k_stride, v_stride, out, out_stride);
-    check("gdp_recurrence_window");
+    for (int first = 0; first < T; first += 8) {
+        const size_t off = (size_t) first * out_stride;
+        const GdpOutput slice{out.gate + off, out.norm, out.eps, out.gated + off,
+                              out.q8 ? static_cast<Q81Block*>(out.q8) + off / 32 : nullptr,
+                              out.raw ? out.raw + off : nullptr};
+        gdp_window_kernel<<<heads, 128, 0, (cudaStream_t) stream>>>(
+            q + first * q_stride, k + first * k_stride, v + first * v_stride, decay_logits + first * heads,
+            beta_logits + first * heads * house, a_log, dt_bias, heads, kdim, state, gdp_slot, slot_stride,
+            gdp_index * 24 * 64 * 128, std::min(T - first, 8), q_stride, k_stride, v_stride, slice, out_stride);
+        check("gdp_recurrence_window");
+    }
 }
 
 __global__ void gdp_window_batch_kernel(const __grid_constant__ GdpBatch batch,
                                         const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias,
-                                        int kdim, size_t layer_base) {
-    if (blockIdx.y >= (unsigned) batch.nseg) return;
-    const int h = (int) blockIdx.x, tid = (int) threadIdx.x;
+                                        int kdim, int layer_base, const uint16_t* norm, float eps) {
     const GdpBatchSeg& s = batch.seg[blockIdx.y];
-    const float* q = s.qconv;
-    const float* k = s.kconv;
-    const float* v = s.vconv;
-    const float* decay_logits = s.decay;
-    const float* beta_logits = s.beta;
-    float* state = s.state;
-    float* gdp_slot = s.gdp_slot;
-    const size_t slot_stride = s.gdp_slot_stride;
-    float* out = s.raw;
-    const int T = s.rows;
-    constexpr int vdim = 64, house = 3;
-    constexpr size_t q_stride = 3072, k_stride = 9216, v_stride = 4608, out_stride = 1536;
-    __shared__ float qn[128];
-    __shared__ float kn[3][128];
-    __shared__ float red[4][4];
-    __shared__ float gsh;
-    __shared__ float qscale;
-    __shared__ float betash[3];
-    __shared__ float tile[128][65];
-    const int warp = tid >> 5, lane = tid & 31;
-    float values[128];
-#pragma unroll 4
-    for (int i = 0; i < 64; ++i) tile[tid][i] = state[((size_t) h * 64 + i) * 128 + tid];
-    if (tid == 0) qscale = rsqrtf((float) kdim);
-    __syncthreads();
-    if (tid < 64) {
-#pragma unroll
-        for (int d = 0; d < 128; ++d) values[d] = tile[d][tid];
-    }
-    for (int t = 0; t < T; ++t) {
-        const float qv = q[(size_t) t * q_stride + (size_t) h * 128 + tid];
-        float kv[3];
-        const float qsq = warp_sum(qv * qv);
-        if (lane == 0) red[0][warp] = qsq;
-#pragma unroll
-        for (int j = 0; j < 3; ++j) {
-            kv[j] = k[(size_t) t * k_stride + (size_t) (h * 3 + j) * 128 + tid];
-            const float sq = warp_sum(kv[j] * kv[j]);
-            if (lane == 0) red[j + 1][warp] = sq;
-        }
-        __syncthreads();
-        if (tid < 4) {
-            float sum = 0.f;
-            for (int w = 0; w < 4; ++w) sum += red[tid][w];
-            red[tid][0] = rsqrtf(sum + 1e-6f);
-        }
-        if (tid == 0) {
-            const float dl = decay_logits[(size_t) t * 24 + h] + bf_to_f(dt_bias[h]);
-            const float sp = dl > 20.f ? dl : log1pf(__expf(dl));
-            gsh = __expf(-__expf(bf_to_f(a_log[h])) * sp);
-            for (int j = 0; j < house; ++j)
-                betash[j] = silence_sigmoid(beta_logits[(size_t) t * 24 * house + (size_t) h * house + j]);
-        }
-        __syncthreads();
-        qn[tid] = qv * (red[0][0] * qscale);
-#pragma unroll
-        for (int j = 0; j < 3; ++j) kn[j][tid] = kv[j] * red[j + 1][0];
-        __syncthreads();
-        if (tid < vdim) {
-            const int vi = tid;
-            const float decay = gsh;
-            float o = 0.f;
-#pragma unroll
-            for (int d = 0; d < 128; ++d) {
-                values[d] *= decay;
-                o += values[d] * kn[0][d];
-            }
-#pragma unroll 1
-            for (int j = 0; j < 3; ++j) {
-                const float vj = v[(size_t) t * v_stride + (size_t) (h * house + j) * vdim + vi];
-                const float delta = betash[j] * (vj - o);
-                const float* next = j == 2 ? qn : kn[j + 1];
-                o = 0.f;
-#pragma unroll
-                for (int d = 0; d < 128; ++d) {
-                    values[d] += delta * kn[j][d];
-                    o += values[d] * next[d];
-                }
-            }
-            out[(size_t) t * out_stride + (size_t) h * vdim + vi] = o;
-        }
-        if (tid < 64 && (gdp_slot || t == T - 1)) {
-#pragma unroll
-            for (int d = 0; d < 128; ++d) tile[d][tid] = values[d];
-        }
-        __syncthreads();
-        if (gdp_slot != nullptr && t < T - 1) {
-            float* base = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + (size_t) h * vdim * kdim;
-#pragma unroll 4
-            for (int k = 0; k < vdim; ++k) base[(size_t) k * kdim + tid] = tile[tid][k];
-        }
-    }
-#pragma unroll 4
-    for (int k = 0; k < vdim; ++k) state[((size_t) h * vdim + k) * kdim + tid] = tile[tid][k];
+    gdp_window(s.qconv, s.kconv, s.vconv, s.decay, s.beta, a_log, dt_bias, 24, kdim, s.state, s.gdp_slot,
+               s.gdp_slot_stride, layer_base, s.rows, 3072, 9216, 4608,
+               {s.gate, norm, eps, s.gated, s.gated_q8, s.raw}, 1536);
 }
 
 void gdp_recurrence_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* a_log, const uint16_t* dt_bias,
-                          int gdp_index, void* stream) {
+                          int gdp_index, const uint16_t* norm, float eps, void* stream) {
     if (nseg < 1 || nseg > 8 || gdp_index < 0) {
         halo::log::error("halo mistral5", "gdp_window_batch: bad batch n=%d layer=%d", nseg, gdp_index);
         std::abort();
     }
+    for (int i = 0; i < nseg; ++i) {
+        if (segs[i].rows < 1 || segs[i].rows > 8) {
+            halo::log::error("halo mistral5", "gdp_window_batch: bad rows T=%d", segs[i].rows);
+            std::abort();
+        }
+    }
     const GdpBatch batch = make_gdp_batch(segs, nseg);
     gdp_window_batch_kernel<<<dim3(24, (unsigned) nseg), 128, 0, (cudaStream_t) stream>>>(
-        batch, a_log, dt_bias, 128, (size_t) gdp_index * 24 * 64 * 128);
+        batch, a_log, dt_bias, 128, gdp_index * 24 * 64 * 128, norm, eps);
     check("gdp_recurrence_batch");
 }
 
@@ -2343,47 +2288,6 @@ void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16
     rmsnorm_gated_window_kernel<<<dim3((unsigned) groups, (unsigned) T), group_size, 0, (cudaStream_t) stream>>>(
         x, gate, weight, group_size, eps, out, row_stride, out_stride, static_cast<Q81Block*>(q8_out));
     check("rmsnorm_gated_groups_window");
-}
-
-__global__ void rmsnorm_gated_batch_kernel(const __grid_constant__ GdpBatch batch,
-                                           const uint16_t* __restrict__ w, int groups, int gs, float eps,
-                                           size_t row_stride, size_t out_stride) {
-    if (blockIdx.z >= (unsigned) batch.nseg) return;
-    const GdpBatchSeg& s = batch.seg[blockIdx.z];
-    const int t = (int) blockIdx.y, g = (int) blockIdx.x;
-    if (t >= s.rows) return;
-    const int th = (int) threadIdx.x;
-    __shared__ float red[8];
-    const int nt = (int) blockDim.x;
-    const int warp = th >> 5, lane = th & 31;
-    const size_t base = (size_t) t * row_stride + (size_t) g * gs;
-    const size_t i = base + th;
-    const float z = s.gate[i];
-    const float xv = s.raw[i] * (z / (1.0f + __expf(-z)));
-    float sq = warp_sum(xv * xv);
-    if (lane == 0) red[warp] = sq;
-    __syncthreads();
-    if (th == 0) {
-        float sum = 0.f;
-        for (int i = 0; i < nt / 32; ++i) sum += red[i];
-        red[0] = rsqrtf(sum / (float) gs + eps);
-    }
-    __syncthreads();
-    s.gated[(size_t) t * out_stride + (size_t) g * gs + th] =
-        xv * red[0] * bf_to_f(w[(size_t) g * gs + th]);
-}
-
-void rmsnorm_gated_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* weight, int groups, int group_size,
-                         float eps, size_t row_stride, size_t out_stride, int max_rows, void* stream) {
-    if (nseg < 1 || nseg > 8 || groups <= 0 || group_size <= 0 || max_rows < 1) {
-        halo::log::error("halo mistral5", "rmsnorm_gated_batch: bad geometry");
-        std::abort();
-    }
-    const GdpBatch batch = make_gdp_batch(segs, nseg);
-    rmsnorm_gated_batch_kernel<<<dim3((unsigned) groups, (unsigned) max_rows, (unsigned) nseg), (unsigned) group_size,
-                                 0, (cudaStream_t) stream>>>(batch, weight, groups, group_size, eps, row_stride,
-                                                            out_stride);
-    check("rmsnorm_gated_batch");
 }
 
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream,

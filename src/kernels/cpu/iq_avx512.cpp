@@ -8,8 +8,8 @@
 // (29), for limited-SwiGLU layers, whose output stays ggml's.  They too decode a block once for up to four tokens.
 // Multi-token formats: IQ2_XXS (16), IQ2_XS (17), IQ3_XXS (18), IQ3_S (21), IQ2_S (22).
 //
-// The sign masks of IQ2_XXS, IQ2_XS and IQ3_XXS are built from their 7-bit indices with BMI2 (pdep, and pext for
-// IQ2_XS) and a byte parity rather than eight table loads. The IQ3 formats decode all 64 grid indices with VBMI.
+// IQ2_XXS and IQ2_XS build sign masks with BMI2 and byte parity. IQ3_XXS unpacks 32 sign indices at once.
+// Both IQ3 formats decode all 64 grid indices with VBMI.
 #include "halo/kernels/cpu/iq_avx512.hpp"
 
 #define GGML_COMMON_DECL_CPP
@@ -168,23 +168,33 @@ struct Iq3Block {
 template <> struct Fmt<18> : Iq3Block {   // IQ3_XXS: d, qs[64] grid bytes, 8 x u32 (4 x 7-bit sign index + 4-bit scale)
     static constexpr int bytes = 98;
     static constexpr float K = 0.25f;
+    __m256i signs, scales;
     void load(const uint8_t* b) {
+        const __m256i aux = _mm256_loadu_si256((const __m256i*) (b + 66));
+        scales = _mm256_or_si256(_mm256_set1_epi32(1), _mm256_slli_epi32(_mm256_srli_epi32(aux, 28), 1));
+        // Each word starts four sign indices at bits 0, 7, 14 and 21. The permute ignores bit 7.
+        const __m256i shift = _mm256_set1_epi64x(0x352e2720150e0700LL);
+        const __m512i k = _mm512_castsi256_si512(_mm256_multishift_epi64_epi8(shift, aux));
+        signs = _mm512_castsi512_si256(_mm512_permutex2var_epi8(_mm512_loadu_si512(ksigns_iq2xs), k,
+                                                               _mm512_loadu_si512(ksigns_iq2xs + 64)));
         const __m512i idx = transpose(_mm512_loadu_si512(b + 2));
         interleave(iq3xxs_table.lookup(0, idx, 0), iq3xxs_table.lookup(1, idx, 0),
                    iq3xxs_table.lookup(2, idx, 0), iq3xxs_table.lookup(3, idx, 0));
     }
-    void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) const {
+    void decode(const uint8_t*, int j, __m512i& g, __mmask64& m, __m512i& sc) const {
         g = grid[j];
-        const uint64_t aux = u64(b + 66 + 8 * j);
-        m = _cvtu64_mask64(ksigns8(_pext_u64(aux, 0x0fffffff0fffffffull)));
-        sc = scales2(2 * (int) ((aux >> 28) & 15) + 1, 2 * (int) (aux >> 60) + 1);
+        m = _cvtu64_mask64(u64((const uint8_t*) &signs + 8 * j));
+        const __m512i idx = _mm512_mask_set1_epi16(_mm512_set1_epi16(4 * j), 0xffff0000u, 4 * j + 2);
+        sc = _mm512_permutexvar_epi16(idx, _mm512_castsi256_si512(scales));
     }
 };
 
 template <> struct Fmt<21> : Iq3Block {   // IQ3_S: d, qs[64], qh[8], signs[32], scales[4]
     static constexpr int bytes = 110;
     static constexpr float K = 1.0f;
+    __m128i scales;
     void load(const uint8_t* b) {
+        scales = _mm_cvtsi64_si128(_pdep_u64(u32(b + 106), 0x1e1e1e1e1e1e1e1eull) | 0x0101010101010101ull);
         const __m512i idx = _mm512_loadu_si512(b + 2);
         const __mmask64 high = _cvtu64_mask64(u64(b + 66));
         auto pair = [&](int p) {
@@ -197,9 +207,8 @@ template <> struct Fmt<21> : Iq3Block {   // IQ3_S: d, qs[64], qh[8], signs[32],
     void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) const {
         g = grid[j];
         m = _cvtu64_mask64(u64(b + 74 + 8 * j));
-        const uint8_t s = b[106 + j];
-        const int sa = 2 * (s & 15) + 1, sb = 2 * (s >> 4) + 1;
-        sc = scales2(sa, sb);
+        const __m512i idx = _mm512_mask_set1_epi16(_mm512_set1_epi16(2 * j), 0xffff0000u, 2 * j + 1);
+        sc = _mm512_permutexvar_epi16(idx, _mm512_castsi256_si512(_mm256_cvtepu8_epi16(scales)));
     }
 };
 

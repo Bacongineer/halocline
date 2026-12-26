@@ -1314,6 +1314,9 @@ struct CpuExpertPool::Impl {
     static constexpr int64_t kSpinMarginNs = 10000;
     static constexpr int64_t kInitialSpinNs = 100000;
     static constexpr int kDoneSpinPauses = 1024;
+    // The low seven bits count workers using the current job. A closed job rejects late arrivals.
+    static constexpr uint64_t kClosed = 128;
+    static constexpr uint64_t kGeneration = 256;
     struct alignas(64) GroupState {
         std::atomic<int> w1_done{0};
         int w1_total = 0;
@@ -1337,13 +1340,11 @@ struct CpuExpertPool::Impl {
     bool native_mode = false;
     CpuNativeFmt native_fmt;
     int max_group = 0;
-    int batch_active = 0;
     int64_t last_wait_ns = 0;
     alignas(64) std::atomic<uint64_t> epoch{0};
     alignas(64) std::atomic<int> next1{0};
     alignas(64) std::atomic<int> groups_left{0};
-    alignas(64) std::atomic<uint32_t> done_count{0};
-    alignas(64) std::atomic<int> sleepers{0};
+    alignas(64) std::atomic<uint64_t> admission{kClosed};
     // Spin window for the next batch, adapted from the measured inter-batch gap.
     alignas(64) std::atomic<int64_t> spin_ns{kInitialSpinNs};
     // Bit g is set when group g can run w2 (w1 complete or absent) and cleared when its last w2 task is claimed.
@@ -1422,10 +1423,7 @@ struct CpuExpertPool::Impl {
                 GroupState& gs = groups[g];
                 const uint64_t bit = 1ull << (g & 63);
                 const int j = gs.next2.fetch_add(1, std::memory_order_relaxed);
-                if (j >= gs.w2_count) {
-                    ready_bits[g >> 6].fetch_and(~bit, std::memory_order_relaxed);
-                    continue;
-                }
+                if (j >= gs.w2_count) continue;
                 if (j + 1 == gs.w2_count)
                     ready_bits[g >> 6].fetch_and(~bit, std::memory_order_relaxed);
                 cursor = g;
@@ -1459,47 +1457,38 @@ struct CpuExpertPool::Impl {
             if ((spin & 255) == 0 && now_ns() >= deadline) break;
             _mm_pause();
         }
-        sleepers.fetch_add(1, std::memory_order_relaxed);
-        for (;;) {
-            if (stop.load(std::memory_order_acquire)) {
-                sleepers.fetch_sub(1, std::memory_order_relaxed);
-                return false;
-            }
-            const uint64_t e = epoch.load(std::memory_order_acquire);
-            if (e != seen) {
-                seen = e;
-                sleepers.fetch_sub(1, std::memory_order_relaxed);
-                return true;
-            }
-            epoch.wait(e, std::memory_order_acquire);
-        }
+        epoch.wait(seen, std::memory_order_acquire);
+        seen = epoch.load(std::memory_order_acquire);
+        return !stop.load(std::memory_order_acquire);
     }
 
-    void finish_epoch() {
-        const uint32_t d = done_count.fetch_add(1, std::memory_order_acq_rel) + 1;
-        if (d == (uint32_t) workers) done_count.notify_all();
-    }
-
-    void wait_done(int target) {
-        if (target <= 0) return;
-        const uint32_t n = (uint32_t) target;
-        uint32_t d = done_count.load(std::memory_order_acquire);
-        if (d >= n) return;
+    void finish() {
+        run_tasks(main_scratch, 0);
+        // Close admission before releasing the caller's buffers. A worker can miss entire epochs.
+        admission.fetch_or(kClosed, std::memory_order_acq_rel);
         for (int spin = 0; spin < kDoneSpinPauses; ++spin) {
-            d = done_count.load(std::memory_order_acquire);
-            if (d >= n) return;
+            if (!(admission.load(std::memory_order_acquire) & (kClosed - 1))) break;
             _mm_pause();
         }
-        while ((d = done_count.load(std::memory_order_acquire)) < n)
-            done_count.wait(d, std::memory_order_acquire);
+        uint64_t state;
+        while ((state = admission.load(std::memory_order_acquire)) & (kClosed - 1))
+            admission.wait(state, std::memory_order_acquire);
+        running.store(false, std::memory_order_release);
+        last_wait_ns = now_ns();
     }
 
     void worker(int id) {
         uint64_t seen = 0;
-        for (;;) {
-            if (!wait_epoch(seen)) return;
-            if (id < batch_active) run_tasks(scratch[(size_t) id], id);
-            finish_epoch();
+        while (wait_epoch(seen)) {
+            if (id >= active.load(std::memory_order_relaxed)) continue;
+            uint64_t state = admission.load(std::memory_order_relaxed);
+            while ((state & ~(kClosed - 1)) == seen) {
+                if (!admission.compare_exchange_weak(state, state + 1, std::memory_order_acquire)) continue;
+                run_tasks(scratch[(size_t) id], id);
+                const uint64_t prev = admission.fetch_sub(1, std::memory_order_release);
+                if (prev == seen + kClosed + 1) admission.notify_one();
+                break;
+            }
         }
     }
 
@@ -1551,11 +1540,11 @@ struct CpuExpertPool::Impl {
         }
         groups_left.store(active_groups, std::memory_order_relaxed);
         next1.store(0, std::memory_order_relaxed);
-        done_count.store(0, std::memory_order_relaxed);
-        batch_active = active.load(std::memory_order_relaxed);
         running.store(true, std::memory_order_relaxed);
-        epoch.fetch_add(1, std::memory_order_release);
-        if (sleepers.load(std::memory_order_acquire) > 0) epoch.notify_all();
+        const uint64_t next = epoch.load(std::memory_order_relaxed) + kGeneration;
+        admission.store(next, std::memory_order_release);
+        epoch.store(next, std::memory_order_release);
+        epoch.notify_all();
     }
 };
 
@@ -1608,12 +1597,7 @@ void CpuExpertPool::set_active_workers(int workers) {
     if (!impl_ || !impl_->usable) return;
     Impl& im = *impl_;
     const int value = std::max(1, std::min(workers, im.workers));
-    if (!im.running.load(std::memory_order_acquire)) {
-        im.active.store(value, std::memory_order_release);
-        return;
-    }
-    im.wait_done(im.workers);
-    im.running.store(false, std::memory_order_release);
+    wait();
     im.active.store(value, std::memory_order_release);
 }
 
@@ -1704,10 +1688,7 @@ void CpuExpertPool::wait() {
     if (!impl_->usable) return;
     Impl& im = *impl_;
     if (!im.running.load(std::memory_order_acquire)) return;
-    im.run_tasks(im.main_scratch, 0);
-    im.wait_done(im.workers);
-    im.running.store(false, std::memory_order_release);
-    im.last_wait_ns = Impl::now_ns();
+    im.finish();
 }
 
 }  // namespace halo::models::mistral5

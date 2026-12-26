@@ -213,6 +213,29 @@ int main() {
         }
         check(ok && covered == 6, "staged PCIe experts do not consume the remaining scratch capacity");
     }
+    for (bool pipeline : {false, true}) {
+        const int32_t ids[] = {0, 1, 2, 3, 4, 1, 2, 5, 0, 5};
+        const uint8_t cached[] = {1, 0, 0, 1, 0, 0};
+        const uint8_t cpu[] = {0, 1, 0, 0, 1, 0};
+        const uint64_t heat[] = {1, 10, 4, 3, 1, 2};
+        auto plan = build_expert_group_plan(ids, 2, 5, 6);
+        const auto s = schedule_experts(plan, cached, cached, heat, 6, pipeline, cpu);
+        int gpu = 0;
+        for (const auto& ch : s.chunks) {
+            check(ch.start == gpu && ch.count > 0, "GPU ranges have no gaps or empty launches");
+            gpu += ch.count;
+        }
+        check(gpu == 7, "CPU suffix leaves seven GPU entries");
+        for (int i = 0; i < plan.entries; ++i) {
+            const auto& use = plan.uses[i];
+            check(cpu[use.expert] == (i >= gpu), "CPU partials form a single contiguous suffix");
+            check(ids[use.row * 5 + use.sel] == use.expert, "reordered group retains its selection index");
+        }
+        const uint8_t all_misses[] = {0, 1, 1, 0, 1, 1};
+        auto only = build_expert_group_plan(ids, 2, 5, 6);
+        const auto ready = schedule_experts(only, cached, cached, heat, 6, pipeline, all_misses);
+        check(ready.chunks.size() == 1 && ready.chunks.front().count == 3, "no empty chunk after ready hits");
+    }
     // combine order: top-k order, fused multiply-add
     {
         const int rows = 3, topk = 10, latent = 5;

@@ -73,6 +73,7 @@ struct GdpBatchSeg {
     size_t conv_slot_stride;
     const float *gate, *decay, *beta;
     float *raw, *gated;
+    void* gated_q8;
     float *state;
     float *gdp_slot;
     size_t gdp_slot_stride;
@@ -85,9 +86,7 @@ struct GdpBatch {
 void conv4_silu_qkv_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* qw, const uint16_t* kw,
                           const uint16_t* vw, int gdp_index, void* stream);
 void gdp_recurrence_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* a_log, const uint16_t* dt_bias,
-                          int gdp_index, void* stream);
-void rmsnorm_gated_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* weight, int groups, int group_size,
-                         float eps, size_t row_stride, size_t out_stride, int max_rows, void* stream);
+                          int gdp_index, const uint16_t* norm, float eps, void* stream);
 // Covers 256-channel blocks (two 128-wide normalization groups) and writes normalized values.
 void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, int T,
                             bool scale_q, void* stream);
@@ -123,14 +122,22 @@ bool gdp_scan_tc_bf16(const uint16_t* q, const uint16_t* k, const float* v, cons
 // GDP recurrence: 24 heads, kdim 128, vdim 64, 3 householder updates.
 // q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
 // beta_logits: [heads][house], a_log/dt_bias: [heads] BF16, state: [heads][vdim][kdim] float.
-// T rows (at most 4 with slots). Each head retains its state across rows. q, k and v carry their rows at the
+// T rows (at most 8 with slots). Each head retains its state across rows. q, k and v carry their rows at the
 // given strides (the model passes 3072, 9216 and 4608), decay_logits T x heads and beta_logits T x heads x house.
 // After row t (t < T-1) the post-row state lands at gdp_slot + (t+1) * slot_stride + gdp_index * 24 * 64 * 128;
-// slot 0 is never written and the live state keeps the post-row-T-1 values. out is [T][heads][vdim].
+// Slot 0 stays untouched. The final state remains live. Raw and Q8_1 outputs are optional.
+struct GdpOutput {
+    const float* gate;
+    const uint16_t* norm;
+    float eps;
+    float* gated;
+    void* q8;
+    float* raw;
+};
 void gdp_recurrence_window(const float* q, const float* k, const float* v, const float* decay_logits,
                            const float* beta_logits, const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim,
                            int vdim, int house, int T, int gdp_index, size_t q_stride, size_t k_stride, size_t v_stride,
-                           float* state, float* gdp_slot, size_t slot_stride, float* out, size_t out_stride, void* stream);
+                           float* state, float* gdp_slot, size_t slot_stride, GdpOutput out, size_t out_stride, void* stream);
 
 // RMSNormGated over groups of group_size (x * silu(gate), RMS norm per group, multiply weight). weight: BF16.
 // Optional q8_out receives the output Q8_1 blocks in the same launch (group_size a multiple of 32).

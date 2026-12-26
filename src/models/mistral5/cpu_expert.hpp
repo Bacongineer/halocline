@@ -89,13 +89,13 @@ public:
     void set_active_workers(int workers);
     void set_colmajor_down(bool enabled);
     bool colmajor_down() const;
-    /// Starts the w1 tasks, waits for all workers at the w1/w2 barrier, then runs the w2 tasks.
+    /// Each group releases its W2 tasks when its last W1 task completes.
     /// Returns at once. The task vectors and the task data and buffers they reference must stay
     /// valid until wait() returns.
     void start(const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2);
     /// Same start/wait contract as start(), for native IQ W1 + clamped-ReLU^2 + W2 tasks.
     void start_native(const CpuNativeFmt& fmt, const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2);
-    /// Waits until every worker has finished the jobs from the last start().
+    /// Executes outstanding work and waits for the workers that joined this batch.
     void wait();
 
 private:
