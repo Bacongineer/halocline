@@ -29,7 +29,7 @@ void check_threads() {
 
 int main(int argc, char** argv) {
     assert(argc == 4);
-    constexpr int up = 1351680, stride = up + 1204224, n = 128, latent = 768, hidden = 4096;
+    constexpr int up = 1351680, stride = up + 1204224, n = 128, latent = 768;
     std::vector<uint8_t> weights(n * stride + 4096);
     std::ifstream input(argv[1], std::ios::binary);
     input.seekg(std::stoll(argv[2]));
@@ -51,21 +51,17 @@ int main(int argc, char** argv) {
 #else
         const int step2 = groups < 8 ? 64 : 128;
 #endif
-        std::vector<CpuTask> w1, w2;
+        std::vector<CpuGroup> jobs;
         std::vector<double> us;
         for (int i = -30; i < 240; ++i) {
-            w1.clear();
-            w2.clear();
+            jobs.clear();
             for (int g = 0; g < groups; ++g) {
                 auto* wt = weights.data() + ((i + 30) * groups + g) % n * stride;
                 auto* dst = hq.data() + g * kCpuNativeHqBytes;
-                for (int row = 0; row < hidden; row += step1)
-                    w1.push_back({wt, nullptr, rows + g, 1, row, row + step1, nullptr, nullptr, g, dst});
-                for (int row = 0; row < latent; row += step2)
-                    w2.push_back({wt, nullptr, nullptr, 1, row, row + step2, nullptr, output.data() + g * latent, g, dst});
+                jobs.push_back({wt, rows + g, 1, output.data() + g * latent, nullptr, dst});
             }
             const auto start = Clock::now();
-            pool.start_native(fmt, w1, w2);
+            assert(pool.start_native(jobs, {step1, step2}, fmt));
             if (i == -5) check_threads();
             pool.wait();
             if (i >= 0) us.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());

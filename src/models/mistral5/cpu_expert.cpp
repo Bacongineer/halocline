@@ -1232,8 +1232,7 @@ bool cpu_bf16_w1_on() {
 
 constexpr int kNativeMaxTok = 8;
 
-CPU_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuTask& task, float* wrow) {
-    if (task.n <= 0) return;
+CPU_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuGroup& task, int row0, int row1, float* wrow) {
     const void* act_ptrs[kNativeMaxTok];
     float* out_ptrs[kNativeMaxTok];
     for (int j0 = 0; j0 < task.n; j0 += kNativeMaxTok) {
@@ -1243,18 +1242,17 @@ CPU_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuTask& task, flo
             out_ptrs[t] = wrow + (size_t) t * kHidden;
         }
         halo::kernels::cpu::iq512_rows(fmt.w1_type, task.blob, fmt.w1_row_bytes, kLatent, act_ptrs, nt, out_ptrs,
-                                       task.row0, task.row1);
+                                       row0, row1);
         for (int t = 0; t < nt; ++t) {
             const float* row = wrow + (size_t) t * kHidden;
             uint8_t* dst = task.hq + (size_t) (j0 + t) * (size_t) kCpuNativeHqBytes;
             halo::kernels::cpu::quantize_q8_K_activate_avx512(
-                row + task.row0, dst + (size_t) (task.row0 / 256) * 292, task.row1 - task.row0);
+                row + row0, dst + (size_t) (row0 / 256) * 292, row1 - row0);
         }
     }
 }
 
-void native_w2_task(const CpuNativeFmt& fmt, const CpuTask& task) {
-    if (task.n <= 0) return;
+void native_w2_task(const CpuNativeFmt& fmt, const CpuGroup& task, int row0, int row1) {
     const void* act_ptrs[kNativeMaxTok];
     float* out_ptrs[kNativeMaxTok];
     const uint8_t* w2 = task.blob + fmt.w1_bytes;
@@ -1265,8 +1263,7 @@ void native_w2_task(const CpuNativeFmt& fmt, const CpuTask& task) {
             act_ptrs[t] = task.hq + (size_t) j * (size_t) kCpuNativeHqBytes;
             out_ptrs[t] = task.out + (size_t) j * kLatent;
         }
-        halo::kernels::cpu::iq512_rows(fmt.w2_type, w2, fmt.w2_row_bytes, kHidden, act_ptrs, nt, out_ptrs,
-                                       task.row0, task.row1);
+        halo::kernels::cpu::iq512_rows(fmt.w2_type, w2, fmt.w2_row_bytes, kHidden, act_ptrs, nt, out_ptrs, row0, row1);
     }
 }
 
@@ -1319,11 +1316,7 @@ struct CpuExpertPool::Impl {
     static constexpr uint64_t kGeneration = 256;
     struct alignas(64) GroupState {
         std::atomic<int> w1_done{0};
-        int w1_total = 0;
-        int w2_begin = 0;
-        int w2_count = 0;
-        alignas(64) std::atomic<int> next2{0};
-        alignas(64) std::atomic<int> w2_done{0};
+        std::atomic<int> next2{0};
     };
     bool usable = false;
     int workers = 0;
@@ -1335,11 +1328,11 @@ struct CpuExpertPool::Impl {
     std::atomic<bool> stop{false};
     std::atomic<bool> colmajor_down{false};
     // Batch fields are written by publish() before the epoch release and read by workers after its acquire.
-    const std::vector<CpuTask>* batch_w1 = nullptr;
-    const std::vector<CpuTask>* batch_w2 = nullptr;
-    bool native_mode = false;
+    std::span<const CpuGroup> batch;
+    const float* input = nullptr;
     CpuNativeFmt native_fmt;
-    int max_group = 0;
+    CpuTiles tiles{};
+    int w1_shift = 0, w2_count = 0;
     int64_t last_wait_ns = 0;
     alignas(64) std::atomic<uint64_t> epoch{0};
     alignas(64) std::atomic<int> next1{0};
@@ -1347,7 +1340,7 @@ struct CpuExpertPool::Impl {
     alignas(64) std::atomic<uint64_t> admission{kClosed};
     // Spin window for the next batch, adapted from the measured inter-batch gap.
     alignas(64) std::atomic<int64_t> spin_ns{kInitialSpinNs};
-    // Bit g is set when group g can run w2 (w1 complete or absent) and cleared when its last w2 task is claimed.
+    // Bit g is set when W1 completes and cleared when the last W2 tile is claimed.
     alignas(64) std::atomic<uint64_t> ready_bits[kReadyWords]{};
     GroupState groups[kMaxGroups];
 
@@ -1358,7 +1351,7 @@ struct CpuExpertPool::Impl {
     }
 
     int pick_ready(int cursor) const {
-        const int nwords = (max_group >> 6) + 1;
+        const int nwords = ((int) batch.size() + 63) / 64;
         const int start_word = cursor >> 6;
         const int start_bit = cursor & 63;
         const uint64_t lowmask = ~0ull << start_bit;
@@ -1367,76 +1360,52 @@ struct CpuExpertPool::Impl {
             if (word >= nwords) word -= nwords;
             uint64_t w = ready_bits[word].load(std::memory_order_acquire);
             if (idx == 0) w &= lowmask;
-            if (w) {
-                const int g = word * 64 + std::countr_zero(w);
-                if (g <= max_group) return g;
-            }
+            if (w) return word * 64 + std::countr_zero(w);
         }
         if (start_bit != 0) {
             const uint64_t w = ready_bits[start_word].load(std::memory_order_acquire) & ~lowmask;
-            if (w) {
-                const int g = start_word * 64 + std::countr_zero(w);
-                if (g <= max_group) return g;
-            }
+            if (w) return start_word * 64 + std::countr_zero(w);
         }
         return -1;
     }
 
     void run_tasks(Scratch& s, int worker_id) {
-        const std::vector<CpuTask>& w1v = *batch_w1;
-        const std::vector<CpuTask>& w2v = *batch_w2;
-        const int n1 = (int) w1v.size();
-        const bool native = native_mode;
-        const CpuNativeFmt& fmt = native_fmt;
+        const int n = (int) batch.size();
+        const int w1_count = 1 << w1_shift;
+        const int n1 = n * w1_count;
         const bool colmajor = colmajor_down.load(std::memory_order_acquire);
-        bool w1_left = n1 > 0;
-        int cursor = max_group > 0 ? worker_id % (max_group + 1) : 0;
+        while (next1.load(std::memory_order_relaxed) < n1) {
+            const int i = next1.fetch_add(1, std::memory_order_relaxed);
+            if (i >= n1) break;
+            const int g = i >> w1_shift;
+            const CpuGroup& job = batch[g];
+            const int row = (i & (w1_count - 1)) * tiles.w1;
+            if (input)
+                w1_range(job.blob, input, job.rows, job.n, row, row + tiles.w1, s.wrow.data(), job.h, &s.split);
+            else
+                native_w1_task(native_fmt, job, row, row + tiles.w1, s.wrow.data());
+            if (groups[g].w1_done.fetch_add(1, std::memory_order_acq_rel) + 1 == w1_count)
+                ready_bits[g >> 6].fetch_or(1ull << (g & 63), std::memory_order_release);
+        }
+        int cursor = worker_id % n;
         int idle = 0;
         for (;;) {
-            if (w1_left) {
-                if (next1.load(std::memory_order_relaxed) < n1) {
-                    const int i = next1.fetch_add(1, std::memory_order_relaxed);
-                    if (i < n1) {
-                        const CpuTask& task = w1v[(size_t) i];
-                        if (native) {
-                            native_w1_task(fmt, task, s.wrow.data());
-                        } else {
-                            w1_range(task.blob, task.x, task.rows, task.n, task.row0, task.row1, s.wrow.data(),
-                                     task.h, &s.split);
-                        }
-                        const int g = task.group;
-                        GroupState& gs = groups[g];
-                        if (gs.w1_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w1_total) {
-                            if (gs.w2_count > 0) {
-                                ready_bits[g >> 6].fetch_or(1ull << (g & 63), std::memory_order_release);
-                            } else if (groups_left.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-                                return;
-                            }
-                        }
-                        continue;
-                    }
-                }
-                w1_left = false;
-            }
             const int g = pick_ready(cursor);
             if (g >= 0) {
-                GroupState& gs = groups[g];
-                const uint64_t bit = 1ull << (g & 63);
-                const int j = gs.next2.fetch_add(1, std::memory_order_relaxed);
-                if (j >= gs.w2_count) continue;
-                if (j + 1 == gs.w2_count)
-                    ready_bits[g >> 6].fetch_and(~bit, std::memory_order_relaxed);
-                cursor = g;
-                const CpuTask& task = w2v[(size_t) (gs.w2_begin + j)];
-                if (native) {
-                    native_w2_task(fmt, task);
-                } else {
-                    w2_range(task.blob, task.h, task.n, task.row0, task.row1, s.wrow.data(), task.out,
-                             &s.split, colmajor);
+                const int j = groups[g].next2.fetch_add(1, std::memory_order_relaxed);
+                if (j >= w2_count) continue;
+                if (j + 1 == w2_count) {
+                    ready_bits[g >> 6].fetch_and(~(1ull << (g & 63)), std::memory_order_relaxed);
+                    // Once all tiles have owners, idle workers can leave. Admission still guards every output.
+                    groups_left.fetch_sub(1, std::memory_order_release);
                 }
-                if (gs.w2_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w2_count &&
-                    groups_left.fetch_sub(1, std::memory_order_acq_rel) == 1)
-                    return;
+                cursor = g;
+                const CpuGroup& job = batch[g];
+                const int row = j * tiles.w2;
+                if (input)
+                    w2_range(job.blob, job.h, job.n, row, row + tiles.w2, s.wrow.data(), job.out, &s.split, colmajor);
+                else
+                    native_w2_task(native_fmt, job, row, row + tiles.w2);
                 continue;
             }
             if (groups_left.load(std::memory_order_acquire) == 0) return;
@@ -1492,8 +1461,12 @@ struct CpuExpertPool::Impl {
         }
     }
 
-    void publish(const std::vector<CpuTask>& w1_in, const std::vector<CpuTask>& w2_in, bool native,
-                 const CpuNativeFmt* fmt) {
+    bool publish(std::span<const CpuGroup> jobs, CpuTiles shape, const float* x, const CpuNativeFmt* fmt) {
+        if (!usable || jobs.empty() || jobs.size() > kMaxGroups || shape.w1 <= 0 || shape.w2 <= 0 ||
+            shape.w1 % 256 || kHidden % shape.w1 || kLatent % shape.w2)
+            return false;
+        for (const auto& job : jobs)
+            if (!job.blob || !job.rows || !job.out || job.n <= 0 || (fmt ? !job.hq : !job.h)) return false;
         const int64_t now = now_ns();
         if (last_wait_ns != 0) {
             int64_t gap = now - last_wait_ns;
@@ -1503,48 +1476,26 @@ struct CpuExpertPool::Impl {
             if (target_ns > kMaxSpinNs) target_ns = kMaxSpinNs;
             spin_ns.store(target_ns, std::memory_order_relaxed);
         }
-        batch_w1 = &w1_in;
-        batch_w2 = &w2_in;
-        native_mode = native;
-        if (fmt != nullptr) native_fmt = *fmt;
-        int maxg = 0;
-        for (const CpuTask& t : w1_in) maxg = std::max(maxg, t.group);
-        for (const CpuTask& t : w2_in) maxg = std::max(maxg, t.group);
-        if (maxg >= kMaxGroups) maxg = kMaxGroups - 1;
-        max_group = maxg;
-        const int nwords = (maxg >> 6) + 1;
-        for (int w = 0; w < nwords; ++w) ready_bits[w].store(0, std::memory_order_relaxed);
-        for (int g = 0; g <= maxg; ++g) {
-            GroupState& gs = groups[g];
-            gs.w1_done.store(0, std::memory_order_relaxed);
-            gs.next2.store(0, std::memory_order_relaxed);
-            gs.w2_done.store(0, std::memory_order_relaxed);
-            gs.w1_total = 0;
-            gs.w2_begin = 0;
-            gs.w2_count = 0;
+        batch = jobs;
+        input = x;
+        if (fmt) native_fmt = *fmt;
+        tiles = shape;
+        w1_shift = std::countr_zero((unsigned) (kHidden / shape.w1));
+        w2_count = kLatent / shape.w2;
+        const int n = (int) jobs.size();
+        for (int w = 0; w < (n + 63) / 64; ++w) ready_bits[w].store(0, std::memory_order_relaxed);
+        for (int g = 0; g < n; ++g) {
+            groups[g].w1_done.store(0, std::memory_order_relaxed);
+            groups[g].next2.store(0, std::memory_order_relaxed);
         }
-        for (const CpuTask& t : w1_in) ++groups[t.group].w1_total;
-        for (int i = 0; i < (int) w2_in.size(); ++i) {
-            GroupState& gs = groups[w2_in[(size_t) i].group];
-            if (gs.w2_count == 0) gs.w2_begin = i;
-            ++gs.w2_count;
-        }
-        int active_groups = 0;
-        for (int g = 0; g <= maxg; ++g) {
-            GroupState& gs = groups[g];
-            if (gs.w1_total > 0 || gs.w2_count > 0) {
-                ++active_groups;
-                if (gs.w1_total == 0)
-                    ready_bits[g >> 6].fetch_or(1ull << (g & 63), std::memory_order_relaxed);
-            }
-        }
-        groups_left.store(active_groups, std::memory_order_relaxed);
+        groups_left.store(n, std::memory_order_relaxed);
         next1.store(0, std::memory_order_relaxed);
         running.store(true, std::memory_order_relaxed);
         const uint64_t next = epoch.load(std::memory_order_relaxed) + kGeneration;
         admission.store(next, std::memory_order_release);
         epoch.store(next, std::memory_order_release);
         epoch.notify_all();
+        return true;
     }
 };
 
@@ -1639,20 +1590,16 @@ double cpu_mxfp4_probe_us(CpuExpertPool& pool, const uint8_t* const* blobs, size
     us.reserve(kIters);
     size_t pick = 0;
     for (int it = 0; it < kIters + 2; ++it) {
-        std::vector<CpuTask> w1, w2;
-        w1.reserve((size_t) entries * 8);
-        w2.reserve((size_t) entries * 6);
+        std::vector<CpuGroup> groups;
+        groups.reserve((size_t) entries);
         for (int j = 0; j < entries; ++j) {
             const uint8_t* blob = blobs[pick++ % n_blobs];
             float* hj = h.data() + (size_t) j * kHidden;
             float* oj = out.data() + (size_t) j * kLatent;
-            for (int r0 = 0; r0 < kHidden; r0 += 512)
-                w1.push_back({blob, x.data(), &rows, 1, r0, std::min(kHidden, r0 + 512), hj, nullptr, j});
-            for (int r0 = 0; r0 < kLatent; r0 += 128)
-                w2.push_back({blob, nullptr, nullptr, 1, r0, std::min(kLatent, r0 + 128), hj, oj, j});
+            groups.push_back({blob, &rows, 1, oj, hj, nullptr});
         }
         const auto t0 = std::chrono::steady_clock::now();
-        pool.start(w1, w2);
+        if (!pool.start(groups, {512, 128}, x.data())) return -1.0;
         pool.wait();
         if (it >= 2)
             us.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
@@ -1661,27 +1608,12 @@ double cpu_mxfp4_probe_us(CpuExpertPool& pool, const uint8_t* const* blobs, size
     return us[us.size() / 2];
 }
 
-void CpuExpertPool::start(const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2) {
-    if (!impl_->usable || (w1.empty() && w2.empty())) return;
-    impl_->publish(w1, w2, false, nullptr);
+bool CpuExpertPool::start(std::span<const CpuGroup> groups, CpuTiles tiles, const float* x) {
+    return x && impl_->publish(groups, tiles, x, nullptr);
 }
 
-void CpuExpertPool::start_native(const CpuNativeFmt& fmt, const std::vector<CpuTask>& w1,
-                                 const std::vector<CpuTask>& w2) {
-    if (!impl_->usable || (w1.empty() && w2.empty())) return;
-    if (!cpu_native_iq_supported(fmt.w1_type, fmt.w2_type) || fmt.xq == nullptr) return;
-    for (const CpuTask& t : w1) {
-        if (t.n < 0 || t.row0 < 0 || t.row1 < t.row0 || t.row1 > kHidden) return;
-        if ((t.row0 & 255) != 0 || (t.row1 & 255) != 0) return;
-        if (t.group < 0 || t.group >= Impl::kMaxGroups) return;
-        if (t.n > 0 && (t.hq == nullptr || t.blob == nullptr || t.rows == nullptr)) return;
-    }
-    for (const CpuTask& t : w2) {
-        if (t.n < 0 || t.row0 < 0 || t.row1 < t.row0 || t.row1 > kLatent) return;
-        if (t.group < 0 || t.group >= Impl::kMaxGroups) return;
-        if (t.n > 0 && (t.hq == nullptr || t.blob == nullptr || t.out == nullptr)) return;
-    }
-    impl_->publish(w1, w2, true, &fmt);
+bool CpuExpertPool::start_native(std::span<const CpuGroup> groups, CpuTiles tiles, const CpuNativeFmt& fmt) {
+    return fmt.xq && cpu_native_iq_supported(fmt.w1_type, fmt.w2_type) && impl_->publish(groups, tiles, nullptr, &fmt);
 }
 
 void CpuExpertPool::wait() {

@@ -59,9 +59,8 @@ bool test_cpu(const std::vector<uint8_t>& raw) {
         CpuExpertPool pool(1, true);
         pool.set_colmajor_down(true);
         std::vector<float> h((size_t) n * kHidden);
-        std::vector<CpuTask> w1{{perm.data(), x.data(), rows.data(), n, 0, kHidden, h.data(), nullptr, 0}};
-        std::vector<CpuTask> w2{{perm.data(), nullptr, nullptr, n, 0, kLatent, h.data(), sparse.data(), 0}};
-        pool.start(w1, w2);
+        const CpuGroup group{perm.data(), rows.data(), n, sparse.data(), h.data(), nullptr};
+        if (!pool.start({&group, 1}, {kHidden, kLatent}, x.data())) return fail("column-major pool start");
         pool.wait();
         const double rel = rel_l2(dense, sparse);
         if (!(rel < 1e-5)) return fail("CPU column-major W2 relative L2 below 1e-5");
@@ -165,22 +164,18 @@ bool test_pool_batches(const std::vector<uint8_t>& raw) {
             cpu_mxfp4_expert_once(raw.data(), x.data(), rows.data(), count, ref.data());
             std::vector<float> h((size_t) groups * count * kHidden);
             std::vector<float> out((size_t) groups * count * kLatent);
-            std::vector<CpuTask> w1, w2;
+            std::vector<CpuGroup> jobs;
             for (int g = 0; g < groups; ++g) {
                 float* hg = h.data() + (size_t) g * count * kHidden;
                 float* og = out.data() + (size_t) g * count * kLatent;
-                for (int r0 = 0; r0 < kHidden; r0 += 256)
-                    w1.push_back({blob.data(), x.data(), rows.data(), count, r0,
-                                  std::min(kHidden, r0 + 256), hg, nullptr, g, nullptr});
-                for (int r0 = 0; r0 < kLatent; r0 += 64)
-                    w2.push_back({blob.data(), nullptr, nullptr, count, r0,
-                                  std::min(kLatent, r0 + 64), hg, og, g, nullptr});
+                jobs.push_back({blob.data(), rows.data(), count, og, hg, nullptr});
             }
             for (int it = 0; it < 6; ++it) {
                 if (it == 3) pool.set_active_workers(2);
                 if (it == 4) pool.set_active_workers(4);
                 std::fill(out.begin(), out.end(), 0.f);
-                pool.start(w1, w2);
+                if (!pool.start(jobs, it % 2 ? CpuTiles{512, 128} : CpuTiles{256, 64}, x.data()))
+                    return fail("MXFP4 pool start");
                 pool.wait();
                 for (int g = 0; g < groups; ++g) {
                     const float* got = out.data() + (size_t) g * count * kLatent;
@@ -192,8 +187,7 @@ bool test_pool_batches(const std::vector<uint8_t>& raw) {
             }
         }
     }
-    std::vector<CpuTask> empty;
-    pool.start(empty, empty);
+    if (pool.start({}, {256, 64}, nullptr)) return fail("empty pool batch");
     pool.wait();
     return true;
 }
@@ -254,37 +248,42 @@ bool test_native_pool() {
 
             std::vector<uint8_t> hq((size_t) nt * kCpuNativeHqBytes);
             std::vector<float> out((size_t) nt * kLatent);
-            std::vector<CpuTask> w1, w2;
-            for (int r0 = 0; r0 < kHidden; r0 += 256)
-                w1.push_back({blob.data(), nullptr, rows.data(), nt, r0, std::min(kHidden, r0 + 256), nullptr,
-                              nullptr, 0, hq.data()});
-            for (int r0 = 0; r0 < kLatent; r0 += 64)
-                w2.push_back({blob.data(), nullptr, nullptr, nt, r0, std::min(kLatent, r0 + 64), nullptr, out.data(),
-                              0, hq.data()});
+            const CpuGroup job{blob.data(), rows.data(), nt, out.data(), nullptr, hq.data()};
             const CpuNativeFmt fmt{type, type, w1_rb, w2_rb, w1_bytes, xq.data()};
             if (nt == 1) {
-                // Tiny jobs can retire before some workers see the publication. Reuse the output immediately.
-                std::vector<CpuTask> none;
-                std::vector<CpuTask> single{w2.front()};
-                std::copy(hq_ref.begin(), hq_ref.end(), hq.begin());
+                for (CpuTiles shape : {CpuTiles{128, 64}, {768, 64}, {256, 55}, {256, 0}})
+                    if (pool.start_native({&job, 1}, shape, fmt)) return fail("invalid native tile accepted");
+                std::vector<CpuGroup> jobs;
+                std::vector<float> partials(129 * kLatent, -1.f);
+                std::vector<uint8_t> hidden(127 * kCpuNativeHqBytes);
+                for (int g = 0; g < 127; ++g)
+                    jobs.push_back({blob.data(), rows.data(), 1, partials.data() + (127 - g) * kLatent,
+                                    nullptr, hidden.data() + g * kCpuNativeHqBytes});
+                // Alternate wide and tiny publications. The next batch reuses the buffers immediately.
                 for (int j = 0; j < 1024; ++j) {
-                    auto& job = single.front();
-                    job.row0 = j % (kLatent - 1);
-                    job.row1 = job.row0 + 1;
-                    job.group = j % 127;
-                    std::fill(out.begin(), out.end(), -1.f);
-                    pool.start_native(fmt, none, single);
+                    const int n = j % 128 == 0 ? 127 : 1;
+                    const int first = n == 1 ? j % 127 : 0;
+                    auto selected = std::span(jobs).subspan(first, n);
+                    const int begin = 128 - first - n;
+                    float* dst = partials.data() + begin * kLatent;
+                    std::fill(dst - kLatent, dst + (n + 1) * kLatent, -1.f);
+                    if (!pool.start_native(selected, {512, 64}, fmt)) return fail("native batch rejected");
                     if (j % 13 == 0) pool.set_active_workers(1 + j % 2);
                     pool.wait();
+                    for (int g = 0; g < n; ++g)
+                        if (std::memcmp(dst + g * kLatent, out_ref.data(), kLatent * sizeof(float)))
+                            return fail("native pool epoch isolation");
                     for (int r = 0; r < kLatent; ++r)
-                        if (out[r] != (r == job.row0 ? out_ref[r] : -1.f)) return fail("native pool epoch isolation");
+                        if (dst[r - kLatent] != -1.f || dst[n * kLatent + r] != -1.f)
+                            return fail("native pool output guards");
                 }
             }
             for (int active : {1, 2}) {
                 pool.set_active_workers(active);
                 std::fill(hq.begin(), hq.end(), 0);
                 std::fill(out.begin(), out.end(), 0.f);
-                pool.start_native(fmt, w1, w2);
+                if (!pool.start_native({&job, 1}, {256, active == 1 ? 256 : 64}, fmt))
+                    return fail("native pool start");
                 pool.wait();
                 if (std::memcmp(hq.data(), hq_ref.data(), hq.size()) != 0)
                     return fail("native pool hq parity");

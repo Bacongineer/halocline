@@ -71,6 +71,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <system_error>
 #include <stdexcept>
 #include <string>
@@ -7340,9 +7341,37 @@ private:
         return true;
     }
 
+    bool prepare_cpu_groups(const NativeExpertFormat* native, const float* x, int rows, int entries) {
+        if (native) {
+            const size_t xbytes = (size_t) rows * kCpuNativeXqBytes;
+            const size_t hbytes = (size_t) entries * kCpuNativeHqBytes;
+            if (cpu_native_xq_work_.size() < xbytes) cpu_native_xq_work_.resize(xbytes);
+            if (cpu_native_hq_work_.size() < hbytes) cpu_native_hq_work_.resize(hbytes);
+            return cpu_native_quant_x(x, rows, cpu_native_xq_work_.data());
+        }
+        const size_t need = (size_t) entries * kMoeHidden;
+        if (cpu_h_work_.size() < need) cpu_h_work_.resize(need);
+        return true;
+    }
+
+    CpuGroup cpu_group(const uint8_t* blob, const int32_t* rows, int count, float* partials, int off, bool native) {
+        return {blob, rows, count, partials + (size_t) off * kMoeLatent,
+                native ? nullptr : cpu_h_work_.data() + (size_t) off * kMoeHidden,
+                native ? cpu_native_hq_work_.data() + (size_t) off * kCpuNativeHqBytes : nullptr};
+    }
+
+    bool start_cpu_groups(const NativeExpertFormat* native, const float* x, std::span<const CpuGroup> groups,
+                          CpuTiles tiles) {
+        if (!native) return m_->cpu_pool->start(groups, tiles, x);
+        const CpuNativeFmt fmt{native->w1_type, native->w2_type,
+                               (size_t) halo::kernels::iq_row_bytes(native->w1_type, kMoeLatent),
+                               (size_t) halo::kernels::iq_row_bytes(native->w2_type, kMoeHidden),
+                               (size_t) native->w1_bytes, cpu_native_xq_work_.data()};
+        return m_->cpu_pool->start_native(groups, tiles, fmt);
+    }
+
     bool serve_dev_moe_one(int layer, int label, uint32_t seq, int entries, size_t base,
                            std::vector<int32_t>* ids_out, std::vector<uint8_t>* kind_out,
-                           std::vector<CpuTask>& w1, std::vector<CpuTask>& w2,
                            std::atomic<bool>* cancel, std::string& err) {
         MoeLayerMailbox* mb = dev_mailboxes_h_ + layer;
         const auto t0 = std::chrono::steady_clock::now();
@@ -7373,29 +7402,19 @@ private:
                                            ? &m_->native_layers[(size_t) layer]
                                            : nullptr;
         if (mb->n_cpu > 0) {
-            w1.clear();
-            w2.clear();
+            CpuGroup groups[kDevMoeMaxEntries];
             const int n_groups = mb->n_cpu_groups;
-            const int w1_step = n_groups >= 8 ? 512 : 256;
-            const int w2_step = nf == nullptr && n_groups >= 8 ? 128 : 64;
-            if (nf != nullptr) {
-                const int T = std::max(1, entries / kTopK);
-                if (cpu_native_xq_work_.size() < (size_t) T * kCpuNativeXqBytes)
-                    cpu_native_xq_work_.resize((size_t) T * kCpuNativeXqBytes);
-                if (!cpu_native_quant_x(mb->x, T, cpu_native_xq_work_.data())) {
-                    err = "mistral5: native CPU activation quantization failed at layer " + std::to_string(layer);
-                    failed = true;
-                }
-                if (!failed && cpu_native_hq_work_.size() < (size_t) entries * kCpuNativeHqBytes)
-                    cpu_native_hq_work_.resize((size_t) entries * kCpuNativeHqBytes);
-            } else if ((size_t) entries * kMoeHidden > cpu_h_work_.size()) {
-                cpu_h_work_.resize((size_t) entries * kMoeHidden);
+            const CpuTiles tiles{n_groups >= 8 ? 512 : 256, !nf && n_groups >= 8 ? 128 : 64};
+            if (n_groups <= 0 || n_groups > entries || entries > kDevMoeMaxEntries ||
+                !prepare_cpu_groups(nf, mb->x, entries / kTopK, entries)) {
+                err = "mistral5: CPU expert preparation failed at layer " + std::to_string(label);
+                failed = true;
             }
             for (int g = 0; !failed && g < n_groups; ++g) {
                 const int e = mb->cpu_group_expert[g];
                 const int off = mb->cpu_group_offset[g];
                 const int count = mb->cpu_group_count[g];
-                if (e < 0 || e >= kExperts || off < 0 || count <= 0 || off + count > entries) {
+                if (e < 0 || e >= kExperts || off < 0 || count <= 0 || count > entries - off) {
                     err = "mistral5: invalid device-planned CPU expert group at layer " + std::to_string(label);
                     failed = true;
                     break;
@@ -7408,44 +7427,13 @@ private:
                     failed = true;
                     break;
                 }
-                if (blob == nullptr) {
-                    err = "mistral5: CPU expert blob missing at layer " + std::to_string(layer) + " expert " +
-                          std::to_string(e);
-                    failed = true;
-                    break;
-                }
-                float* out = mb->partials + (size_t) off * (size_t) kMoeLatent;
-                const int32_t* rows = mb->cpu_rows + off;
-                if (nf != nullptr) {
-                    uint8_t* hq = cpu_native_hq_work_.data() + (size_t) off * kCpuNativeHqBytes;
-                    for (int r0 = 0; r0 < kMoeHidden; r0 += w1_step)
-                        w1.push_back({blob, nullptr, rows, count, r0, std::min(kMoeHidden, r0 + w1_step), nullptr,
-                                      nullptr, g, hq});
-                    for (int r0 = 0; r0 < kMoeLatent; r0 += w2_step)
-                        w2.push_back({blob, nullptr, nullptr, count, r0, std::min(kMoeLatent, r0 + w2_step), nullptr, out,
-                                      g, hq});
-                } else {
-                    float* h = cpu_h_work_.data() + (size_t) off * (size_t) kMoeHidden;
-                    for (int r0 = 0; r0 < kMoeHidden; r0 += w1_step)
-                        w1.push_back({blob, mb->x, rows, count, r0, std::min(kMoeHidden, r0 + w1_step), h, nullptr,
-                                      g});
-                    for (int r0 = 0; r0 < kMoeLatent; r0 += w2_step)
-                        w2.push_back(
-                            {blob, nullptr, nullptr, count, r0, std::min(kMoeLatent, r0 + w2_step), h, out, g});
-                }
+                groups[g] = cpu_group(blob, mb->cpu_rows + off, count, mb->partials, off, nf != nullptr);
             }
-            if (!failed) {
-                if (nf != nullptr) {
-                    const CpuNativeFmt fmt{nf->w1_type, nf->w2_type,
-                                           (size_t) halo::kernels::iq_row_bytes(nf->w1_type, kMoeLatent),
-                                           (size_t) halo::kernels::iq_row_bytes(nf->w2_type, kMoeHidden),
-                                           (size_t) nf->w1_bytes, cpu_native_xq_work_.data()};
-                    m_->cpu_pool->start_native(fmt, w1, w2);
-                } else {
-                    m_->cpu_pool->start(w1, w2);
-                }
-                m_->cpu_pool->wait();
+            if (!failed && !start_cpu_groups(nf, mb->x, {groups, (size_t) n_groups}, tiles)) {
+                err = "mistral5: invalid CPU expert batch at layer " + std::to_string(label);
+                failed = true;
             }
+            if (!failed) m_->cpu_pool->wait();
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
         *(volatile uint32_t*) &mb->ack = seq;
@@ -7455,11 +7443,8 @@ private:
 
     bool serve_dev_moe_layers(int T, int layer0, int layers, std::atomic<bool>* cancel, std::string& err) {
         const int entries = T * kTopK;
-        const size_t need_h = (size_t) entries * (size_t) kMoeHidden;
-        if (cpu_h_work_.size() < need_h) cpu_h_work_.resize(need_h);
         for (int l = 0; l < layers; ++l) {
-            if (!serve_dev_moe_one(layer0 + l, l, (uint32_t) (l + 1), entries, 0, nullptr, nullptr, dev_w1_,
-                                   dev_w2_, cancel, err))
+            if (!serve_dev_moe_one(layer0 + l, l, (uint32_t) (l + 1), entries, 0, nullptr, nullptr, cancel, err))
                 return false;
         }
         return true;
@@ -7471,11 +7456,9 @@ private:
         const size_t total = (size_t) repeats * (size_t) entries;
         ids_out.resize(total);
         kind_out.resize(total);
-        const size_t need_h = (size_t) entries * (size_t) kMoeHidden;
-        if (cpu_h_work_.size() < need_h) cpu_h_work_.resize(need_h);
         for (int r = 0; r < repeats; ++r) {
             if (!serve_dev_moe_one(layer, r, (uint32_t) (r + 1), entries, (size_t) r * (size_t) entries, &ids_out,
-                                   &kind_out, dev_w1_, dev_w2_, cancel, err))
+                                   &kind_out, cancel, err))
                 return false;
         }
         return true;
@@ -7962,64 +7945,17 @@ private:
         if (!upload_group_plan(plan, hr, !native && !tensor, work)) return false;
         const int cpu_begin = entries - cpu_entries;
 
-        std::vector<CpuTask>& cpu_w1 = cpu_w1_buf_;
-        std::vector<CpuTask>& cpu_w2 = cpu_w2_buf_;
-        cpu_w1.clear();
-        cpu_w2.clear();
         CpuWaitGuard cpu_guard;
         if (!cpu_specs.empty()) {
-            if (cudaStreamSynchronize(cpu_stream_) != cudaSuccess) return false;
-            if (native) {
-                if (cpu_native_xq_work_.size() < (size_t) T * kCpuNativeXqBytes)
-                    cpu_native_xq_work_.resize((size_t) T * kCpuNativeXqBytes);
-                if (!cpu_native_quant_x(cpu_x_host_, T, cpu_native_xq_work_.data())) return false;
-                if (cpu_native_hq_work_.size() < (size_t) cpu_entries * kCpuNativeHqBytes)
-                    cpu_native_hq_work_.resize((size_t) cpu_entries * kCpuNativeHqBytes);
-            } else {
-                if ((size_t) cpu_entries * kMoeHidden > cpu_h_work_.size())
-                    cpu_h_work_.resize((size_t) cpu_entries * kMoeHidden);
-            }
-            const int w1_step = 256;
-            const int w2_step = (pipeline || !native) && cpu_specs.size() >= 8 ? 256 : 64;
-            cpu_w1.reserve(cpu_specs.size() * ((size_t) (kMoeHidden + w1_step - 1) / (size_t) w1_step));
-            cpu_w2.reserve(cpu_specs.size() * ((size_t) (kMoeLatent + w2_step - 1) / (size_t) w2_step));
-            int group_id = 0;
-            for (const CpuSpec& s : cpu_specs) {
-                const int slot = s.plan_offset - cpu_begin;
-                const uint8_t* blob = m_->expert_blob(layer, s.e);
-                const int32_t* rows = hr + s.plan_offset;
-                float* out = cpu_partial_host_ + (size_t) slot * kMoeLatent;
-                if (native) {
-                    uint8_t* hq = cpu_native_hq_work_.data() + (size_t) slot * kCpuNativeHqBytes;
-                    for (int r0 = 0; r0 < kMoeHidden; r0 += w1_step)
-                        cpu_w1.push_back({blob, nullptr, rows, s.count, r0, std::min(kMoeHidden, r0 + w1_step),
-                                          nullptr, nullptr, group_id, hq});
-                    for (int r0 = 0; r0 < kMoeLatent; r0 += w2_step)
-                        cpu_w2.push_back({blob, nullptr, nullptr, s.count, r0, std::min(kMoeLatent, r0 + w2_step),
-                                          nullptr, out, group_id, hq});
-                } else {
-                    float* h = cpu_h_work_.data() + (size_t) slot * kMoeHidden;
-                    for (int r0 = 0; r0 < kMoeHidden; r0 += w1_step)
-                        cpu_w1.push_back(
-                            {blob, cpu_x_host_, rows, s.count, r0, std::min(kMoeHidden, r0 + w1_step), h, nullptr,
-                             group_id});
-                    for (int r0 = 0; r0 < kMoeLatent; r0 += w2_step)
-                        cpu_w2.push_back(
-                            {blob, nullptr, nullptr, s.count, r0, std::min(kMoeLatent, r0 + w2_step), h, out, group_id});
-                }
-                ++group_id;
-            }
-            if (native) {
-                const CpuNativeFmt fmt{native_fmt->w1_type,
-                                       native_fmt->w2_type,
-                                       (size_t) halo::kernels::iq_row_bytes(native_fmt->w1_type, kMoeLatent),
-                                       (size_t) halo::kernels::iq_row_bytes(native_fmt->w2_type, kMoeHidden),
-                                       (size_t) native_fmt->w1_bytes,
-                                       cpu_native_xq_work_.data()};
-                m_->cpu_pool->start_native(fmt, cpu_w1, cpu_w2);
-            } else {
-                m_->cpu_pool->start(cpu_w1, cpu_w2);
-            }
+            if (cudaStreamSynchronize(cpu_stream_) != cudaSuccess ||
+                !prepare_cpu_groups(native_fmt, cpu_x_host_, T, cpu_entries)) return false;
+            const CpuTiles tiles{256, (pipeline || !native) && cpu_specs.size() >= 8 ? 256 : 64};
+            cpu_groups_.clear();
+            cpu_groups_.reserve(cpu_specs.size());
+            for (const CpuSpec& s : cpu_specs)
+                cpu_groups_.push_back(cpu_group(m_->expert_blob(layer, s.e), hr + s.plan_offset, s.count,
+                                                cpu_partial_host_, s.plan_offset - cpu_begin, native));
+            if (!start_cpu_groups(native_fmt, cpu_x_host_, cpu_groups_, tiles)) return false;
             cpu_guard.pool = m_->cpu_pool.get();
         }
         if (!pcie_aliases.empty()) {
@@ -8150,8 +8086,8 @@ private:
             if (pipeline && start + count < entries && cudaEventRecord(scratch_done_, work) != cudaSuccess)
                 return false;
         }
-        if (!cpu_w1.empty()) {
-            m_->cpu_pool->wait();
+        if (cpu_guard.pool) {
+            cpu_guard.pool->wait();
             cpu_guard.pool = nullptr;
             if (cudaMemcpyAsync(expert_partials_ + (size_t) cpu_begin * kMoeLatent, cpu_partial_host_,
                                 (size_t) cpu_entries * kMoeLatent * sizeof(float), cudaMemcpyHostToDevice,
@@ -9971,7 +9907,6 @@ private:
     int mtp_graph_captures_ = 0;
     std::vector<int32_t> mtp_svc_ids_;
     std::vector<uint8_t> mtp_svc_kind_;
-    std::vector<CpuTask> dev_w1_, dev_w2_;
     int64_t pend_pos_ = -1;
     int pend_T_ = 0;
     int64_t tail_cell_ = -1;
@@ -9980,7 +9915,7 @@ private:
     bool mtp_drafting_ = true;
     bool mtp_history_valid_ = true;
     double timing_total_ms_ = 0, timing_sparse_sync_ms_ = 0, timing_router_sync_ms_ = 0;
-    std::vector<CpuTask> cpu_w1_buf_, cpu_w2_buf_;
+    std::vector<CpuGroup> cpu_groups_;
     int64_t timing_tokens_ = 0;
 };
 

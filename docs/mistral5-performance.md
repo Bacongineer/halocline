@@ -189,36 +189,57 @@ All output bytes matched `537e527d`. These timings exclude host traffic and do n
 
 ### IQ3_S decode with one and four active slots
 
-[Setup and native records](../evals/2026-12-26/mistral5-projections/results.txt): RTX 4090 at 450 W, BF16 trunk, 7,200 fixed expert slots and 5,120 resident KV cells.
+[Setup and native records](../evals/2026-12-26/mistral5-dispatch/results.txt): RTX 4090 at 450 W, BF16 trunk, 7,200 fixed expert slots and 5,120 resident KV cells.
 The comparison uses `--spec 3 --draft-window 3` and reverses the launch order for the second pair.
-Each KV type reproduced every token ID from `39d17d74`. Solo draft counts and expert hits matched. All requests stopped naturally.
+Each KV type reproduced every token ID from `9ee7e057`. Solo draft counts and expert hits matched. All requests stopped naturally.
 Rates divide total output tokens by total decode seconds across two starts per build.
 
 | KV | Workload | Solo, tokens/s | Four active slots, aggregate tokens/s |
 |---|---|---:|---:|
-| BF16 | 35-token input | 280.58 → 277.24 | 358.69 → 362.81 |
-| BF16 | 16,393–16,665 tokens | 240.13 → 238.77 | 317.74 → 320.13 |
-| BF16 | Prose | 184.23 → 185.98 | Not measured |
-| FP8 | 35-token input | 284.25 → 285.33 | 360.14 → 354.35 |
-| FP8 | 16,393–16,665 tokens | 268.01 → 266.95 | 336.21 → 338.81 |
-| FP8 | Prose | 193.10 → 192.56 | Not measured |
+| BF16 | 35-token input | 276.82 → 287.58 | 361.99 → 369.69 |
+| BF16 | 16,393–16,665 tokens | 237.48 → 245.02 | 319.25 → 325.25 |
+| BF16 | Prose | 184.49 → 192.44 | Not measured |
+| FP8 | 35-token input | 278.44 → 291.31 | 363.20 → 369.40 |
+| FP8 | 16,393–16,665 tokens | 269.58 → 271.79 | 337.52 → 345.70 |
+| FP8 | Prose | 191.75 → 192.41 | Not measured |
 
 The [integer sequences](../evals/2026-12-26/mistral5-projections/workload.py) favor draft acceptance. The separate prose prompt asks for a cache explanation.
 Four seeded requests reused all but the last input token for each long prompt. The short prompts had no reuse.
 The four-slot interval counts 505 output tokens from the last admission to the first completion.
-Throughput changed by −1.6% to +1.1%. Short FP8 batches slowed in both orders.
-A concurrent CPU test overlapped the first FP8 candidate. The table uses `fixedFB` and the complete repeated pair `quietFA`.
-The records retain the original pair and its slower rates.
+Both launch orders favored the candidate except for FP8 prose, which changed direction.
+Long-prompt prefill time changed by less than 0.2% for each KV type.
 
-With adaptive draft widths, the FP8 prose replies diverged after 118 tokens. The policy uses measured window times.
-Changing only the width on the control changed its reply after 81 tokens. FP8 attention uses different reduction partitions at different widths.
-The builds matched at both fixed widths: 204 tokens at two rows and 210 at three.
+The draft policy uses measured window times. FP8 attention uses different reduction partitions at different widths.
+In the [width comparison](../evals/2026-12-26/mistral5-projections/results.txt), changing only the width changed the control's prose reply after 81 tokens.
 These tests do not establish adaptive throughput, full-context performance or relative KV quality.
 
 [Isolated GDP latency](../evals/2026-12-26/mistral5-workers/gdp.txt) fell 33.5% for one row and 39.6% for four independent rows.
 FP32 outputs, Q8_1 blocks, live state and snapshots matched byte for byte.
-[CPU pool medians](../evals/2026-12-26/mistral5-workers/worker.txt) fell 4.0% to 23.5% across the six group counts. Some tails grew.
-At three groups, the median fell from 115.79 to 106.79 µs, but p95 rose 10.9% and p99 rose 14.6%.
+
+### Expert dispatch
+
+[Planner and pool samples](../evals/2026-12-26/mistral5-dispatch/isolated.txt) and [runner](../evals/2026-12-26/mistral5-dispatch/run.py): medians in microseconds versus `9ee7e057`.
+The RTX 4090 at 450 W writes the plan and mapped mailbox. The CPU test uses 11 workers plus the caller on a Ryzen 9 7950X3D.
+It includes task assembly and rotates 128 IQ3_S/IQ3_XXS experts. Each group processes one row.
+
+| GPU plan rows | All resident | Mixed residency |
+|---:|---:|---:|
+| 1 | 3.92 → 3.96 | 4.60 → 4.17 |
+| 3 | 4.47 → 4.19 | 5.65 → 4.72 |
+| 4 | 4.95 → 4.20 | 5.80 → 4.74 |
+| 8 | 5.91 → 4.59 | 7.47 → 5.39 |
+
+| CPU groups | Median | p95 | p99 |
+|---:|---:|---:|---:|
+| 1 | 47.28 → 42.44 | 63.52 → 55.70 | 90.30 → 69.58 |
+| 3 | 108.28 → 93.89 | 148.53 → 106.03 | 181.26 → 141.15 |
+| 6 | 200.45 → 190.50 | 262.66 → 215.63 | 281.64 → 240.04 |
+| 8 | 254.45 → 230.08 | 324.04 → 298.92 | 347.48 → 353.52 |
+| 12 | 420.66 → 346.39 | 487.24 → 407.40 | 495.63 → 516.74 |
+| 16 | 557.11 → 491.23 | 629.85 → 528.73 | 649.29 → 559.60 |
+
+CPU samples vary substantially across starts. The table shows the median of each statistic across eight starts per build.
+The p99 rose at eight and twelve groups. Fully resident one-row and two-row plans took slightly longer.
 
 [Sampler results](../evals/2026-12-26/mistral5-iq3s/results.txt): four independent rows took 88.55 µs instead of 306.83 µs on the same GPU.
 
@@ -751,7 +772,7 @@ See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the
 |---|---|---|
 | Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the heat order, and ranks the resident RAM complement; budget, soft fallback and VRAM-shrink RAM homes match QFN. |
 | Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, `PROBE adapt` | Shared tier behavior: decayed usage ranks all target layers together, hottest missing experts swap with coldest resident slots up to `adapt-swaps` per round (Mistral5 default 16), copies run asynchronously, and the hit-share balance target stops promotions when the GPU share is high enough. `PROBE adapt` resets placement and applies live settings. |
-| CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. When `--prefill-cpu-share` is omitted, prompt blocks of at most 128 rows compute all streamed misses on the CPU, blocks from 129 to 255 rows use 0.6, and longer blocks use 0.70; an explicit value applies to all prompt sizes. |
+| CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Native IQ and MXFP4 experts share the pool. An explicit worker count overrides `auto_pool_workers`. `--no-pool` disables host experts. The default CPU share is 1.0 through 128 prompt rows, 0.6 through 255 and 0.70 above 255. An explicit share applies to all prompt sizes. |
 | Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` caps the model's automatic block, sized against VRAM borrowable from the expert cache after the indexer tail and cache floor. In batch mode the session scheduler feeds 2,048-token text chunks while active slots decode and 4,096-token chunks while reading alone. Default prefill uses Q8_0 MMQ dense projections, fused grouped MXFP4 tensor-core experts with one BF16 activation term, and the tensor-core WY GDP scan for blocks of 64+ rows; `--diag-mistral-moe-terms 2` keeps two grouped expert terms and `--prefill-tc` selects one-term projection fallback. BF16 chunk-stream prefill is the default; `--diag-mistral-layer-major` opts into layer-major spans up to 65,536 tokens. |
 | Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. The expert cache is segmented for borrowed prefill/stage scratch, elastic indexer growth and serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. `--vram-elastic` selects the explicit segment size for cache resizing. RAM reserve applies to the resident copy; `--no-capture` disables GDP, full decode-window and MTP chain graphs. |
 | Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
@@ -1074,8 +1095,9 @@ layer. It computes w1 with FP32 accumulation and w2 with the reference BF16 acti
 copies the partials back before the unchanged selection-order combine. CPU expert relative L2
 against the GPU exact path is about `9e-8` for n=1..6 and `0.0036` to `0.0038` for n=11..64 with
 the one-term BF16 w1 path. CPU and GPU summation order differ, so deterministic logits can change.
-Workers claim pending w1 ranges before ready w2 ranges. Each
-expert's w2 becomes ready when its w1 ranges finish. The waiting caller executes tasks too.
+Each expert has one `CpuGroup` descriptor. Workers derive the row ranges from a shared tile size and a ticket number.
+Workers claim W1 tiles before ready W2 tiles. The last W1 tile releases its group's W2 tiles.
+The caller also executes tiles. Keep descriptors and buffers valid until `wait()` returns.
 Host workers split each prompt expert into 256-row w1 ranges always; w2 ranges are 256 rows when at
 least eight CPU experts are queued and 64 rows otherwise, with larger experts queued first. In a
 32-expert host benchmark with 160 rows per expert, w1 step 256 measured 16.6 ms against 16.9 ms at
@@ -1184,14 +1206,16 @@ previous binary, and the kernel parity tests passed.
 
 ## Device-planned MoE tail and decode graphs
 
-The plan kernel reads device residency and slot addresses, then groups resident entries by expert.
-It publishes CPU entries, token rows and input rows to a mapped mailbox for each layer.
+The plan kernel ranks selections by expert and original position within each tier.
+It marks group starts in two bitmaps and counts earlier marks to assign task indices.
+GPU groups split at 16 rows. CPU groups stay intact.
+The kernel copies the activation only for a CPU miss. It publishes CPU entries and inputs through a mapped mailbox for each layer.
 The GPU processes resident entries while the CPU pool writes partials to mapped memory.
 The combine kernel waits for the service thread to acknowledge completion.
 Heat, usage and hit counters use the same plan.
 
 Both single-session and multi-session decode can use the device plan with a full cache and supported expert formats.
-The CPU pool closes each job after completing its tasks. It waits only for workers that joined that job.
+Idle workers can leave once every W2 tile has an owner. The caller closes admission and waits for all participating workers.
 Native decode splits W2 into 64-row tasks. Solo MTP can also use the device plan for its MXFP4 expert layer.
 
 Prefill and incomplete residency use host planning. A single transfer carries token rows and the original combine order.

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace halo::models::mistral5 {
@@ -62,17 +63,18 @@ struct CpuNativeFmt {
 bool cpu_native_iq_supported(int w1_type, int w2_type);
 bool cpu_native_quant_x(const float* x, int n, uint8_t* dst);
 
-struct CpuTask {
-    const uint8_t* blob = nullptr;
-    const float* x = nullptr;
-    const int32_t* rows = nullptr;
-    int n = 0;
-    int row0 = 0;
-    int row1 = 0;
-    float* h = nullptr;
-    float* out = nullptr;
-    int group = 0;
-    uint8_t* hq = nullptr;  // native: kCpuNativeHqBytes per token
+struct CpuGroup {
+    const uint8_t* blob;
+    const int32_t* rows;
+    int n;
+    float* out;
+    float* h;
+    uint8_t* hq;  // native: kCpuNativeHqBytes per token
+};
+
+struct CpuTiles {
+    int w1;
+    int w2;
 };
 
 /// Persistent host workers for MXFP4 and native IQ routed experts whose weights are missing from VRAM.
@@ -89,12 +91,9 @@ public:
     void set_active_workers(int workers);
     void set_colmajor_down(bool enabled);
     bool colmajor_down() const;
-    /// Each group releases its W2 tasks when its last W1 task completes.
-    /// Returns at once. The task vectors and the task data and buffers they reference must stay
-    /// valid until wait() returns.
-    void start(const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2);
-    /// Same start/wait contract as start(), for native IQ W1 + clamped-ReLU^2 + W2 tasks.
-    void start_native(const CpuNativeFmt& fmt, const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2);
+    /// The groups and their buffers must stay valid until wait() returns. Each group releases W2 after its last W1 tile.
+    bool start(std::span<const CpuGroup> groups, CpuTiles tiles, const float* x);
+    bool start_native(std::span<const CpuGroup> groups, CpuTiles tiles, const CpuNativeFmt& fmt);
     /// Executes outstanding work and waits for the workers that joined this batch.
     void wait();
 

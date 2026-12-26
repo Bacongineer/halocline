@@ -503,18 +503,21 @@ void test_plan_parity_all_T(Fixture& f) {
             ids[(size_t) i] = (i % 2 == 0) ? 3 : (int32_t) ((i * 13 + (i / 5) * 7) % 23);
         std::vector<float> x((size_t) T * kLatent);
         for (size_t i = 0; i < x.size(); ++i) x[i] = (float) ((int) (i % 29) - 14) * 0.03125f;
-        check(cudaMemcpy(f.ids_dev, ids.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
-                  cudaSuccess &&
-                  cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
-              "plan parity inputs");
-        for (int mode = 0; mode < 3; ++mode) {
+        for (int mode = 0; mode < 6; ++mode) {
+            // Distinct IDs put task starts on both sides of positions 32 and 64 in either tier.
+            if (mode == 3)
+                for (int i = 0; i < entries; ++i) ids[i] = (i * 37 + 23) % kNExperts;
+            check(cudaMemcpy(f.ids_dev, ids.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                      cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+                  "plan parity inputs");
             std::vector<int32_t> res((size_t) kNExperts, -1);
             std::vector<uint64_t> slots((size_t) kNSlots);
             for (int s = 0; s < kNSlots; ++s)
                 slots[(size_t) s] = 0x700000000000ull + (uint64_t) s * 0x400000ull;
-            if (mode == 0) {
+            if (mode % 3 == 0) {
                 for (int e = 0; e < kNExperts; ++e) res[(size_t) e] = e % kNSlots;
-            } else if (mode == 1) {
+            } else if (mode % 3 == 1) {
                 for (int e = 0; e < kNExperts; e += 3) res[(size_t) e] = e % kNSlots;
                 slots[2] = 0;
             }
