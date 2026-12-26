@@ -127,6 +127,10 @@ The `gguf` section holds the source tensors plus 25 dense `mtp_*` tensors when t
 `experts` section holds 28 native IQ target layers and, with MTP, one MXFP4 MTP layer of 512 experts. The
 `vision/mmproj` section, when built with `--mmproj`, holds the 276-tensor BF16 Pixtral projector.
 
+The converter maps F32 and BF16 `hc_head_read.weight` factors to BF16 logits. Reconvert packs made with untransformed BF16 factors.
+Without `--force`, publication requires hard links and never replaces an existing file.
+`tools/convert/mistral5_gguf.py --verify` checks the new pack before publication.
+
 ## Drafters
 
 ### The MTP layer

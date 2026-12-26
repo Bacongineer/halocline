@@ -792,6 +792,19 @@ class PlanFixtureBase(unittest.TestCase):
 
 
 class TensorContractTests(PlanFixtureBase):
+    def test_head_factors_become_logits_in_both_source_types(self):
+        factors = np.array([0.25, 0.5, 0.75], dtype='<f4')
+        logits = M._bf16_bytes(np.array([-np.log(3), 0, np.log(3)]))
+        for dtype, data in [('F32', factors.tobytes()), ('BF16', M._bf16_bytes(factors))]:
+            with self.subTest(dtype=dtype):
+                src = _source_tensors()
+                key = 'hc_head_read.weight'
+                src[key] = Tensor(key, [3], dtype, _TYPE_IDS[dtype])
+                plan = self.make_plan(src)
+                plan.gguf_path.write_bytes(data)
+                spec = plan.by_name['wide_residual_readout.read_logit']
+                self.assertEqual(b''.join(plan.tensor_chunks(spec)), logits)
+
     def test_tensor_mapping_contract(self):
         plan = self.make_plan()
         expected = _expected_output_names()
@@ -1668,7 +1681,7 @@ class TokenizerContractTests(unittest.TestCase):
 
 
 class ConversionAccountingTests(PlanFixtureBase):
-    def test_convert_mmproj_writes_readable_vision_section(self):
+    def empty_plan(self):
         plan = self.make_plan()
         plan.token_info = _small_token_info()
         plan.meta.pop("tokenizer.chat_template", None)
@@ -1680,6 +1693,41 @@ class ConversionAccountingTests(PlanFixtureBase):
         plan.mtp_expert = None
         plan.tensor_chunks = lambda spec: iter(())
         plan.experts_chunks = lambda: iter(())
+        return plan
+
+    def test_competing_writer_keeps_its_pack(self):
+        plan = self.empty_plan()
+        out = plan.gguf_path.with_suffix('.halo')
+        partial = Path(str(out) + '.partial')
+        partial.write_bytes(b'other conversion')
+
+        def publish_first():
+            out.write_bytes(b'winner')
+            return iter(())
+
+        plan.experts_chunks = publish_first
+        with mock.patch.object(M, 'Plan', return_value=plan), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(M.ConvertError, 'exists'):
+                M.convert(plan.gguf_path, out)
+        self.assertEqual(out.read_bytes(), b'winner')
+        self.assertEqual(partial.read_bytes(), b'other conversion')
+        self.assertEqual(set(out.parent.iterdir()), {out, partial, plan.gguf_path})
+
+    def test_failed_verification_keeps_previous_pack(self):
+        plan = self.empty_plan()
+        out = plan.gguf_path.with_suffix('.halo')
+        out.write_bytes(b'previous')
+        with mock.patch.object(M, 'Plan', return_value=plan), redirect_stdout(io.StringIO()):
+            with mock.patch.object(M, 'check_pack', return_value=1):
+                with self.assertRaisesRegex(M.ConvertError, 'verification failed'):
+                    M.convert(plan.gguf_path, out, force=True, verify=True)
+            self.assertEqual(out.read_bytes(), b'previous')
+            M.convert(plan.gguf_path, out, force=True, verify=True)
+        self.assertTrue(model_file.ModelFile(str(out)).verify('meta'))
+        self.assertEqual(set(out.parent.iterdir()), {out, plan.gguf_path})
+
+    def test_convert_mmproj_writes_readable_vision_section(self):
+        plan = self.empty_plan()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         mmproj = Path(tmp.name) / "mmproj.gguf"

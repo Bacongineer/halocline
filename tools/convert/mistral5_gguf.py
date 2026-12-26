@@ -26,6 +26,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -268,18 +269,6 @@ def _validate_tensor_ranges(path: Path, data_start: int, tensors: dict[str, obje
             raise ConvertError(f"{label} {t.name}: unsupported type {t.type_name}")
         if t.offset < 0 or t.offset > file_size - data_start or nbytes > file_size - data_start - t.offset:
             raise ConvertError(f"{label} tensor {t.name} extends past the end of {path}")
-
-
-def _values(gg: GGUFFile, t) -> np.ndarray:
-    raw = _read_bytes(gg.path, gg.data_start + t.offset, t.expected_bytes())
-    if t.type_name == "F32":
-        return np.frombuffer(raw, dtype="<f4").astype(np.float32)
-    if t.type_name == "BF16":
-        return (np.frombuffer(raw, dtype="<u2").astype(np.uint32) << 16).view(np.float32)
-    if t.type_name == "F16":
-        return np.frombuffer(raw, dtype="<f2").astype(np.float32)
-    return ggufq.dequantize(np.frombuffer(raw, dtype=np.uint8),
-                            ggufq.GGMLQuantizationType[t.type_name]).astype(np.float32).reshape(-1)
 
 
 def _hyper_read(p: np.ndarray) -> np.ndarray:
@@ -956,9 +945,7 @@ class Plan:
         self._raw("output.weight", "output.weight", [3072, 262144], matrix_types)
         self._f32_bf16("output_norm.weight", "norm.weight", shape=[3072])
         t = self._check("hc_head_read.weight", [3], {F32, BF16})
-        self._add("wide_residual_readout.read_logit", t,
-                  "hyper_read" if t.type_name == F32 else "raw", shape=[3],
-                  out_type=BF16, out_id=BF16_ID)
+        self._add("wide_residual_readout.read_logit", t, "hyper_read")
 
         moe_ord = 0
         for b in self.blocks:
@@ -1251,9 +1238,13 @@ class Plan:
         if spec.op == "f32_to_bf16":
             yield _bf16_bytes(np.frombuffer(raw, dtype="<f4"))
         elif spec.op == "hyper_read":
-            yield _bf16_bytes(_hyper_read(_values(gg, t)))
+            if t.type_name == BF16:
+                values = (np.frombuffer(raw, dtype="<u2").astype(np.uint32) << 16).view(np.float32)
+            else:
+                values = np.frombuffer(raw, dtype="<f4")
+            yield _bf16_bytes(_hyper_read(values))
         elif spec.op == "hyper_write":
-            yield _bf16_bytes(_hyper_write(_values(gg, t)))
+            yield _bf16_bytes(_hyper_write(np.frombuffer(raw, dtype="<f4")))
         elif spec.op == "hyper_retention":
             vals = np.frombuffer(raw, dtype="<f4").reshape(3, 3)
             yield _bf16_bytes(_hyper_retention(np.diag(vals)))
@@ -1485,12 +1476,9 @@ def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
         return plan
     if out.parent and not out.parent.exists():
         raise ConvertError(f"output directory does not exist: {out.parent}")
-    partial = Path(str(out) + ".partial")
-    if partial.exists():
-        partial.unlink()
     t0 = time.time()
-    ok = False
-    try:
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        partial = Path(tmp) / out.name
         writer = ModelWriter(str(partial))
         try:
             for sec_name in sorted(tok_sections):
@@ -1512,19 +1500,17 @@ def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
             writer.add_bytes("meta", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         finally:
             writer.close()
-        os.replace(partial, out)
-        ok = True
-    finally:
-        if not ok:
+        if verify and check_pack(str(partial)) != 0:
+            raise ConvertError(f"pack verification failed: {out}")
+        if force:
+            os.replace(partial, out)
+        else:
             try:
-                partial.unlink(missing_ok=True)
-            except OSError:
-                pass
+                os.link(partial, out)
+            except FileExistsError as e:
+                raise ConvertError(f"{out} exists (use --force to overwrite)") from e
     print(f"wrote {out} ({out.stat().st_size:,} bytes, {out.stat().st_size / (1 << 30):.2f} GiB) "
           f"in {time.time() - t0:.1f} s")
-    if verify:
-        if check_pack(str(out)) != 0:
-            raise ConvertError(f"pack verification failed: {out}")
     return plan
 
 
