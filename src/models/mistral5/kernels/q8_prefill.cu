@@ -13,27 +13,16 @@ namespace {
 
 using ::halo::kernels::f32_from_bf16;
 
-__global__ void bf16_to_q8_0_kernel(const uint16_t* __restrict__ w, uint8_t* __restrict__ out,
+__global__ __launch_bounds__(256) void bf16_to_q8_0_kernel(const uint16_t* __restrict__ w, uint8_t* __restrict__ out,
                                     int64_t n_blocks) {
     const int lane = (int) (threadIdx.x & 31u);
     const int64_t b = (int64_t) (blockIdx.x * (blockDim.x >> 5)) + (threadIdx.x >> 5);
     if (b >= n_blocks) return;
-    const float v = f32_from_bf16(w[b * 32 + lane]);
+    const float v = f32_from_bf16(__ldg(w + b * 32 + lane));
     quantize_q8_0_block_warp(v, out + b * 34, lane);
 }
 
-__global__ void q8_bounds_kernel(int32_t* dst, int32_t rows) {
-    if (threadIdx.x == 0) {
-        dst[0] = 0;
-        dst[1] = rows;
-    }
-}
-
 }  // namespace
-
-void q8_set_bounds(int32_t* dst, int32_t rows, void* stream) {
-    q8_bounds_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(dst, rows);
-}
 
 void bf16_to_q8_0(const uint16_t* w, int64_t n, uint8_t* out, void* stream) {
     const int64_t blocks = n / 32;

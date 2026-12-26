@@ -331,9 +331,9 @@ CPU_AVX512_BF16 void w2_range_bf16_large(const uint8_t* blob, const float* h, in
                                          float* out, uint16_t* wbf, SplitScratch& split) {
     if (split.hbf.size() < (size_t) n * kW2PadStride) split.hbf.resize((size_t) n * kW2PadStride);
     uint16_t* hb = split.hbf.data();
+    const float* src = h;
+    uint16_t* dst = hb;
     for (int j = 0; j < n; ++j) {
-        const float* src = h + (size_t) j * kHidden;
-        uint16_t* dst = hb + (size_t) j * kW2PadStride;
         int i = 0;
         for (; i + 16 <= kHidden; i += 16) {
             const __m512 v = _mm512_loadu_ps(src + i);
@@ -341,6 +341,8 @@ CPU_AVX512_BF16 void w2_range_bf16_large(const uint8_t* blob, const float* h, in
             _mm256_storeu_si256((__m256i*) (dst + i), b);
         }
         for (; i < kHidden; ++i) dst[i] = f32_to_bf16(src[i]);
+        src += kHidden;
+        dst += kW2PadStride;
     }
     const __m512i lut = bf16_lut();
     for (int r = r0; r < r1; r += 8) {
@@ -432,10 +434,12 @@ CPU_AVX512 inline void w1_tile(const float* wrow, const float* x, const int32_t*
 template <int NT>
 CPU_AVX512 inline void w2_tile(const float* wrow, const float* h, int t, float* out, int r, __m512* accs) {
     for (int j = 0; j < NT; ++j) accs[j] = _mm512_setzero_ps();
+    const float* hp[NT];
+    for (int j = 0; j < NT; ++j) hp[j] = h + (size_t) (t + j) * kHidden;
     for (int k = 0; k < kHidden; k += 16) {
         const __m512 wv = _mm512_loadu_ps(wrow + k);
         for (int j = 0; j < NT; ++j)
-            accs[j] = _mm512_fmadd_ps(wv, _mm512_loadu_ps(h + (size_t) (t + j) * kHidden + k), accs[j]);
+            accs[j] = _mm512_fmadd_ps(wv, _mm512_loadu_ps(hp[j] + k), accs[j]);
     }
     for (int j = 0; j < NT; ++j) out[(size_t) (t + j) * kLatent + r] = _mm512_reduce_add_ps(accs[j]);
 }
@@ -1066,7 +1070,13 @@ CPU_AVX512 void w2_range_colmajor(const uint8_t* blob, const float* h, int n, in
             for (int i = 0; i < rows; i += 16) _mm512_storeu_ps(d + i, decode_e8m0_half16(s + i));
         }
     }
-    for (int t = 0; t < n; ++t) {
+    int t = 0;
+    for (; t + 1 < n; t += 2) {
+        const float* ff[2] = {h + (size_t) t * kHidden, h + (size_t) (t + 1) * kHidden};
+        float* oo[2] = {out + (size_t) t * kLatent, out + (size_t) (t + 1) * kLatent};
+        sparse_down_64<2>(wcodes, wscales, scale_table, rows, ff, oo, r0, r1);
+    }
+    if (t < n) {
         const float* ff[1] = {h + (size_t) t * kHidden};
         float* oo[1] = {out + (size_t) t * kLatent};
         if (align128)

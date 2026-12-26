@@ -227,14 +227,33 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
         const int tr0 = r0_ / kGdpTcN, tr1 = r1_ / kGdpTcN;
         const float b0_ = sm.beta[r0_], b1_ = sm.beta[r1_];
         const int c00 = n0 + 2 * t, c01 = c00 + 1, c10 = c00 + 8, c11 = c00 + 9;
-        sm.T[r0_][c00] = __float2bfloat16_rn((c00 < r0_) ? (-b0_ * sm.dmat[tr0][c00 / kGdpTcN] * d0[0]) : 0.f);
-        sm.T[r0_][c01] = __float2bfloat16_rn((c01 < r0_) ? (-b0_ * sm.dmat[tr0][c01 / kGdpTcN] * d0[1]) : 0.f);
-        sm.T[r1_][c00] = __float2bfloat16_rn((c00 < r1_) ? (-b1_ * sm.dmat[tr1][c00 / kGdpTcN] * d0[2]) : 0.f);
-        sm.T[r1_][c01] = __float2bfloat16_rn((c01 < r1_) ? (-b1_ * sm.dmat[tr1][c01 / kGdpTcN] * d0[3]) : 0.f);
-        sm.T[r0_][c10] = __float2bfloat16_rn((c10 < r0_) ? (-b0_ * sm.dmat[tr0][c10 / kGdpTcN] * d1[0]) : 0.f);
-        sm.T[r0_][c11] = __float2bfloat16_rn((c11 < r0_) ? (-b0_ * sm.dmat[tr0][c11 / kGdpTcN] * d1[1]) : 0.f);
-        sm.T[r1_][c10] = __float2bfloat16_rn((c10 < r1_) ? (-b1_ * sm.dmat[tr1][c10 / kGdpTcN] * d1[2]) : 0.f);
-        sm.T[r1_][c11] = __float2bfloat16_rn((c11 < r1_) ? (-b1_ * sm.dmat[tr1][c11 / kGdpTcN] * d1[3]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.T[r0_][c00]) = __floats2bfloat162_rn(
+            (c00 < r0_) ? (-b0_ * sm.dmat[tr0][c00 / kGdpTcN] * d0[0]) : 0.f,
+            (c01 < r0_) ? (-b0_ * sm.dmat[tr0][c01 / kGdpTcN] * d0[1]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.T[r1_][c00]) = __floats2bfloat162_rn(
+            (c00 < r1_) ? (-b1_ * sm.dmat[tr1][c00 / kGdpTcN] * d0[2]) : 0.f,
+            (c01 < r1_) ? (-b1_ * sm.dmat[tr1][c01 / kGdpTcN] * d0[3]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.T[r0_][c10]) = __floats2bfloat162_rn(
+            (c10 < r0_) ? (-b0_ * sm.dmat[tr0][c10 / kGdpTcN] * d1[0]) : 0.f,
+            (c11 < r0_) ? (-b0_ * sm.dmat[tr0][c11 / kGdpTcN] * d1[1]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.T[r1_][c10]) = __floats2bfloat162_rn(
+            (c10 < r1_) ? (-b1_ * sm.dmat[tr1][c10 / kGdpTcN] * d1[2]) : 0.f,
+            (c11 < r1_) ? (-b1_ * sm.dmat[tr1][c11 / kGdpTcN] * d1[3]) : 0.f);
+    };
+    auto store_qk = [&](int n0, const float* d0, const float* d1) {
+        const int c00 = n0 + 2 * t, c01 = c00 + 1, c10 = c00 + 8, c11 = c00 + 9;
+        *reinterpret_cast<__nv_bfloat162*>(&sm.QK[g][c00]) = __floats2bfloat162_rn(
+            (c00 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c00 / kGdpTcN] * d0[0]) : 0.f,
+            (c01 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c01 / kGdpTcN] * d0[1]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.QK[g + 8][c00]) = __floats2bfloat162_rn(
+            (c00 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c00 / kGdpTcN] * d0[2]) : 0.f,
+            (c01 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c01 / kGdpTcN] * d0[3]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.QK[g][c10]) = __floats2bfloat162_rn(
+            (c10 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c10 / kGdpTcN] * d1[0]) : 0.f,
+            (c11 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c11 / kGdpTcN] * d1[1]) : 0.f);
+        *reinterpret_cast<__nv_bfloat162*>(&sm.QK[g + 8][c10]) = __floats2bfloat162_rn(
+            (c10 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c10 / kGdpTcN] * d1[2]) : 0.f,
+            (c11 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c11 / kGdpTcN] * d1[3]) : 0.f);
     };
     auto do_qk = [&](int n0) {
         float d0[4] = {0.f, 0.f, 0.f, 0.f}, d1[4] = {0.f, 0.f, 0.f, 0.f};
@@ -249,19 +268,28 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
             mma_bf16(d0, a, b0);
             mma_bf16(d1, a, b1);
         }
-        const int c00 = n0 + 2 * t, c01 = c00 + 1, c10 = c00 + 8, c11 = c00 + 9;
-        sm.QK[g][c00] = __float2bfloat16_rn((c00 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c00 / kGdpTcN] * d0[0]) : 0.f);
-        sm.QK[g][c01] = __float2bfloat16_rn((c01 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c01 / kGdpTcN] * d0[1]) : 0.f);
-        sm.QK[g + 8][c00] =
-            __float2bfloat16_rn((c00 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c00 / kGdpTcN] * d0[2]) : 0.f);
-        sm.QK[g + 8][c01] =
-            __float2bfloat16_rn((c01 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c01 / kGdpTcN] * d0[3]) : 0.f);
-        sm.QK[g][c10] = __float2bfloat16_rn((c10 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c10 / kGdpTcN] * d1[0]) : 0.f);
-        sm.QK[g][c11] = __float2bfloat16_rn((c11 < (g + 1) * kGdpTcN) ? (sm.dmat[g][c11 / kGdpTcN] * d1[1]) : 0.f);
-        sm.QK[g + 8][c10] =
-            __float2bfloat16_rn((c10 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c10 / kGdpTcN] * d1[2]) : 0.f);
-        sm.QK[g + 8][c11] =
-            __float2bfloat16_rn((c11 < (g + 9) * kGdpTcN) ? (sm.dmat[g + 8][c11 / kGdpTcN] * d1[3]) : 0.f);
+        store_qk(n0, d0, d1);
+    };
+    auto do_qk_pair = [&]() {
+        float da0[4] = {0.f, 0.f, 0.f, 0.f}, da1[4] = {0.f, 0.f, 0.f, 0.f};
+        float db0[4] = {0.f, 0.f, 0.f, 0.f}, db1[4] = {0.f, 0.f, 0.f, 0.f};
+        const int ar = lane & 15, br0 = lane & 7, br1 = 16 + br0;
+#pragma unroll
+        for (int k0 = 0; k0 < kGdpTcK; k0 += 16) {
+            uint32_t a[4], b00[2], b01[2], b10[2], b11[2];
+            ldsm_x4(a, &sm.Q[ar][swz_bf16(ar, k0 + ((lane >> 4) << 3))]);
+            const int bc = k0 + (((lane >> 3) & 1) << 3);
+            ldsm_x2(b00, &sm.K[br0][swz_bf16(br0, bc)]);
+            ldsm_x2(b01, &sm.K[br0 + 8][swz_bf16(br0 + 8, bc)]);
+            ldsm_x2(b10, &sm.K[br1][swz_bf16(br1, bc)]);
+            ldsm_x2(b11, &sm.K[br1 + 8][swz_bf16(br1 + 8, bc)]);
+            mma_bf16(da0, a, b00);
+            mma_bf16(da1, a, b01);
+            mma_bf16(db0, a, b10);
+            mma_bf16(db1, a, b11);
+        }
+        store_qk(0, da0, da1);
+        store_qk(16, db0, db1);
     };
     switch (wl) {
         case 0: do_kk(0, 0); break;
@@ -270,7 +298,7 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
         case 3: do_kk(32, 0); break;
         case 4: do_kk(32, 16); break;
         case 5: do_kk(32, 32); break;
-        case 6: do_qk(0); do_qk(16); break;
+        case 6: do_qk_pair(); break;
         case 7: do_qk(32); break;
     }
     __syncthreads();
@@ -291,10 +319,15 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
         float Lcol[16];
 #pragma unroll
         for (int r = 0; r < 16; ++r) Lcol[r] = (r == c) ? 1.0f : 0.0f;
-        for (int r = c + 1; r < 16; ++r) {
-            float s = 0.0f;
-            for (int m = c; m < r; ++m) s += __bfloat162float(sm.T[b0 + r][b0 + m]) * Lcol[m];
-            Lcol[r] = s;
+#pragma unroll
+        for (int r = 0; r < 16; ++r) {
+            if (r > c) {
+                float s = 0.0f;
+#pragma unroll
+                for (int m = 0; m < 16; ++m)
+                    if (m >= c && m < r) s += __bfloat162float(sm.T[b0 + r][b0 + m]) * Lcol[m];
+                Lcol[r] = s;
+            }
         }
         __syncwarp(0x0000ffffu);
 #pragma unroll
@@ -340,12 +373,14 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
             st16x8(Qtmp + cb, kGdpTcM, half, d);
         }
         __syncthreads();
-        for (int i = tid; i < kGdpTcC * kGdpTcM; i += 256)
-            (&sm.QK[0][0])[i] = Qtmp[i];
-        for (int i = tid; i < kGdpTcM * kGdpTcM; i += 256) {
-            const int r = i / kGdpTcM, c = i % kGdpTcM;
-            if (c <= r)
-                sm.T[r][c] = __float2bfloat16_rn(__bfloat162float(sm.T[r][c]) * sm.eg_end[r / kGdpTcN]);
+        if (tid < (kGdpTcC * kGdpTcM) / 8)
+            reinterpret_cast<uint4*>(&sm.QK[0][0])[tid] =
+                reinterpret_cast<const uint4*>(Qtmp)[tid];
+        if (tid < kGdpTcM * 4) {
+            const int r = tid >> 2, c0 = tid & 3;
+            const float scale = sm.eg_end[r / kGdpTcN];
+            for (int c = c0; c <= r; c += 4)
+                sm.T[r][c] = __float2bfloat16_rn(__bfloat162float(sm.T[r][c]) * scale);
         }
     }
     __syncthreads();
@@ -419,7 +454,10 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
         const PackedPre* hp = pre + (size_t) h * n_chunks;
         for (int ci = 0; ci < n_chunks; ++ci) {
             const int sl = ci & 1;
-            if (ci >= kGdpTcStages) mbar_wait(&sm.empty[sl], ((ci / kGdpTcStages) - 1) & 1);
+            if (ci >= kGdpTcStages) {
+                if (lane == 0) mbar_wait(&sm.empty[sl], ((ci / kGdpTcStages) - 1) & 1);
+                __syncwarp();
+            }
             const int r0 = ci * kGdpTcC;
             const int bn = min(kGdpTcC, rows - r0);
             uint4* dst = reinterpret_cast<uint4*>(&sm.stg[sl].pre);
@@ -449,6 +487,8 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
     }
 
     const int kw0 = wl * 16;
+    const int br = lane & 7, bc = kw0 + (((lane >> 3) & 1) << 3);
+    const int cube = tid >> 6, ctid = tid & 63, cvr = ctid >> 2, ct4 = (ctid & 3) << 2;
     float s0[4], s1[4];
     {
         const int sr0 = v0 + g, sr1 = v0 + g + 8;
@@ -471,7 +511,8 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
 
     for (int ci = 0; ci < n_chunks; ++ci) {
         const int sl = ci & 1;
-        mbar_wait(&sm.full[sl], (ci / kGdpTcStages) & 1);
+        if (lane == 0) mbar_wait(&sm.full[sl], (ci / kGdpTcStages) & 1);
+        __syncwarp();
         const int r0 = ci * kGdpTcC;
         const int bn = min(kGdpTcC, rows - r0);
         StageBStage& in = sm.stg[sl];
@@ -491,7 +532,6 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
             *reinterpret_cast<__nv_bfloat162*>(&wk.w_all[slot][wl][g + 8][8 + 2 * t]) =
                 __floats2bfloat162_rn(d1[2], d1[3]);
         };
-        const int br = lane & 7, bc = kw0 + (((lane >> 3) & 1) << 3);
         {
             uint32_t b0[2], b1[2];
             auto run_one = [&](int slot, const __nv_bfloat16* mat, int r_off) {
@@ -509,10 +549,6 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
         }
         consumer_sync();
         {
-            const int cube = tid >> 6;
-            const int ctid = tid & 63;
-            const int cvr = ctid >> 2;
-            const int ct4 = (ctid & 3) << 2;
             float4 sum = make_float4(0.f, 0.f, 0.f, 0.f);
 #pragma unroll
             for (int w = 0; w < kGdpTcCWarps; ++w) {
@@ -580,19 +616,16 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
         const float ge = in.pre.g_end;
         s0[0] *= ge; s0[1] *= ge; s0[2] *= ge; s0[3] *= ge;
         s1[0] *= ge; s1[1] *= ge; s1[2] *= ge; s1[3] *= ge;
-        uint32_t a[3][4], b0[3][2], b1[3][2];
 #pragma unroll
         for (int s_ = 0; s_ < 3; ++s_) {
+            uint32_t a[4], b0[2], b1[2];
             const int p0 = s_ * 16;
-            ldsm_x4(a[s_], &wk.Ut[lane & 15][p0 + ((lane >> 4) << 3)]);
+            ldsm_x4(a, &wk.Ut[lane & 15][p0 + ((lane >> 4) << 3)]);
             const int pr = p0 + (lane & 15);
-            ldsm_x2_trans(b0[s_], &in.pre.K[pr][swz_bf16(pr, kw0)]);
-            ldsm_x2_trans(b1[s_], &in.pre.K[pr][swz_bf16(pr, kw0 + 8)]);
-        }
-#pragma unroll
-        for (int s_ = 0; s_ < 3; ++s_) {
-            mma_bf16(s0, a[s_], b0[s_]);
-            mma_bf16(s1, a[s_], b1[s_]);
+            ldsm_x2_trans(b0, &in.pre.K[pr][swz_bf16(pr, kw0)]);
+            ldsm_x2_trans(b1, &in.pre.K[pr][swz_bf16(pr, kw0 + 8)]);
+            mma_bf16(s0, a, b0);
+            mma_bf16(s1, a, b1);
         }
         __syncwarp();
         if (lane == 0) mbar_arrive(&sm.empty[sl]);

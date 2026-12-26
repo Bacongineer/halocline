@@ -164,8 +164,8 @@ __global__ __launch_bounds__(kPrefillThreads, 1) void grouped_prefill_kernel(
         if constexpr (W1) {
             if (tid < BT)
                 s_rows[tid] = tid < nrows ? token_rows[start + tid] : 0;
+            __syncthreads();
         }
-        __syncthreads();
 
         float acc[kMTiles][kFTiles][4] = {};
 
@@ -176,16 +176,19 @@ __global__ __launch_bounds__(kPrefillThreads, 1) void grouped_prefill_kernel(
                 load_w2_colmajor_stage(blob, wcode, wscale, kt, outb, tid);
             } else {
                 const int row = outb * kBW + tid;
-                const uint8_t* src =
-                    blob + kCodeOff + (size_t) row * kCodeStride + (size_t) kt * (kBK / 2);
-                const uint4 v0 = *reinterpret_cast<const uint4*>(src);
-                const uint4 v1 = *reinterpret_cast<const uint4*>(src + 16);
-                const unsigned swz = (unsigned) ((tid & 3) ^ ((tid >> 2) & 1));
-                uint2 chunks[4] = {make_uint2(v0.x, v0.y), make_uint2(v0.z, v0.w),
-                                   make_uint2(v1.x, v1.y), make_uint2(v1.z, v1.w)};
-                uint2* dst = reinterpret_cast<uint2*>(wcode + (size_t) tid * 32);
 #pragma unroll
-                for (int j = 0; j < 4; ++j) dst[j ^ swz] = chunks[j];
+                for (int pass = 0; pass < 2; ++pass) {
+                    const int row_rel = pass * (kPrefillThreads / 2) + (tid >> 1);
+                    const int half = tid & 1;
+                    const uint8_t* src = blob + kCodeOff +
+                                         (size_t) (outb * kBW + row_rel) * kCodeStride +
+                                         (size_t) kt * (kBK / 2) + half * 16;
+                    const uint4 v = *reinterpret_cast<const uint4*>(src);
+                    const unsigned swz = (unsigned) ((row_rel & 3) ^ ((row_rel >> 2) & 1));
+                    uint2* dst = reinterpret_cast<uint2*>(wcode + (size_t) row_rel * 32);
+                    dst[(unsigned) (half * 2) ^ swz] = make_uint2(v.x, v.y);
+                    dst[(unsigned) (half * 2 + 1) ^ swz] = make_uint2(v.z, v.w);
+                }
                 const uint16_t sc = *reinterpret_cast<const uint16_t*>(
                     blob + kScaleOff + (size_t) row * kScaleStride + (size_t) kt * 2);
                 wscale[tid * 2] = (uint8_t) sc;
@@ -266,35 +269,40 @@ __global__ __launch_bounds__(kPrefillThreads, 1) void grouped_prefill_kernel(
             }
             __syncthreads();
 
+            uint2 wd[kFTiles];
+            unsigned sc2[kFTiles];
+#pragma unroll
+            for (int f = 0; f < kFTiles; ++f) {
+                const int row = warp_row + f * 8 + g;
+                const unsigned swz = (unsigned) ((row & 3) ^ ((row >> 2) & 1));
+                wd[f] = *reinterpret_cast<const uint2*>(
+                    wcode + (size_t) row * 32 + ((unsigned) (c ^ swz) << 3));
+                const unsigned sc16 = *reinterpret_cast<const uint16_t*>(wscale + row * 2);
+                const unsigned sb = (sc16 >> (8 * (c >> 1))) & 0xffu;
+                const unsigned scbf = sb ? (sb << 7) : 0x40u;
+                sc2[f] = scbf | (scbf << 16);
+            }
 #pragma unroll
             for (int step = 0; step < 4; ++step) {
                 unsigned b0[kFTiles], b1[kFTiles];
 #pragma unroll
                 for (int f = 0; f < kFTiles; ++f) {
-                    const int row = warp_row + f * 8 + g;
-                    const unsigned swz = (unsigned) ((row & 3) ^ ((row >> 2) & 1));
-                    const uint2 wd = *reinterpret_cast<const uint2*>(
-                        wcode + (size_t) row * 32 + ((unsigned) (c ^ swz) << 3));
-                    const unsigned two = step == 0   ? (wd.x & 0xffffu)
-                                         : step == 1 ? (wd.x >> 16)
-                                         : step == 2 ? (wd.y & 0xffffu)
-                                                     : (wd.y >> 16);
-                    const unsigned sc16 = *reinterpret_cast<const uint16_t*>(wscale + row * 2);
-                    const unsigned sb = (sc16 >> (8 * (c >> 1))) & 0xffu;
-                    const unsigned scbf = sb ? (sb << 7) : 0x40u;
-                    const unsigned sc2 = scbf | (scbf << 16);
-                    b0[f] = decode_byte_bf16x2(two, 0, sc2);
-                    b1[f] = decode_byte_bf16x2(two, 1, sc2);
+                    const unsigned two = step == 0   ? (wd[f].x & 0xffffu)
+                                         : step == 1 ? (wd[f].x >> 16)
+                                         : step == 2 ? (wd[f].y & 0xffffu)
+                                                     : (wd[f].y >> 16);
+                    b0[f] = decode_byte_bf16x2(two, 0, sc2[f]);
+                    b1[f] = decode_byte_bf16x2(two, 1, sc2[f]);
                 }
 #pragma unroll
                 for (int t = 0; t < TERMS; ++t) {
+                    const uint16_t* base = act + ((size_t) t * BT) * kStride;
 #pragma unroll
                     for (int mt = 0; mt < kMTiles; ++mt) {
                         if (mt * 16 >= nrows) continue;
                         const int r0 = mt * 16 + g;
                         const int r1 = r0 + 8;
                         const int col = 16 * c + 4 * step;
-                        const uint16_t* base = act + ((size_t) t * BT) * kStride;
                         const uint32_t p00 = *reinterpret_cast<const uint32_t*>(base + r0 * kStride + col);
                         const uint32_t p01 = *reinterpret_cast<const uint32_t*>(base + r0 * kStride + col + 2);
                         const uint32_t p10 = *reinterpret_cast<const uint32_t*>(base + r1 * kStride + col);
@@ -393,9 +401,10 @@ __global__ __launch_bounds__(WARPS * 32, 4) void grouped_verify_n8_kernel(
 #pragma unroll 1
         for (int tb = 0; tb < nrows; tb += BT) {
             const int tile_rows = min(BT, nrows - tb);
-            if constexpr (W1)
+            if constexpr (W1) {
                 if (tid < BT) s_rows[tid] = tid < tile_rows ? token_rows[start + tb + tid] : 0;
-            verify_sync<WARPS>();
+                verify_sync<WARPS>();
+            }
             float acc[2][4] = {};
 #pragma unroll 1
             for (int kt = 0; kt < kStages; ++kt) {
@@ -406,19 +415,17 @@ __global__ __launch_bounds__(WARPS * 32, 4) void grouped_verify_n8_kernel(
                     const uint8_t* src =
                         blob + kCodeOff + (size_t) row * kCodeStride + (size_t) kt * (kStage / 2);
                     const unsigned swz = (unsigned) ((row & 3) ^ ((row >> 2) & 1));
-                    constexpr int kHalvesPerThread = kHalves / kStageThreads;
+                    constexpr int kChunksPerThread = (kHalves * 2) / kStageThreads;
 #pragma unroll
-                    for (int h = 0; h < kHalvesPerThread; ++h) {
-                        const int half = sub * kHalvesPerThread + h;
-                        const uint8_t* hs = src + half * 32;
-                        const uint4 v0 = *reinterpret_cast<const uint4*>(hs);
-                        const uint4 v1 = *reinterpret_cast<const uint4*>(hs + 16);
-                        uint2 chunks[4] = {make_uint2(v0.x, v0.y), make_uint2(v0.z, v0.w),
-                                           make_uint2(v1.x, v1.y), make_uint2(v1.z, v1.w)};
+                    for (int c = 0; c < kChunksPerThread; ++c) {
+                        const int chunk = c * kStageThreads + sub;
+                        const int half = chunk >> 1;
+                        const int j0 = (chunk & 1) * 2;
+                        const uint4 v = *reinterpret_cast<const uint4*>(src + chunk * 16);
                         uint2* dst = reinterpret_cast<uint2*>(
                             wcode + (size_t) row_rel * (kStage / 2) + half * 32);
-#pragma unroll
-                        for (int j = 0; j < 4; ++j) dst[j ^ swz] = chunks[j];
+                        dst[(unsigned) j0 ^ swz] = make_uint2(v.x, v.y);
+                        dst[(unsigned) (j0 + 1) ^ swz] = make_uint2(v.z, v.w);
                     }
                     constexpr int kScalePerThread = kScaleBytes / kStageThreads;
                     const int scale_base = sub * kScalePerThread;
@@ -566,10 +573,10 @@ __global__ __launch_bounds__(WARPS * 32, 4) void grouped_verify_n8_kernel(
             }
 #pragma unroll
             for (int mt = 0; mt < kDevMTiles; ++mt) {
+                const int j0 = tb + 2 * c, j1 = j0 + 1;
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const int wrow = outb * kDevBW + warp_row + mt * 16 + g + 8 * h;
-                    const int j0 = tb + 2 * c, j1 = j0 + 1;
                     const float v0 = acc[mt][2 * h], v1 = acc[mt][2 * h + 1];
                     if constexpr (W1) {
                         const auto act_value = [](float v) -> uint16_t {
@@ -617,8 +624,10 @@ __device__ __forceinline__ void sparse_down_tile(const uint8_t* __restrict__ blo
     uint16_t cur_bits[BT];
 #pragma unroll
     for (int t = 0; t < BT; ++t) cur_bits[t] = __ldg(h_act + hbase[t] + (size_t) cg0 * 32 + lane);
-    uint8_t cur_sb0 = __ldg(blob + kW2ScalesOff + (size_t) cg0 * kLatent + (size_t) tile * 64 + lane);
-    uint8_t cur_sb1 = __ldg(blob + kW2ScalesOff + (size_t) cg0 * kLatent + (size_t) tile * 64 + lane + 32);
+    uint8_t cur_sb0 = (uint8_t) __ldcs(
+        reinterpret_cast<const char*>(blob + kW2ScalesOff + (size_t) cg0 * kLatent + (size_t) tile * 64 + lane));
+    uint8_t cur_sb1 = (uint8_t) __ldcs(
+        reinterpret_cast<const char*>(blob + kW2ScalesOff + (size_t) cg0 * kLatent + (size_t) tile * 64 + lane + 32));
     for (int cg = cg0; cg < cg0 + 32; ++cg) {
         uint16_t next_bits[BT];
         uint8_t next_sb0 = 0, next_sb1 = 0;
@@ -627,17 +636,25 @@ __device__ __forceinline__ void sparse_down_tile(const uint8_t* __restrict__ blo
 #pragma unroll
             for (int t = 0; t < BT; ++t)
                 next_bits[t] = __ldg(h_act + hbase[t] + (size_t) (cg + 1) * 32 + lane);
-            next_sb0 = __ldg(blob + kW2ScalesOff + (size_t) (cg + 1) * kLatent + (size_t) tile * 64 + lane);
-            next_sb1 = __ldg(blob + kW2ScalesOff + (size_t) (cg + 1) * kLatent + (size_t) tile * 64 + lane + 32);
+            next_sb0 = (uint8_t) __ldcs(
+                reinterpret_cast<const char*>(blob + kW2ScalesOff + (size_t) (cg + 1) * kLatent +
+                                              (size_t) tile * 64 + lane));
+            next_sb1 = (uint8_t) __ldcs(
+                reinterpret_cast<const char*>(blob + kW2ScalesOff + (size_t) (cg + 1) * kLatent +
+                                              (size_t) tile * 64 + lane + 32));
         }
         float hv[BT];
         uint32_t masks[BT], uni = 0;
 #pragma unroll
         for (int t = 0; t < BT; ++t) {
             const bool on = FULL || t < rows;
-            hv[t] = on ? f32_from_bf16(cur_bits[t]) : 0.0f;
-            const uint32_t m = __ballot_sync(0xffffffffu, cur_bits[t] != 0);
-            masks[t] = on ? m : 0u;
+            if (on) {
+                hv[t] = f32_from_bf16(cur_bits[t]);
+                masks[t] = __ballot_sync(0xffffffffu, cur_bits[t] != 0);
+            } else {
+                hv[t] = 0.0f;
+                masks[t] = 0u;
+            }
             uni |= masks[t];
         }
         if (uni != 0) {
@@ -648,26 +665,31 @@ __device__ __forceinline__ void sparse_down_tile(const uint8_t* __restrict__ blo
             for (int t = 0; t < BT; ++t) g[t][0] = g[t][1] = 0.0f;
             uint32_t m = uni;
             while (m != 0) {
-                int js[BATCH];
-                bool vs[BATCH];
+                int js[BATCH] = {};
+                bool vs[BATCH] = {};
 #pragma unroll
                 for (int u = 0; u < BATCH; ++u) {
-                    const int b = __ffs((int) m);
-                    vs[u] = b != 0;
-                    js[u] = b != 0 ? b - 1 : 0;
-                    m &= m - 1;
+                    if (m != 0) {
+                        const int b = __ffs((int) m);
+                        vs[u] = true;
+                        js[u] = b - 1;
+                        m &= m - 1;
+                    }
                 }
                 uint8_t ws[BATCH];
 #pragma unroll
-                for (int u = 0; u < BATCH; ++u) ws[u] = __ldg(wbase + (size_t) js[u] * kW2ColStride);
+                for (int u = 0; u < BATCH; ++u)
+                    if (vs[u]) ws[u] = (uint8_t) __ldcs(
+                        reinterpret_cast<const char*>(wbase + (size_t) js[u] * kW2ColStride));
 #pragma unroll
                 for (int u = 0; u < BATCH; ++u) {
+                    if (!vs[u]) continue;
                     float wlo, whi;
                     e2m1x2_f32(ws[u], wlo, whi);
 #pragma unroll
                     for (int t = 0; t < BT; ++t) {
                         const float hcol = __shfl_sync(0xffffffffu, hv[t], js[u]);
-                        const bool on = vs[u] && (((masks[t] >> js[u]) & 1u) != 0);
+                        const bool on = ((masks[t] >> js[u]) & 1u) != 0;
                         const float n0 = __fmaf_rn(wlo, hcol, g[t][0]);
                         const float n1 = __fmaf_rn(whi, hcol, g[t][1]);
                         g[t][0] = on ? n0 : g[t][0];
@@ -815,10 +837,14 @@ bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* task
                                   const int32_t* token_rows, const int32_t* count_dev, const float* x, uint16_t* h_act,
                                   int terms, int max_tasks, void* stream, const uint16_t* split_x) {
     if (max_tasks <= 0) return true;
-    if (terms == 1)
-        launch_verify<true, 1, 1>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, x, h_act,
-                                  split_x, stream);
-    else if (terms == 2)
+    if (terms == 1) {
+        if (max_tasks <= 10)
+            launch_verify<true, 1, 1>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, x, h_act,
+                                      split_x, stream);
+        else
+            launch_verify<true, 1, 4>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, x, h_act,
+                                      split_x, stream);
+    } else if (terms == 2)
         launch_verify<true, 2, 4>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, x, h_act,
                                   split_x, stream);
     else if (terms == 3)

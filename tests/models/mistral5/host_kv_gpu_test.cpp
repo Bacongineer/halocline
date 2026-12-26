@@ -291,6 +291,42 @@ void run_union_bf16_tests() {
         check(ok, label);
     }
 
+    for (int first_rows : {1, 3, 5}) {
+        SparseBatch batch{};
+        int row = 0;
+        for (int slot = 0; slot < 4; ++slot) {
+            const int rows = slot == 0 ? first_rows : 1;
+            const int width = slot == 2 ? 511 : 2048;
+            const bool swap = slot % 2 != 0;
+            const auto* dk = swap ? dev_v_d : dev_k_d;
+            const auto* dv = swap ? dev_k_d : dev_v_d;
+            const auto* kh = static_cast<const uint16_t*>(swap ? hv_dev : hk_dev);
+            const auto* vh = static_cast<const uint16_t*>(swap ? hk_dev : hv_dev);
+            auto* keys = k_new + (size_t) row * kRowStride;
+            auto* values = v_new + (size_t) row * kRowStride;
+            auto* indices = ids_d + row * kStride;
+            auto* map = remap_d + row * kStride;
+            gather_kv_rows_bf16_split_batch_ring(dk, dv, kh, vh, kPrefix, kRing, tags_d, indices, width, rows,
+                                                 k_old, v_old, kRowStride, nullptr);
+            sparse_attn(q_d + row * kHeads * kDim, k_old, v_old, nullptr, width, rows, kHeads, kDim, kScale,
+                        out_ref + row * kHeads * kDim, nullptr, kRowStride);
+            if (rows == 1) {
+                gather_kv_rows_bf16_split_batch_ring(dk, dv, kh, vh, kPrefix, kRing, tags_d, indices, width, rows,
+                                                     keys, values, kRowStride, nullptr);
+                batch.row[row] = {keys, values, nullptr, width};
+            } else {
+                check(gather_kv_rows_bf16_split_batch_ring_union(dk, dv, kh, vh, kPrefix, kRing, tags_d, indices,
+                                                                 width, nullptr, rows, keys, values, map, workspace_d,
+                                                                 nullptr), "batched BF16 gather");
+                for (int r = 0; r < rows; ++r) batch.row[row + r] = {keys, values, map + r * kStride, width};
+            }
+            row += rows;
+        }
+        sparse_attn_batch(q_d, batch, row, kHeads, kScale, out_new, nullptr);
+        check(same_device_bytes(out_ref, out_new, (size_t) row * kHeads * kDim * sizeof(float)),
+              "BF16 session grid matches independent ring gathers and attention");
+    }
+
     // Direct byte check of unique BF16 K/V scratch rows against the resolved source rows.
     {
         bool ok = gather_kv_rows_bf16_split_batch_ring_union(

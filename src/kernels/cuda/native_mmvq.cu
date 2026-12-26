@@ -490,14 +490,26 @@ __global__ void native_iq4_xs_mmvq_kernel(const IQ4XSBlock* __restrict__ w,
     pdl_wait();
     const int blocks_per_row = n_in / 256;
     float tmp[ROWS] = {};
-    for (int kbx = tid / 8; kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
-        const int kby = kbx * 8;
-        const int kqs = 4 * (tid % 8);
+    if (row0 + ROWS <= n_out) {
+        for (int kbx = tid / 8; kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+            const int kby = kbx * 8;
+            const int kqs = 4 * (tid % 8);
 #pragma unroll
-        for (int i = 0; i < ROWS; ++i) {
-            if (row0 + i < n_out) {
+            for (int i = 0; i < ROWS; ++i) {
                 const std::size_t block = std::size_t(row0 + i) * blocks_per_row + kbx;
                 tmp[i] += iq4_xs_q8_dot(w + block, x + kby, kqs);
+            }
+        }
+    } else {
+        for (int kbx = tid / 8; kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+            const int kby = kbx * 8;
+            const int kqs = 4 * (tid % 8);
+#pragma unroll
+            for (int i = 0; i < ROWS; ++i) {
+                if (row0 + i < n_out) {
+                    const std::size_t block = std::size_t(row0 + i) * blocks_per_row + kbx;
+                    tmp[i] += iq4_xs_q8_dot(w + block, x + kby, kqs);
+                }
             }
         }
     }
@@ -808,13 +820,24 @@ __global__ void native_small_mmvq_kernel(const Weight* __restrict__ w,
     const int row0 = ROWS * int(blockIdx.x);
     const int blocks_per_row = n_in / 32;
     float tmp[ROWS] = {};
-    for (int kbx = tid / (Qi / 2); kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
-        const int kqs = 2 * (tid % (Qi / 2));
+    if (row0 + ROWS <= n_out) {
+        for (int kbx = tid / (Qi / 2); kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+            const int kqs = 2 * (tid % (Qi / 2));
 #pragma unroll
-        for (int i = 0; i < ROWS; ++i) {
-            if (row0 + i < n_out) {
+            for (int i = 0; i < ROWS; ++i) {
                 const std::size_t block = std::size_t(row0 + i) * blocks_per_row + kbx;
                 tmp[i] += small_q8_dot(w + block, x + kbx, kqs);
+            }
+        }
+    } else {
+        for (int kbx = tid / (Qi / 2); kbx < blocks_per_row; kbx += BLOCKS_PER_ITER) {
+            const int kqs = 2 * (tid % (Qi / 2));
+#pragma unroll
+            for (int i = 0; i < ROWS; ++i) {
+                if (row0 + i < n_out) {
+                    const std::size_t block = std::size_t(row0 + i) * blocks_per_row + kbx;
+                    tmp[i] += small_q8_dot(w + block, x + kbx, kqs);
+                }
             }
         }
     }
@@ -1597,8 +1620,10 @@ void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in,
     // Short rows normally group two rows a block; for a small n_out that starves the SMs, keep one row a block.
     bool rows2 = n_in / F::DIV < F::BPI;
     if constexpr (std::is_same_v<F, IQ4XSTraits>) {
-        const int sms = device_sms();
-        if (rows2 && sms > 0 && n_out < 24 * sms) rows2 = false;
+        if (rows2) {
+            const int sms = device_sms();
+            if (sms > 0 && n_out < 24 * sms) rows2 = false;
+        }
     }
     if (rows2) {
         constexpr int ROWS = 2;
@@ -1685,7 +1710,8 @@ __device__ __forceinline__ void mv_mma(int (&d)[4], const uint32_t (&a)[4], uint
 __device__ __forceinline__ int2 mv_iq4_lookup(uint32_t q4, uint32_t t0, uint32_t t1, uint32_t t2, uint32_t t3) {
     const uint32_t sel = 0x32103210 | ((q4 & 0x88888888) >> 1);
     const uint32_t r0 = __byte_perm(__byte_perm(t0, t1, q4), __byte_perm(t2, t3, q4), sel);
-    const uint32_t r1 = __byte_perm(__byte_perm(t0, t1, q4 >> 16), __byte_perm(t2, t3, q4 >> 16), sel >> 16);
+    const uint32_t q4h = q4 >> 16;
+    const uint32_t r1 = __byte_perm(__byte_perm(t0, t1, q4h), __byte_perm(t2, t3, q4h), sel >> 16);
     return make_int2(__byte_perm(r0, r1, 0x6420), __byte_perm(r0, r1, 0x7531));
 }
 // The next block in chain order: kbx + 16 in the same chain, else the next chain's first.

@@ -145,7 +145,8 @@ void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16
                                  void* q8_out = nullptr);
 
 // LayerNorm over one vector of n values with BF16 weight and bias.
-void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream);
+void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream,
+                   void* q8_out = nullptr);
 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
@@ -178,13 +179,15 @@ void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float*
 // hidden is [rows][H] device, cat is [rows][2H] device, and the K/V stores write rows at consecutive
 // positions p0, p0+1, ... The projections run through bf16_proj_rows in the caller, not proj().
 void embed_rmsnorm2_rows(const uint16_t* table, const float* hidden, int H, int rows, float eps,
-                         const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
+                         const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream,
+                         void* q8_out = nullptr);
 void embed_rmsnorm2_f32_rows(const float* embed, const float* hidden, int H, int rows, float eps,
-                             const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
+                             const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream,
+                             void* q8_out = nullptr);
 void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream,
                   void* q8_out = nullptr);
 void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
-                    void* stream);
+                    void* stream, void* q8_out = nullptr);
 void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
                           int rows, void* stream);
 void store_sparse_kv_cell_mod(uint16_t* k_cache, uint16_t* v_cache, const int32_t* cell_dev, int add, int mod,
@@ -195,14 +198,20 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
 // Row r uses min(k + r, 2048) positions from idx[r][0..2048) or a contiguous prefix for null idx.
 // Queries and output have shape [rows][heads][head_dim].
-// One fast path: every call runs the shared K/V tile kernel (G heads per block, C-row K and V tiles in
-// dynamic shared). The model geometry is heads % 2 == 0, head_dim 256, 1 <= k <= 2048; any other geometry
-// is refused at launch. The tile kernel's barriers: __syncthreads after each K tile load before any dot
-// reads it, before the score phase writes shared, before each V tile load overwrites the tile buffer, and
-// before the next tile load; the softmax phases keep the per-head barriers of the per-head kernel. Threads
-// with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k when it is not null.
+// Decode uses the shared K tile kernel. Large prompt blocks can use online softmax.
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int rows,
                  int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride = 0);
+struct SparseBatch {
+    struct Row {
+        const uint16_t* keys;
+        const uint16_t* values;
+        const int32_t* indices;
+        int count;
+    } row[8];
+};
+/// One tile grid for independent BF16 decode rows. Indices refer to each row's own cache bases.
+void sparse_attn_batch(const float* q, const SparseBatch& batch, int rows, int heads, float scale, float* out,
+                       void* stream);
 /// sparse_attn whose selection length is read from device (`*k_dev + 1`, capped at 2048), for captured MTP steps.
 void sparse_attn_dyn_k(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
                        const int32_t* k_dev, int rows, int heads, int head_dim, float scale, float* out, void* stream,
@@ -265,7 +274,6 @@ void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, v
 void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream);
 void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream);
 void bf16_to_q8_0(const uint16_t* w, int64_t n, uint8_t* out, void* stream);
-void q8_set_bounds(int32_t* dst, int32_t rows, void* stream);
 void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
 void mxfp8_quantize_bf16(const uint16_t* weight_bf16, const uint32_t* qscale_f32, uint8_t* codes,
                          uint8_t* scales, int n_in, int n_out, void* stream);

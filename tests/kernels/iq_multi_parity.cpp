@@ -999,7 +999,6 @@ void check_dev_grouped(int w1, int w2, cudaStream_t s, std::mt19937& rng) {
                 return true;
             }();
             bool cfg_ok = ok1 && ok2 && ok3 && ok4;
-            const bool flags_ok = cfg_ok;
             long long diff_h_dev = -1, diff_h_nd = -1, diff_q = -1, diff_p_dev = -1, diff_p_nd = -1;
             bool tail_ok = true;
             // Reference: per-expert groups through the old per-column iq_mmvq sequence.
@@ -1439,8 +1438,8 @@ int main(int argc, char** argv) {
     check_mmvq_mma(s, rng);
     check_q8_1_indexed(s, rng);
     check_q8_1_finite(s, rng);
-    for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {22, 22}, {18, 18}, {21, 21}, {17, 16}}) {
-        check_single_grouped(w1, w2, s, rng);   // five IQ types plus the compact pack's IQ2_XS/IQ2_XXS mix
+    for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {22, 22}, {18, 18}, {21, 21}, {17, 16}, {21, 18}}) {
+        check_single_grouped(w1, w2, s, rng);
     }
     check_single_grouped_noop(s);
     check_mmvq_batch(s, rng);

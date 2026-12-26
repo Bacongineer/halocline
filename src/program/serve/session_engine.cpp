@@ -943,8 +943,8 @@ void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit, int cap_t, 
     if (w.T <= 1) w.from_sfx = false;
     const int T = w.T;
     std::copy(sl.dprob, sl.dprob + (T - 1), w.chance);
-    w.win.assign((size_t) T, 0);
-    w.out.assign((size_t) T, -1);
+    w.win.resize((size_t) T);
+    w.out.resize((size_t) T);
     w.win[0] = sl.x;
     std::copy(w.from_sfx ? sl.sbuf : sl.dr, (w.from_sfx ? sl.sbuf : sl.dr) + (T - 1), w.win.begin() + 1);
     halo::kernels::SamplerParams& sp = slot_sampling_[(size_t) b];

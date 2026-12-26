@@ -34,62 +34,85 @@ __device__ __forceinline__ float4 e4m3x4_to_f32(uint32_t w) {
     return make_float4(f0.x, f0.y, f1.x, f1.y);
 }
 
+template <int NT, bool Aligned, int OR>
 __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
-                                  const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
+                                  const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out) {
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
-    const int row = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
-    if (row >= n_out) return;
+    const int row = ((int) blockIdx.x * (int) (blockDim.x >> 5) + warp) * OR;
+    if (row + OR > n_out) return;
     const int blocks = n_in >> 5;
-    const uint8_t* c = codes + (size_t) row * (size_t) n_in;
-    const uint8_t* s = scales + (size_t) row * (size_t) blocks;
-    float acc[8];
+    const uint8_t* c[OR];
+    const uint8_t* s[OR];
 #pragma unroll
-    for (int t = 0; t < 8; ++t) acc[t] = 0.f;
+    for (int o = 0; o < OR; ++o) {
+        c[o] = codes + (size_t) (row + o) * (size_t) n_in;
+        s[o] = scales + (size_t) (row + o) * (size_t) blocks;
+    }
+    float acc[OR][NT];
+#pragma unroll
+    for (int o = 0; o < OR; ++o)
+#pragma unroll
+        for (int t = 0; t < NT; ++t) acc[o][t] = 0.f;
     for (int k0 = lane * 4; k0 < n_in; k0 += 128) {
-        if (k0 + 3 < n_in) {
-            const uint32_t cw = *reinterpret_cast<const uint32_t*>(c + k0);
-            const float sc = group_scale(s[k0 >> 5]);
-            float4 w = e4m3x4_to_f32(cw);
-            w.x *= sc; w.y *= sc; w.z *= sc; w.w *= sc;
+        if (Aligned || k0 + 3 < n_in) {
+            float4 w[OR];
 #pragma unroll
-            for (int t = 0; t < 8; ++t) {
-                if (t < n_tok) {
-                    const float4 xv = *reinterpret_cast<const float4*>(x + (size_t) t * n_in + k0);
-                    float a = acc[t];
-                    a = __fmaf_rn(w.x, xv.x, a); a = __fmaf_rn(w.y, xv.y, a);
-                    a = __fmaf_rn(w.z, xv.z, a); a = __fmaf_rn(w.w, xv.w, a);
-                    acc[t] = a;
+            for (int o = 0; o < OR; ++o) {
+                const uint32_t cw = __ldcs(reinterpret_cast<const uint32_t*>(c[o] + k0));
+                const float sc = group_scale(s[o][k0 >> 5]);
+                w[o] = e4m3x4_to_f32(cw);
+                w[o].x *= sc; w[o].y *= sc; w[o].z *= sc; w[o].w *= sc;
+            }
+#pragma unroll
+            for (int t = 0; t < NT; ++t) {
+                const float4 xv = *reinterpret_cast<const float4*>(x + (size_t) t * n_in + k0);
+#pragma unroll
+                for (int o = 0; o < OR; ++o) {
+                    float a = acc[o][t];
+                    a = __fmaf_rn(w[o].x, xv.x, a); a = __fmaf_rn(w[o].y, xv.y, a);
+                    a = __fmaf_rn(w[o].z, xv.z, a); a = __fmaf_rn(w[o].w, xv.w, a);
+                    acc[o][t] = a;
                 }
             }
         } else {
             for (int q = 0; q < 4 && k0 + q < n_in; ++q) {
-                const float sc = group_scale(s[(k0 + q) >> 5]);
-                const float w = sc * e4m3_to_f32(c[k0 + q]);
+                float w[OR];
 #pragma unroll
-                for (int t = 0; t < 8; ++t)
-                    if (t < n_tok) acc[t] = __fmaf_rn(w, x[(size_t) t * n_in + k0 + q], acc[t]);
+                for (int o = 0; o < OR; ++o) {
+                    const float sc = group_scale(s[o][(k0 + q) >> 5]);
+                    w[o] = sc * e4m3_to_f32(c[o][k0 + q]);
+                }
+#pragma unroll
+                for (int t = 0; t < NT; ++t) {
+                    const float xv = x[(size_t) t * n_in + k0 + q];
+#pragma unroll
+                    for (int o = 0; o < OR; ++o) acc[o][t] = __fmaf_rn(w[o], xv, acc[o][t]);
+                }
             }
         }
     }
 #pragma unroll
-    for (int t = 0; t < 8; ++t) {
-        if (t < n_tok) {
-            const float v = warp_sum(acc[t]);
-            if (lane == 0) y[(size_t) t * n_out + row] = v;
+    for (int t = 0; t < NT; ++t) {
+#pragma unroll
+        for (int o = 0; o < OR; ++o) {
+            const float v = warp_sum(acc[o][t]);
+            if (lane == 0) y[(size_t) t * n_out + row + o] = v;
         }
     }
 }
 
 __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
                                        const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
-    extern __shared__ unsigned char smem[];
+    extern __shared__ __align__(16) unsigned char smem[];
     uint8_t* scodes = smem;
     uint8_t* sscales = smem + n_in;
     const int row = (int) blockIdx.x;
     const int blocks = n_in >> 5;
     const uint8_t* c = codes + (size_t) row * (size_t) n_in;
     const uint8_t* s = scales + (size_t) row * (size_t) blocks;
-    for (int i = (int) threadIdx.x; i < n_in; i += (int) blockDim.x) scodes[i] = c[i];
+    const int n_words = n_in >> 2;
+    for (int i = (int) threadIdx.x; i < n_words; i += (int) blockDim.x)
+        reinterpret_cast<uint32_t*>(scodes)[i] = __ldcs(reinterpret_cast<const uint32_t*>(c) + i);
     for (int i = (int) threadIdx.x; i < blocks; i += (int) blockDim.x) sscales[i] = s[i];
     __syncthreads();
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
@@ -230,8 +253,36 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
         check("mxfp8_proj_rows");
         return;
     }
-    const unsigned grid = (unsigned) ((n_out + warps - 1) / warps);
-    mxfp8_proj_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(codes, scales, x, y, n_in, n_out, n_tok);
+    const bool pair = (n_out & 1) == 0;
+    const unsigned pair_grid = (unsigned) ((n_out + warps * 2 - 1) / (warps * 2));
+    const unsigned single_grid = (unsigned) ((n_out + warps - 1) / warps);
+#define MXFP8_CASE(N, OR, G)                                                                                \
+    case N:                                                                                                 \
+        if ((n_in & 127) == 0)                                                                              \
+            mxfp8_proj_kernel<N, true, OR><<<G, threads, 0, (cudaStream_t) stream>>>(                       \
+                codes, scales, x, y, n_in, n_out);                                                          \
+        else                                                                                                \
+            mxfp8_proj_kernel<N, false, OR><<<G, threads, 0, (cudaStream_t) stream>>>(                      \
+                codes, scales, x, y, n_in, n_out);                                                          \
+        break
+    if (pair) {
+        switch (n_tok) {
+            MXFP8_CASE(1, 2, pair_grid); MXFP8_CASE(2, 2, pair_grid);
+            MXFP8_CASE(3, 2, pair_grid); MXFP8_CASE(4, 2, pair_grid);
+            MXFP8_CASE(5, 2, pair_grid); MXFP8_CASE(6, 2, pair_grid);
+            MXFP8_CASE(7, 2, pair_grid); MXFP8_CASE(8, 2, pair_grid);
+            default: break;
+        }
+    } else {
+        switch (n_tok) {
+            MXFP8_CASE(1, 1, single_grid); MXFP8_CASE(2, 1, single_grid);
+            MXFP8_CASE(3, 1, single_grid); MXFP8_CASE(4, 1, single_grid);
+            MXFP8_CASE(5, 1, single_grid); MXFP8_CASE(6, 1, single_grid);
+            MXFP8_CASE(7, 1, single_grid); MXFP8_CASE(8, 1, single_grid);
+            default: break;
+        }
+    }
+#undef MXFP8_CASE
     check("mxfp8_proj");
 }
 

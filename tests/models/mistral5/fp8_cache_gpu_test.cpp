@@ -2607,6 +2607,56 @@ int main(int argc, char** argv) {
         cudaEventDestroy(a); cudaEventDestroy(b);
         cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(single_d); cudaFree(rows_d);
     }
+    // 14. FP8 tile attention (n_rows >= 64) matches per-row attention.
+    {
+        constexpr int rows = 64, heads = 16, dim = 256, cells = 32, k_base = 300;
+        constexpr float scale = 1.0f / 16.0f;
+        std::vector<uint8_t> cache_h((size_t) cells * kKvRowBytes, 0);
+        for (int s = 0; s < cells; ++s) {
+            std::vector<float> kh(256), vh(256);
+            for (int d = 0; d < 256; ++d) {
+                kh[d] = std::sin((float) (s * 131 + d) * 0.035f) * 0.7f;
+                vh[d] = std::cos((float) (s * 97 + d) * 0.021f) * 0.3f;
+            }
+            quantize_kv_row(kh.data(), vh.data(), cache_h.data() + (size_t) s * kKvRowBytes);
+        }
+        std::vector<float> q_h((size_t) rows * heads * dim);
+        for (size_t i = 0; i < q_h.size(); ++i) q_h[i] = std::sin((float) i * 0.017f) * 0.5f;
+        std::vector<int32_t> idx_h((size_t) rows * 2048, 0);
+        for (int r = 0; r < rows; ++r)
+            for (int j = 0; j < k_base + r; ++j) idx_h[(size_t) r * 2048 + j] = (r * 5 + j * 3) % cells;
+        uint8_t* cache_d = nullptr;
+        float *q_d = nullptr, *tile_d = nullptr, *ref_d = nullptr;
+        int32_t* idx_d = nullptr;
+        check(cudaMalloc(&cache_d, cache_h.size()) == cudaSuccess &&
+                  cudaMalloc(&q_d, q_h.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&idx_d, idx_h.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&tile_d, q_h.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&ref_d, q_h.size() * 4) == cudaSuccess,
+              "allocate FP8 tile attention buffers");
+        check(cudaMemcpy(cache_d, cache_h.data(), cache_h.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(q_d, q_h.data(), q_h.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(idx_d, idx_h.data(), idx_h.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload FP8 tile attention inputs");
+        kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, rows, heads, scale, tile_d, nullptr);
+        for (int r = 0; r < rows; ++r)
+            kernels::sparse_attn_fp8_batch(q_d + (size_t) r * heads * dim, cache_d, 0,
+                                           idx_d + (size_t) r * 2048, k_base + r, 1, heads, scale,
+                                           ref_d + (size_t) r * heads * dim, nullptr);
+        if (cuda_ok("sparse_attn_fp8 tile attention")) {
+            std::vector<float> a(q_h.size()), b(q_h.size());
+            check(cudaMemcpy(a.data(), tile_d, a.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(b.data(), ref_d, b.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "download FP8 tile attention");
+            float max_abs = 0.f, max_ref = 0.f;
+            for (size_t i = 0; i < a.size(); ++i) {
+                max_abs = std::fmax(max_abs, std::fabs(a[i] - b[i]));
+                max_ref = std::fmax(max_ref, std::fabs(b[i]));
+            }
+            check(max_abs <= 2e-5f * (1.f + max_ref), "FP8 tile attention matches per-row attention");
+        }
+        cudaFree(cache_d); cudaFree(q_d); cudaFree(idx_d); cudaFree(tile_d); cudaFree(ref_d);
+    }
     if (failures) {
         std::printf("%d FAILURE(S)\n", failures);
         return 1;

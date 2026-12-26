@@ -241,18 +241,14 @@ int main() {
         uint16_t *dw = nullptr, *dx = nullptr;
         uint8_t *dq8 = nullptr, *dxq = nullptr;
         float* dy = nullptr;
-        int32_t *dids = nullptr, *dbounds = nullptr;
         check(cudaMalloc(&dw, w.size() * 2) == cudaSuccess && cudaMalloc(&dx, x16.size() * 2) == cudaSuccess &&
                   cudaMalloc(&dq8, wbytes) == cudaSuccess && cudaMalloc(&dxq, xbytes) == cudaSuccess &&
-                  cudaMalloc(&dy, (size_t) rows * n_out * 4) == cudaSuccess &&
-                  cudaMalloc(&dids, rows * 4) == cudaSuccess && cudaMalloc(&dbounds, 2 * 4) == cudaSuccess,
+                  cudaMalloc(&dy, (size_t) rows * n_out * 4) == cudaSuccess,
               "Q8_0 MMQ product allocations");
         cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
         cudaMemcpy(dx, x16.data(), x16.size() * 2, cudaMemcpyHostToDevice);
         bf16_to_q8_0(dw, (int64_t) n_in * n_out, dq8, nullptr);
         halo::prefill::mmq::quantize_bf16(dx, dxq, n_in, rows, nullptr);
-        halo::prefill::mmq::iota(dids, rows, nullptr);
-        kernels::q8_set_bounds(dbounds, rows, nullptr);
         halo::prefill::mmq::load(GGML_TYPE_Q8_0, n_out);
         halo::prefill::mmq::Context ctx;
         halo::prefill::mmq::Product p;
@@ -260,11 +256,8 @@ int main() {
         p.type = GGML_TYPE_Q8_0;
         p.w_rows = n_out;
         p.w_cols = n_in;
-        p.expert_bytes = wbytes;
         p.n = 1;
         p.xq = dxq;
-        p.bounds = dbounds;
-        p.ids = dids;
         p.total_rows = rows;
         p.max_rows = rows;
         p.dst = dy;
@@ -285,7 +278,7 @@ int main() {
             }
         }
         check(ref2 > 0 && err2 < 0.0004 * ref2, "Q8_0 MMQ product stays near the BF16 reference");
-        cudaFree(dw); cudaFree(dx); cudaFree(dq8); cudaFree(dxq); cudaFree(dy); cudaFree(dids); cudaFree(dbounds);
+        cudaFree(dw); cudaFree(dx); cudaFree(dq8); cudaFree(dxq); cudaFree(dy);
     }
 
     {

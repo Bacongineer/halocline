@@ -82,7 +82,7 @@ __device__ void bitonic_sort_desc(uint64_t* keys, int n) {
         for (int span = 2; span <= min(n, 32); span <<= 1) v = warp_merge(v, span, i, mask);
         keys[i] = v;
     }
-    __syncthreads();
+    if (n >= 64) __syncthreads();
     for (int span = 64; span <= n; span <<= 1) {
         for (int d = span / 2; d >= 32; d >>= 1) {
             for (int pair = tid; pair < n / 2; pair += nt) {
@@ -95,7 +95,7 @@ __device__ void bitonic_sort_desc(uint64_t* keys, int n) {
             __syncthreads();
         }
         for (int i = tid; i < n; i += nt) keys[i] = warp_merge(keys[i], span, i, mask);
-        __syncthreads();
+        if (span * 2 <= n) __syncthreads();
     }
 }
 
@@ -137,12 +137,13 @@ __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t ro
         const int shift = 56 - 8 * pass;
         if (tid < 256) s_hist[tid] = 0;
         __syncthreads();
-        for (int i = tid; i < n; i += nt) {
-            const uint64_t key = score_key(sc[i], i);
-            if (pass == 0 || (key >> (shift + 8)) == (prefix >> (shift + 8))) {
-                const uint32_t b = (uint32_t) ((key >> shift) & 0xFFu);
-                atomicAdd(&s_hist[b], 1u);
-            }
+        for (int base = 0; base < n; base += nt) {
+            const int i = base + tid;
+            const uint64_t key = i < n ? score_key(sc[i], i) : 0ull;
+            const bool match = i < n && (pass == 0 || (key >> (shift + 8)) == (prefix >> (shift + 8)));
+            const uint32_t b = match ? (uint32_t) ((key >> shift) & 0xFFu) : 0xFFFFFFFFu;
+            const unsigned m = __match_any_sync(0xFFFFFFFFu, b);
+            if (match && (tid & 31) == __ffs(m) - 1) atomicAdd(&s_hist[b], (uint32_t) __popc(m));
         }
         __syncthreads();
         if (tid < 32) {
@@ -159,10 +160,14 @@ __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t ro
             int before = end - count;
             if (before < remaining && end >= remaining) {
                 int b = hi;
-                while (before + (int) s_hist[b] < remaining) before += (int) s_hist[b--];
+                int buck = (int) s_hist[b];
+                while (before + buck < remaining) {
+                    before += buck;
+                    buck = (int) s_hist[--b];
+                }
                 s_prefix = prefix | ((uint64_t) b << shift);
                 // A complete bucket ends the search, including exact ties on score bits.
-                s_remaining = before + (int) s_hist[b] == remaining ? 0 : remaining - before;
+                s_remaining = before + buck == remaining ? 0 : remaining - before;
             }
         }
         __syncthreads();
@@ -248,7 +253,8 @@ __global__ void mtp_indexer_scores_bf16_ring_dyn_kernel(
     const int slot_start = window > 0 ? start % cells : start;
     if (blockIdx.x == 0 && tid == 0 && npos_dev != nullptr) *npos_dev = n_pos > 0 ? n_pos - 1 : 0;
     for (int s = (int) blockIdx.x * 8 + warp; s < cells; s += (int) gridDim.x * 8) {
-        const int rel = (s - slot_start + cells) % cells;
+        int rel = s - slot_start;
+        if (rel < 0) rel += cells;
         if (n_pos <= 0 || rel >= n_pos) continue;
         const uint16_t* kk = rows + (size_t) s * 128;
         float kv[4];
@@ -483,10 +489,13 @@ __global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int3
     if (use_compact[row]) {
         const int n = (int) compact_n[row];
         const uint64_t* ck = compact_keys + (size_t) row * (size_t) compact_cap;
-        for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
-            const uint64_t key = ck[i];
-            if (shift != 56 && (key >> (shift + 8)) != (pref >> (shift + 8))) continue;
-            atomicAdd(&sh[(key >> shift) & 255u], 1u);
+        for (int base = (int) blockIdx.x * (int) blockDim.x; base < n; base += step) {
+            const int i = base + tid;
+            const uint64_t key = i < n ? ck[i] : 0ull;
+            const bool match = i < n && (shift == 56 || (key >> (shift + 8)) == (pref >> (shift + 8)));
+            const uint32_t b = match ? (uint32_t) ((key >> shift) & 255u) : 0xFFFFFFFFu;
+            const unsigned m = __match_any_sync(0xFFFFFFFFu, b);
+            if (match && (tid & 31) == __ffs(m) - 1) atomicAdd(&sh[b], (uint32_t) __popc(m));
         }
     } else {
         int n;
@@ -502,14 +511,17 @@ __global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int3
         const float* sc = scores + (size_t) row * (size_t) stride;
         const bool do_compact = bucket_count[row] <= (uint32_t) (compact_cap - kTopkMax);
         uint64_t* ck = compact_keys + (size_t) row * (size_t) compact_cap;
-        for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
-            const uint64_t key = score_key(sc[i], i);
-            if (do_compact && key >= pref) {
+        for (int base = (int) blockIdx.x * (int) blockDim.x; base < n; base += step) {
+            const int i = base + tid;
+            const uint64_t key = i < n ? score_key(sc[i], i) : 0ull;
+            if (i < n && do_compact && key >= pref) {
                 const uint32_t at = atomicAdd(&compact_count[row], 1u);
                 if (at < (uint32_t) compact_cap) ck[at] = key;
             }
-            if (shift != 56 && (key >> (shift + 8)) != (pref >> (shift + 8))) continue;
-            atomicAdd(&sh[(key >> shift) & 255u], 1u);
+            const bool match = i < n && (shift == 56 || (key >> (shift + 8)) == (pref >> (shift + 8)));
+            const uint32_t b = match ? (uint32_t) ((key >> shift) & 255u) : 0xFFFFFFFFu;
+            const unsigned m = __match_any_sync(0xFFFFFFFFu, b);
+            if (match && (tid & 31) == __ffs(m) - 1) atomicAdd(&sh[b], (uint32_t) __popc(m));
         }
     }
     __syncthreads();
@@ -521,6 +533,7 @@ __global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t*
                                       uint32_t* compact_n, uint32_t* compact_count) {
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
+    if (remaining[row] == 0) return;
     __shared__ uint64_t sp;
     __shared__ int srem;
     __shared__ uint32_t sbuck;
@@ -544,11 +557,12 @@ __global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t*
         int before = end - count;
         if (before < srem && end >= srem) {
             int b = hi;
-            while (before + (int) hist[(size_t) row * 256 + b] < srem) {
-                before += (int) hist[(size_t) row * 256 + b];
+            uint32_t buck = hist[(size_t) row * 256 + b];
+            while (before + (int) buck < srem) {
+                before += (int) buck;
                 --b;
+                buck = hist[(size_t) row * 256 + b];
             }
-            const uint32_t buck = hist[(size_t) row * 256 + b];
             sp |= (uint64_t) (uint32_t) b << shift;
             srem = before + (int) buck == srem ? 0 : srem - before;
             sbuck = buck;
@@ -613,11 +627,10 @@ __global__ void topk_ws_collect_kernel(const float* __restrict__ scores, const i
     }
 }
 
-__global__ void topk_ws_sort_kernel(const uint64_t* __restrict__ keys, const uint32_t* __restrict__ count, int rows,
-                                    int k, int32_t* __restrict__ out_idx) {
+__global__ void topk_ws_sort_kernel(const uint64_t* __restrict__ keys, const uint32_t* __restrict__ count, int k,
+                                    int32_t* __restrict__ out_idx) {
     __shared__ uint64_t s[kTopkMax];
     const int row = (int) blockIdx.x;
-    if (row >= rows) return;
     const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
     const int have = (int) count[row];
     for (int i = tid; i < k; i += nt) s[i] = i < have ? keys[(size_t) row * (size_t) k + i] : 0ull;
@@ -662,7 +675,7 @@ void topk_ws_launch(const float* scores, int n_rows, const int32_t* pos_dev, int
         scores, pos_dev, base_off, stride_off, row_stride, n_base, n_inc, k, compact_cap, prefix, count, keys,
         compact_keys, use_compact, compact_n);
     check("indexer_topk_ws collect");
-    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, count, n_rows, k, out_idx);
+    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, count, k, out_idx);
     check("indexer_topk_ws sort");
 }
 

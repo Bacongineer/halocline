@@ -257,6 +257,85 @@ int main() {
     }
 
     {
+        constexpr int N = 768;
+        std::vector<float> x(R * N), yref(R * N), yout(R * N);
+        std::vector<uint16_t> w(N, 0x3f80), bias(N, 0x3f00);
+        for (auto& v : x) v = rnd();
+        float* dx = dev_alloc(x);
+        float *dyref = nullptr, *dyout = nullptr;
+        uint16_t *dw = dev_alloc(w), *db = dev_alloc(bias);
+        const size_t row_blocks = (size_t) R * (N / 32);
+        const size_t vec_blocks = (size_t) (N / 32);
+        uint8_t *dqref = nullptr, *dqout = nullptr;
+        CK(cudaMalloc((void**) &dyref, yref.size() * sizeof(float)));
+        CK(cudaMalloc((void**) &dyout, yout.size() * sizeof(float)));
+        CK(cudaMalloc((void**) &dqref, row_blocks * 36));
+        CK(cudaMalloc((void**) &dqout, row_blocks * 36));
+        bool good = true;
+        {
+            k::layernorm_vec(dx, dw, db, N, 1e-5f, dyref, nullptr);
+            halo::kernels::quantize_q8_1_rows(dyref, 1, N, dqref, nullptr);
+            k::layernorm_vec(dx, dw, db, N, 1e-5f, dyout, nullptr, dqout);
+            CK(cudaMemcpy(yref.data(), dyref, N * sizeof(float), cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(yout.data(), dyout, N * sizeof(float), cudaMemcpyDeviceToHost));
+            std::vector<uint8_t> qr(vec_blocks * 36), qo(vec_blocks * 36);
+            CK(cudaMemcpy(qr.data(), dqref, qr.size(), cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(qo.data(), dqout, qo.size(), cudaMemcpyDeviceToHost));
+            good = std::memcmp(yref.data(), yout.data(), N * sizeof(float)) == 0 && same_bits(qr, qo);
+        }
+        {
+            k::layernorm_rows(dx, dw, db, N, R, 1e-5f, dyref, nullptr);
+            halo::kernels::quantize_q8_1_rows(dyref, R, N, dqref, nullptr);
+            k::layernorm_rows(dx, dw, db, N, R, 1e-5f, dyout, nullptr, dqout);
+            CK(cudaMemcpy(yref.data(), dyref, yref.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(yout.data(), dyout, yout.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            std::vector<uint8_t> qr(row_blocks * 36), qo(row_blocks * 36);
+            CK(cudaMemcpy(qr.data(), dqref, qr.size(), cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(qo.data(), dqout, qo.size(), cudaMemcpyDeviceToHost));
+            good = good && same_bits(yref, yout) && same_bits(qr, qo);
+        }
+        std::printf("layernorm vec/rows q8: %s\n", good ? "ok" : "MISMATCH");
+        ok = ok && good;
+        cudaFree(dx); cudaFree(dyref); cudaFree(dyout); cudaFree(dw); cudaFree(db); cudaFree(dqref); cudaFree(dqout);
+    }
+
+    {
+        constexpr int N = 768;
+        constexpr int ER = 2;
+        std::vector<float> embed(ER * N), hidden(ER * N), cat_ref(ER * 2 * N), cat_out(ER * 2 * N);
+        std::vector<uint16_t> we(N, 0x3f80), wh(N, 0x3f00);
+        for (auto& v : embed) v = rnd();
+        for (auto& v : hidden) v = rnd();
+        float *de = dev_alloc(embed), *dh = dev_alloc(hidden);
+        float *dcr = nullptr, *dco = nullptr;
+        uint16_t *dwe = dev_alloc(we), *dwh = dev_alloc(wh);
+        uint8_t *dqr = nullptr, *dqo = nullptr;
+        const size_t row_blocks = (size_t) (2 * N / 32);
+        const size_t blocks = (size_t) ER * row_blocks;
+        CK(cudaMalloc((void**) &dcr, cat_ref.size() * sizeof(float)));
+        CK(cudaMalloc((void**) &dco, cat_out.size() * sizeof(float)));
+        CK(cudaMalloc((void**) &dqr, blocks * 36));
+        CK(cudaMalloc((void**) &dqo, blocks * 36));
+        for (int r = 0; r < ER; ++r) {
+            uint8_t* qrow = dqr + (size_t) r * row_blocks * 36;
+            k::rmsnorm_vec(de + (size_t) r * N, dwe, N, 1e-5f, dcr + (size_t) r * 2 * N, nullptr, qrow, 0);
+            k::rmsnorm_vec(dh + (size_t) r * N, dwh, N, 1e-5f, dcr + (size_t) r * 2 * N + N, nullptr, qrow,
+                           N / 32);
+        }
+        k::embed_rmsnorm2_f32_rows(de, dh, N, ER, 1e-5f, dwe, dwh, dco, nullptr, dqo);
+        CK(cudaMemcpy(cat_ref.data(), dcr, cat_ref.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        CK(cudaMemcpy(cat_out.data(), dco, cat_out.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        std::vector<uint8_t> qr(blocks * 36), qo(blocks * 36);
+        CK(cudaMemcpy(qr.data(), dqr, qr.size(), cudaMemcpyDeviceToHost));
+        CK(cudaMemcpy(qo.data(), dqo, qo.size(), cudaMemcpyDeviceToHost));
+        const bool good = same_bits(cat_ref, cat_out) && same_bits(qr, qo);
+        std::printf("embed_rmsnorm2 f32 q8: %s\n", good ? "ok" : "MISMATCH");
+        ok = ok && good;
+        cudaFree(de); cudaFree(dh); cudaFree(dcr); cudaFree(dco); cudaFree(dwe); cudaFree(dwh);
+        cudaFree(dqr); cudaFree(dqo);
+    }
+
+    {
         constexpr int G = 24, GS = 64, T = 3;
         std::vector<float> x(T * G * GS), gate(T * G * GS), oref(T * G * GS), oout(T * G * GS);
         std::vector<uint16_t> w(G * GS, 0x3f80);

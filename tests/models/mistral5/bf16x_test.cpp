@@ -198,6 +198,94 @@ void run() {
             }
         compare_y(got, ref, "near map proj");
     }
+    {
+        constexpr int n_in = 64, n_out = 1540, n_tok = 3;
+        std::vector<uint16_t> src4((size_t) n_out * n_in);
+        for (int r = 0; r < n_out; ++r)
+            for (int k = 0; k < n_in; ++k) {
+                const uint16_t sign = (uint16_t) ((r + k) & 1) << 15;
+                const uint16_t expo = (uint16_t) (100 + (r * 7 + k * 3) % 120);
+                const uint16_t mant = (uint16_t) (r * 13 + k * 5) & 0x7F;
+                src4[(size_t) r * n_in + k] = (uint16_t) (sign | (expo << 7) | mant);
+            }
+        std::vector<float> x4((size_t) n_tok * n_in);
+        for (int t = 0; t < n_tok; ++t)
+            for (int k = 0; k < n_in; ++k)
+                x4[(size_t) t * n_in + k] = (float) (((t + 1) * (k + 3) % 19) - 9) * 0.03125f;
+        Device dx4(x4.size() * sizeof(float)), dy4((size_t) n_tok * n_out * sizeof(float));
+        dx4.upload(x4.data(), x4.size() * sizeof(float));
+        for (int mode = 0; mode < 2; ++mode) {
+            bf16x::HostTensor host4, dev4;
+            std::string err4;
+            (void) bf16x::encode_host(src4.data(), n_in, n_out, mode == 1, host4, err4);
+            require(err4.empty(), "OR4 host encode");
+            (void) bf16x::encode_host_device(src4.data(), n_in, n_out, mode == 1, dev4, err4);
+            require(err4.empty(), "OR4 device encode");
+            Device db(dev4.blocks.size() + 16), dro(dev4.row_off.size() * sizeof(uint32_t)),
+                dent(dev4.entries.empty() ? 4 : dev4.entries.size() * sizeof(uint16_t));
+            db.upload(dev4.blocks.data(), dev4.blocks.size());
+            dro.upload(dev4.row_off.data(), dev4.row_off.size() * sizeof(uint32_t));
+            if (!dev4.entries.empty()) dent.upload(dev4.entries.data(), dev4.entries.size() * sizeof(uint16_t));
+            Bf16xWeight w4{};
+            w4.blocks = reinterpret_cast<const uint8_t*>(db.p);
+            w4.row_blocks = n_in / 32;
+            if (mode == 1) {
+                w4.lossless = true;
+                w4.row_off = reinterpret_cast<const uint32_t*>(dro.p);
+                w4.entries = reinterpret_cast<const uint16_t*>(dent.p);
+            }
+            bf16x_proj(w4, reinterpret_cast<const float*>(dx4.p), reinterpret_cast<float*>(dy4.p), n_in, n_out, n_tok,
+                       false, nullptr);
+            require(cudaDeviceSynchronize() == cudaSuccess, "OR4 proj sync");
+            std::vector<float> got4((size_t) n_tok * n_out);
+            dy4.download(got4.data(), got4.size() * sizeof(float));
+            std::vector<uint16_t> decoded((size_t) n_out * n_in);
+            if (mode == 1) {
+                decoded = src4;
+            } else {
+                for (int r = 0; r < n_out; ++r)
+                    bf16x::decode_row_host(host4, r, decoded.data() + (size_t) r * n_in);
+            }
+            std::vector<float> ref4((size_t) n_tok * n_out, 0.f);
+            for (int t = 0; t < n_tok; ++t)
+                for (int o = 0; o < n_out; ++o) {
+                    double sum = 0.0;
+                    for (int k = 0; k < n_in; ++k) {
+                        uint32_t bits = (uint32_t) decoded[(size_t) o * n_in + k] << 16;
+                        float f;
+                        std::memcpy(&f, &bits, sizeof f);
+                        sum += (double) f * (double) x4[(size_t) t * n_in + k];
+                    }
+                    ref4[(size_t) t * n_out + o] = (float) sum;
+                }
+            compare_y(got4, ref4, mode == 0 ? "OR4 near proj" : "OR4 lossless proj");
+            if (mode == 0) {
+                std::vector<int32_t> map4((size_t) n_out);
+                for (int o = 0; o < n_out; ++o) map4[(size_t) o] = n_out - 1 - o;
+                Device dmap4(map4.size() * sizeof(int32_t));
+                dmap4.upload(map4.data(), map4.size() * sizeof(int32_t));
+                bf16x_proj_map_rows(w4, reinterpret_cast<const int32_t*>(dmap4.p),
+                                    reinterpret_cast<const float*>(dx4.p), reinterpret_cast<float*>(dy4.p), n_in, n_out,
+                                    n_tok, nullptr);
+                require(cudaDeviceSynchronize() == cudaSuccess, "OR4 map proj sync");
+                dy4.download(got4.data(), got4.size() * sizeof(float));
+                std::vector<float> refmap((size_t) n_tok * n_out, 0.f);
+                for (int t = 0; t < n_tok; ++t)
+                    for (int o = 0; o < n_out; ++o) {
+                        double sum = 0.0;
+                        const int src_row = map4[(size_t) o];
+                        for (int k = 0; k < n_in; ++k) {
+                            uint32_t bits = (uint32_t) decoded[(size_t) src_row * n_in + k] << 16;
+                            float f;
+                            std::memcpy(&f, &bits, sizeof f);
+                            sum += (double) f * (double) x4[(size_t) t * n_in + k];
+                        }
+                        refmap[(size_t) t * n_out + o] = (float) sum;
+                    }
+                compare_y(got4, refmap, "OR4 map proj");
+            }
+        }
+    }
 }
 
 }  // namespace

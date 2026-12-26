@@ -54,10 +54,9 @@ bool same_bits(float a, float b) {
     return x == y;
 }
 
-// Production widths: kBlobBytes (model.cpp:93), kTopK (:77), kMoeLatent (:73), kMoeHidden (:74), kExperts (:76) and
-// kMaxWindow (:70).  kFixExperts is the fixture's own expert set: enough ids for two churn tiers plus one window.
 constexpr int kBlob = 3342336, kTopk = 10, kLatent = 768, kHidden = 4096, kExperts = 512, kMaxWindow = 4;
-constexpr int kFixExperts = 128, kMaxSlots = 16;
+// Independent mirrors can reuse the same warm tier. Keep it disjoint from every measured window.
+constexpr int kWarmBase = kMaxWindow * kTopk, kFixExperts = 2 * kWarmBase, kMaxSlots = 16;
 constexpr int kGap = 4096;  // poisoned bytes after every blob of the resident and scratch arenas
 constexpr uint8_t kPoison = 0xa5;
 
@@ -330,16 +329,20 @@ int main() {
         for (size_t i = 0; i < 768 * 128; ++i) blobs[w2s + i] = (uint8_t) (125 + (rng() % 6));
     }
     Fixture f;
-    check(alloc_fixture(f), "device buffers allocated");
+    if (!alloc_fixture(f)) {
+        std::printf("FAIL grouped MoE device allocation: %s\n", cudaGetErrorString(cudaGetLastError()));
+        return 1;
+    }
     check(f.regions.in_resident_region(f.regions.resident_blob(0)) &&
               !f.regions.in_scratch_region(f.regions.resident_blob(0)),
           "I5 the resident and scratch blobs live in separate allocations");
     check(f.regions.guards_intact(), "I5 both arenas start poisoned");
-    cudaMemcpy(f.blobs, blobs.data(), blobs.size(), cudaMemcpyHostToDevice);
+    check(cudaMemcpy(f.blobs, blobs.data(), blobs.size(), cudaMemcpyHostToDevice) == cudaSuccess, "upload expert blobs");
 
     std::vector<float> x((size_t) kMaxWindow * kLatent);
     for (float& v : x) v = dist(rng) * 0.1f;
-    cudaMemcpy(f.x, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+    check(cudaMemcpy(f.x, x.data(), x.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "upload expert inputs");
+    if (failures) return 1;
     std::vector<float> all_weights((size_t) kMaxWindow * kTopk);
     for (float& v : all_weights) v = std::fabs(dist(rng));
 
@@ -369,7 +372,7 @@ int main() {
         check(compare_answers(f, T) == ReadbackResult::equal, name + ": W2 per-row blocks first change no output bit");
 
         ExpertCacheMirror hot(kExperts, kMaxSlots);
-        const std::vector<int32_t> tier = window_ids(68, kMaxWindow);  // 40 experts, disjoint from the block's ids
+        const std::vector<int32_t> tier = window_ids(kWarmBase, kMaxWindow);
         const PlannedBlock pre1 = plan_block(f, hot, tier, kMaxWindow);
         run_chunks(f, pre1, pre1.tables, kMaxWindow, all_weights);
         const PlannedBlock pre2 = plan_block(f, hot, tier, kMaxWindow);
@@ -384,8 +387,8 @@ int main() {
         check(compare_answers(f, T) == ReadbackResult::equal, name + ": W3 grouped blocks first change no output bit");
 
         ExpertCacheMirror churn(kExperts, 12);
-        const std::vector<int32_t> anchor = cycled_ids(48, 10, 2 * kTopk);      // ids 48..57, two rows
-        const std::vector<int32_t> contender = cycled_ids(58, 10, kMaxWindow * kTopk);  // ids 58..67, four rows
+        const std::vector<int32_t> anchor = cycled_ids(kWarmBase, kTopk, 2 * kTopk);
+        const std::vector<int32_t> contender = cycled_ids(kWarmBase + kTopk, kTopk, kMaxWindow * kTopk);
         int admitted = 0, evicted = 0, evicting_blocks = 0;
         const int steps[] = {0, 1, 1, 0, 0, 0, 0};  // 0 = anchor (2 rows), 1 = contender (4 rows)
         for (int step : steps) {
@@ -413,7 +416,7 @@ int main() {
         const std::vector<float> w(all_weights.begin(), all_weights.begin() + (size_t) T * kTopk);
         const std::vector<int32_t> ids = window_ids(0, T);
         ExpertCacheMirror mirror(kExperts, slots);
-        const std::vector<int32_t> tier = cycled_ids(108, 10, T * kTopk);  // 10 ids, four rows each
+        const std::vector<int32_t> tier = cycled_ids(kWarmBase, slots, T * kTopk);
         const PlannedBlock warm1 = plan_block(f, mirror, tier, T);
         run_chunks(f, warm1, warm1.tables, T, w);
         const PlannedBlock warm2 = plan_block(f, mirror, tier, T);

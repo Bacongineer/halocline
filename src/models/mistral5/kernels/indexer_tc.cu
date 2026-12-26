@@ -160,12 +160,13 @@ __global__ __launch_bounds__(64 * kQGroups) void indexer_scores_fp8_rows_tc_kern
 
         float acc[4][4] = {};
         if (qg * 8 < active) {
+            const int r0 = mt * 16 + g;
+            const int r1 = r0 + 8;
+            const int head = g & 3;
 #pragma unroll
             for (int step = 0; step < 8; ++step) {
                 const int kbase = 64 * (step >> 2) + 16 * c + 4 * (step & 3);
                 const int word = kbase >> 2;
-                const int r0 = mt * 16 + g;
-                const int r1 = r0 + 8;
                 const uint32_t w0 = *reinterpret_cast<const uint32_t*>(sk + r0 * kDim + swz_off(r0, word));
                 const uint32_t w1 = *reinterpret_cast<const uint32_t*>(sk + r1 * kDim + swz_off(r1, word));
                 const unsigned a0 = e4m3x2_f16x2(w0);
@@ -176,7 +177,6 @@ __global__ __launch_bounds__(64 * kQGroups) void indexer_scores_fp8_rows_tc_kern
                 for (int nf = 0; nf < 4; ++nf) {
                     if (qg * 8 + nf * 2 >= active) continue;
                     const int ql = qg * 8 + nf * 2 + (g >> 2);
-                    const int head = g & 3;
                     const int qrow = ql * 4 + head;
                     const uint32_t wq = *reinterpret_cast<const uint32_t*>(sq + qrow * kDim + swz_off(qrow, word));
                     const unsigned b0 = e4m3x2_f16x2(wq);
@@ -188,6 +188,8 @@ __global__ __launch_bounds__(64 * kQGroups) void indexer_scores_fp8_rows_tc_kern
 #pragma unroll
             for (int nf = 0; nf < 4; ++nf) {
                 if (qg * 8 + nf * 2 >= active) continue;
+                const int ql = qg * 8 + nf * 2 + (c >> 1);
+                const int r = q0 + ql;
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const int key_local = mt * 16 + g + 8 * h;
@@ -198,8 +200,6 @@ __global__ __launch_bounds__(64 * kQGroups) void indexer_scores_fp8_rows_tc_kern
                     const float p0 = __shfl_xor_sync(0xffffffffu, d0, 1);
                     const float p1 = __shfl_xor_sync(0xffffffffu, d1, 1);
                     if ((c & 1) == 0) {
-                        const int ql = qg * 8 + nf * 2 + (c >> 1);
-                        const int r = q0 + ql;
                         if (r < n_rows && key < n_max) {
                             const long long lim = (long long) n_base + (long long) r * (long long) n_inc;
                             if ((long long) key < lim) {

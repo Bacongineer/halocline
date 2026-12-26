@@ -38,8 +38,8 @@ __global__ void w1_kernel(const uint8_t* const* __restrict__ blobs, const float*
     const uint8_t* scales = blob + kW1Bytes + (size_t) r * 24;
     float acc = 0.f;
     for (int b = lane; b < 384; b += 32) {
-        const uint8_t c = codes[b];
-        const float sc = group_scale(scales[b >> 4]);
+        const uint8_t c = (uint8_t) __ldcs(reinterpret_cast<const char*>(codes + b));
+        const float sc = group_scale((uint8_t) __ldcs(reinterpret_cast<const char*>(scales + (b >> 4))));
         float lo, hi;
         e2m1x2_f32(c, lo, hi);
         const float slo = sc * lo;
@@ -64,7 +64,7 @@ __global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float*
     const int warp = (int) threadIdx.x >> 5, lane = (int) threadIdx.x & 31;
     const int row = (int) blockIdx.x;
     extern __shared__ float partial[];
-    for (int e = warp; e < n_exp; e += 5) {
+    for (int e = warp; e < n_exp; e += 10) {
         const uint8_t* blob = blobs[e];
         const uint8_t* codes = blob + kW2Off + (size_t) row * 2048;
         const uint8_t* scales = blob + kW2ScalesOff + (size_t) row * 128;
@@ -72,8 +72,8 @@ __global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float*
         float acc = 0.f;
         #pragma unroll 8
         for (int b = lane; b < 2048; b += 32) {
-            const uint8_t c = codes[b];
-            const float sc = group_scale(scales[b >> 4]);
+            const uint8_t c = (uint8_t) __ldcs(reinterpret_cast<const char*>(codes + b));
+            const float sc = group_scale((uint8_t) __ldcs(reinterpret_cast<const char*>(scales + (b >> 4))));
             float lo, hi;
             e2m1x2_f32(c, lo, hi);
             const float slo = sc * lo;
@@ -113,7 +113,7 @@ void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, co
     const unsigned g1 = (unsigned) ((n_exp * hidden + warps - 1) / warps);
     w1_kernel<<<g1, threads, 0, (cudaStream_t) stream>>>(blobs, x, scratch_h, n_exp, latent, hidden);
     check("mxfp4 w1");
-    w2_kernel<<<latent, 5 * 32, (size_t) n_exp * sizeof(float), (cudaStream_t) stream>>>(blobs, scratch_h, weights, out, n_exp);
+    w2_kernel<<<latent, 10 * 32, (size_t) n_exp * sizeof(float), (cudaStream_t) stream>>>(blobs, scratch_h, weights, out, n_exp);
     check("mxfp4 w2");
 }
 

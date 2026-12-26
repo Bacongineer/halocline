@@ -1,9 +1,7 @@
 // src/kernels/cpu/iq_avx512.cpp - the i-quant expert rows in 512-bit lanes, several tokens at once.
 //
-// ggml-cpu's x86 dot products for these formats are AVX2 and single-token: every token re-decodes the weights
-// and a sign is applied with five instructions per 32 values.  Here 64 values are decoded once (8 or 16 grid
-// lookups, one 64-bit sign mask, one vector of scales) and every token applies them with a masked subtract, a
-// `maddubs` and a `madd`.  The arithmetic is ggml's (ggml-cpu/quants.c, the `_generic` references): integer sums
+// Each token shares the decoded weights, sign mask and scales. A masked subtract applies the signs to Q8_K,
+// `maddubs` forms pairs and `dpwssd` accumulates the scaled products. The arithmetic is ggml's: integer sums
 // per block, times d_x * d_y * the format's constant - only the order of the float additions differs.
 //
 // IQ1_S (19) has an exact kernel, every token bit for bit ggml's single-token dot; so have IQ2_XXS, IQ2_XS and IQ1_M
@@ -11,8 +9,7 @@
 // Multi-token formats: IQ2_XXS (16), IQ2_XS (17), IQ3_XXS (18), IQ3_S (21), IQ2_S (22).
 //
 // The sign masks of IQ2_XXS, IQ2_XS and IQ3_XXS are built from their 7-bit indices with BMI2 (pdep, and pext for
-// IQ2_XS) and a byte parity rather than eight table loads.  IQ3_S and IQ2_S, whose grid index takes extra high bits,
-// look the grid up with one gather; the grids indexed by a plain byte keep scalar loads, which are faster there.
+// IQ2_XS) and a byte parity rather than eight table loads. The IQ3 formats decode all 64 grid indices with VBMI.
 #include "halo/kernels/cpu/iq_avx512.hpp"
 
 #define GGML_COMMON_DECL_CPP
@@ -121,35 +118,84 @@ template <> struct Fmt<22> {   // IQ2_S: d, qs[64] (32 grid bytes, 32 sign bytes
     }
 };
 
-template <> struct Fmt<18> {   // IQ3_XXS: d, qs[64] grid bytes, 8 x u32 (4 x 7-bit sign index + 4-bit scale)
-    static constexpr int bytes = 98;
-    static constexpr float K = 0.25f;
-    static inline void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) {
-        const uint8_t* q = b + 2 + 16 * j;
-        g = _mm512_set_epi32((int) iq3xxs_grid[q[15]], (int) iq3xxs_grid[q[14]], (int) iq3xxs_grid[q[13]], (int) iq3xxs_grid[q[12]],
-                             (int) iq3xxs_grid[q[11]], (int) iq3xxs_grid[q[10]], (int) iq3xxs_grid[q[9]], (int) iq3xxs_grid[q[8]],
-                             (int) iq3xxs_grid[q[7]], (int) iq3xxs_grid[q[6]], (int) iq3xxs_grid[q[5]], (int) iq3xxs_grid[q[4]],
-                             (int) iq3xxs_grid[q[3]], (int) iq3xxs_grid[q[2]], (int) iq3xxs_grid[q[1]], (int) iq3xxs_grid[q[0]]);
-        const uint32_t a = u32(b + 2 + 64 + 8 * j), c = u32(b + 2 + 64 + 8 * j + 4);
-        const uint64_t s = ksigns8((uint64_t) (a & 0x0FFFFFFFu) | ((uint64_t) (c & 0x0FFFFFFFu) << 28));
-        m = _cvtu64_mask64(s);
-        const int sa = 2 * (int) (a >> 28) + 1, sb = 2 * (int) (c >> 28) + 1;
-        sc = scales2(sa, sb);
+// Each permute selects one byte for every grid index in a block. IQ3_S has twice as many entries,
+// but its magnitudes fit in nibbles, so two planes still fit in the same 1 KiB.
+template <size_t N>
+struct alignas(64) Iq3Table {
+    uint8_t plane[N == 512 ? 2 : 4][N];
+
+    consteval explicit Iq3Table(const uint32_t (&grid)[N]) {
+        for (size_t i = 0; i < N; ++i) {
+            const uint32_t v = grid[i];
+            if constexpr (N == 512) {
+                if (v & 0xf0f0f0f0u) std::abort();  // The two magnitudes in each byte must fit without truncation.
+                plane[0][i] = (uint8_t) (v | (v >> 12));
+                plane[1][i] = (uint8_t) ((v >> 8) | (v >> 20));
+            } else {
+                for (int j = 0; j < 4; ++j) plane[j][i] = (uint8_t) (v >> (8 * j));
+            }
+        }
+    }
+
+    __m512i lookup(int p, __m512i idx, int base) const {
+        const auto* table = plane[p] + base;
+        const __m512i lo = _mm512_permutex2var_epi8(_mm512_load_si512(table), idx, _mm512_load_si512(table + 64));
+        const __m512i hi = _mm512_permutex2var_epi8(_mm512_load_si512(table + 128), idx, _mm512_load_si512(table + 192));
+        return _mm512_mask_blend_epi8(_mm512_movepi8_mask(idx), lo, hi);
     }
 };
 
-template <> struct Fmt<21> {   // IQ3_S: d, qs[64], qh[8], signs[32], scales[4]
+constexpr Iq3Table iq3xxs_table(iq3xxs_grid);
+constexpr Iq3Table iq3s_table(iq3s_grid);
+
+struct Iq3Block {
+    __m512i grid[4];
+
+    // Move consecutive groups of four indices into separate 128-bit lanes before the lane-local unpacks.
+    static __m512i transpose(__m512i v) {
+        return _mm512_permutexvar_epi32(_mm512_setr_epi32(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15), v);
+    }
+    void interleave(__m512i a, __m512i b, __m512i c, __m512i d) {
+        const __m512i ab0 = _mm512_unpacklo_epi8(a, b), ab1 = _mm512_unpackhi_epi8(a, b);
+        const __m512i cd0 = _mm512_unpacklo_epi8(c, d), cd1 = _mm512_unpackhi_epi8(c, d);
+        grid[0] = _mm512_unpacklo_epi16(ab0, cd0);
+        grid[1] = _mm512_unpackhi_epi16(ab0, cd0);
+        grid[2] = _mm512_unpacklo_epi16(ab1, cd1);
+        grid[3] = _mm512_unpackhi_epi16(ab1, cd1);
+    }
+};
+
+template <> struct Fmt<18> : Iq3Block {   // IQ3_XXS: d, qs[64] grid bytes, 8 x u32 (4 x 7-bit sign index + 4-bit scale)
+    static constexpr int bytes = 98;
+    static constexpr float K = 0.25f;
+    void load(const uint8_t* b) {
+        const __m512i idx = transpose(_mm512_loadu_si512(b + 2));
+        interleave(iq3xxs_table.lookup(0, idx, 0), iq3xxs_table.lookup(1, idx, 0),
+                   iq3xxs_table.lookup(2, idx, 0), iq3xxs_table.lookup(3, idx, 0));
+    }
+    void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) const {
+        g = grid[j];
+        const uint64_t aux = u64(b + 66 + 8 * j);
+        m = _cvtu64_mask64(ksigns8(_pext_u64(aux, 0x0fffffff0fffffffull)));
+        sc = scales2(2 * (int) ((aux >> 28) & 15) + 1, 2 * (int) (aux >> 60) + 1);
+    }
+};
+
+template <> struct Fmt<21> : Iq3Block {   // IQ3_S: d, qs[64], qh[8], signs[32], scales[4]
     static constexpr int bytes = 110;
     static constexpr float K = 1.0f;
-    static inline void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) {
-        const uint8_t* q = b + 2 + 16 * j;
-        // grid index l: q[l] | (high bit l of qh) << 8, sixteen lookups in one gather
-        const int h = (int) b[66 + 2 * j] | ((int) b[66 + 2 * j + 1] << 8);
-        const __m512i hb = _mm512_and_si512(_mm512_srlv_epi32(_mm512_set1_epi32(h),
-                                                              _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
-                                            _mm512_set1_epi32(1));
-        const __m512i idx = _mm512_or_si512(_mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*) q)), _mm512_slli_epi32(hb, 8));
-        g = _mm512_i32gather_epi32(idx, (const void*) iq3s_grid, 4);
+    void load(const uint8_t* b) {
+        const __m512i idx = _mm512_loadu_si512(b + 2);
+        const __mmask64 high = _cvtu64_mask64(u64(b + 66));
+        auto pair = [&](int p) {
+            return transpose(_mm512_mask_blend_epi8(high, iq3s_table.lookup(p, idx, 0), iq3s_table.lookup(p, idx, 256)));
+        };
+        const __m512i ac = pair(0), bd = pair(1), low = _mm512_set1_epi8(15);
+        interleave(_mm512_and_si512(ac, low), _mm512_and_si512(bd, low),
+                   _mm512_and_si512(_mm512_srli_epi16(ac, 4), low), _mm512_and_si512(_mm512_srli_epi16(bd, 4), low));
+    }
+    void decode(const uint8_t* b, int j, __m512i& g, __mmask64& m, __m512i& sc) const {
+        g = grid[j];
         m = _cvtu64_mask64(u64(b + 74 + 8 * j));
         const uint8_t s = b[106 + j];
         const int sa = 2 * (s & 15) + 1, sb = 2 * (s >> 4) + 1;
@@ -422,16 +468,18 @@ inline void row_dot(const uint8_t* row, int nblocks, const block_q8_K* const* y,
             _mm_prefetch((const char*) ahead, _MM_HINT_T0);
             _mm_prefetch((const char*) ahead + 64, _MM_HINT_T0);
         }
+        Fmt<TY> fmt;
+        if constexpr (TY == 18 || TY == 21) fmt.load(blk);
         __m512i acci[NT];
         for (int t = 0; t < NT; ++t) acci[t] = _mm512_setzero_si512();
         for (int j = 0; j < 4; ++j) {
             __m512i g, sc;
             __mmask64 m;
-            Fmt<TY>::decode(blk, j, g, m, sc);
+            fmt.decode(blk, j, g, m, sc);
             for (int t = 0; t < NT; ++t) {
                 const __m512i yv = _mm512_loadu_si512((const void*) (y[t][i].qs + 64 * j));
                 const __m512i ys = _mm512_mask_sub_epi8(yv, m, zero, yv);
-                acci[t] = _mm512_add_epi32(acci[t], _mm512_madd_epi16(_mm512_maddubs_epi16(g, ys), sc));
+                acci[t] = _mm512_dpwssd_epi32(acci[t], _mm512_maddubs_epi16(g, ys), sc);
             }
         }
         const float dx = h2f(u16(blk)) * Fmt<TY>::K;
@@ -468,8 +516,10 @@ void dot_rows_batch(const uint8_t* w, size_t row_bytes, int nblocks, const void*
             for (int t = 0; t < NT; ++t) accf[q][t] = _mm512_setzero_ps();
         for (int i = 0; i < nblocks; ++i) {
             const uint8_t* blk[R];
+            Fmt<TY> fmt[R];
             for (int q = 0; q < R; ++q) {
                 blk[q] = w + (size_t) (r + q) * row_bytes + (size_t) i * Fmt<TY>::bytes;
+                if constexpr (TY == 18 || TY == 21) fmt[q].load(blk[q]);
                 if (prefetch_ahead > 0) {
                     const uint8_t* ahead = blk[q] + (size_t) prefetch_ahead;
                     _mm_prefetch((const char*) ahead, _MM_HINT_T0);
@@ -489,10 +539,10 @@ void dot_rows_batch(const uint8_t* w, size_t row_bytes, int nblocks, const void*
                 for (int q = 0; q < R; ++q) {
                     __m512i g, sc;
                     __mmask64 m;
-                    Fmt<TY>::decode(blk[q], j, g, m, sc);
+                    fmt[q].decode(blk[q], j, g, m, sc);
                     for (int t = 0; t < NT; ++t) {
                         const __m512i ys = _mm512_mask_sub_epi8(yv[t], m, zero, yv[t]);
-                        acci[q][t] = _mm512_add_epi32(acci[q][t], _mm512_madd_epi16(_mm512_maddubs_epi16(g, ys), sc));
+                        acci[q][t] = _mm512_dpwssd_epi32(acci[q][t], _mm512_maddubs_epi16(g, ys), sc);
                     }
                 }
             }

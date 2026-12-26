@@ -30,7 +30,7 @@ __device__ __constant__ uint64_t kExp2fTab[32] = {
     0x3feee89f995ad3adULL, 0x3feeff76f2fb5e47ULL, 0x3fef199bdd85529cULL, 0x3fef3720dcef9069ULL,
     0x3fef5818dcfba487ULL, 0x3fef7c97337b9b5fULL, 0x3fefa4afa2a490daULL, 0x3fefd0765b6e4540ULL};
 
-__device__ __forceinline__ float glibc_expf(float x) {
+__device__ __forceinline__ float glibc_expf(float x, const uint64_t* tab) {
     const uint32_t bits = __float_as_uint(x);
     const uint32_t abstop = (bits >> 20) & 0x7ffu;
     if (abstop >= (__float_as_uint(88.0f) >> 20)) {
@@ -49,7 +49,7 @@ __device__ __forceinline__ float glibc_expf(float x) {
     const uint64_t ki = __double_as_longlong(kd);
     kd = __dadd_rn(kd, -shift);
     const double r = __dadd_rn(z, -kd);
-    uint64_t t = kExp2fTab[ki % 32];
+    uint64_t t = tab[ki % 32];
     t += ki << 47;
     const double s = __longlong_as_double(t);
     const double zz = __dadd_rn(__dmul_rn(c0, r), c1);
@@ -78,13 +78,16 @@ __global__ void router_topk_kernel(const float* __restrict__ logits, const float
     __shared__ unsigned s_keys[512];
     __shared__ float s_scores[512];
     __shared__ float s_sel[64];
+    __shared__ uint64_t s_tab[32];
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
+    if (tid < 32) s_tab[tid] = kExp2fTab[tid];
+    __syncthreads();
     if (tid < 512) {
         float score = 0.f;
         unsigned key = 0;
         if (tid < n_expert) {
-            score = 1.0f / (1.0f + glibc_expf(-logits[(size_t) row * n_expert + tid]));
+            score = 1.0f / (1.0f + glibc_expf(-logits[(size_t) row * n_expert + tid], s_tab));
             const float value = score + bias[tid];
             const unsigned bits = __float_as_uint(value == 0.f ? 0.f : value);
             key = (bits & 0x80000000u) ? ~bits : bits ^ 0x80000000u;

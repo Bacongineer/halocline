@@ -30,7 +30,7 @@ inline void check(const char* what) {
 // otherwise the device word is the last causal position, so row r has min(*k_dev + 1 + r, 2048) entries.
 __device__ __forceinline__ int gather_row_width(int nk_base, int row, const int32_t* k_dev) {
     if (k_dev == nullptr) return min(nk_base + row, 2048);
-    const int64_t end = (int64_t) *k_dev + 1 + (int64_t) row;
+    const int64_t end = (int64_t) __ldg(k_dev) + 1 + (int64_t) row;
     return end <= 0 ? 0 : end >= 2048 ? 2048 : (int) end;
 }
 
@@ -283,7 +283,6 @@ __global__ void __launch_bounds__(256) union_prepare_kernel(UnionWorkspace* __re
     if (reset_table) {
         for (int i = (int) threadIdx.x; i < kUnionTableCap; i += (int) blockDim.x)
             ws->stamp[i] = 0;
-        __syncthreads();
         if (threadIdx.x == 0) {
             ws->magic = kUnionMagic;
             ws->epoch = 1;

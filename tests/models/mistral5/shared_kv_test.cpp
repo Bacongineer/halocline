@@ -314,6 +314,25 @@ int main() {
         }
     }
 
+    {
+        using namespace halo::models::mistral5::kernels;
+        SparseBatch batch{};
+        batch.row[0] = {f.dkc, f.dvc, nullptr, 1};
+        batch.row[1] = {f.dvc, f.dkc, f.didx + kMaxK, 2048};
+        batch.row[2] = {f.dkc + 16 * kDim, f.dvc + 16 * kDim, nullptr, 129};
+        sparse_attn_batch(f.dq, batch, rows, kHeads, kScale, f.dout, nullptr);
+        for (int r = 0; r < rows; ++r) {
+            const auto& src = batch.row[r];
+            sparse_attn_ref_for_test(f.dq + r * width, src.keys, src.values, src.indices, src.count,
+                                     kHeads, kDim, kScale, f.dref + r * width, nullptr);
+        }
+        std::vector<float> got(rows * width), ref(got.size());
+        const size_t bytes = got.size() * sizeof(float);
+        CHECK(cudaMemcpy(got.data(), f.dout, bytes, cudaMemcpyDeviceToHost) == cudaSuccess);
+        CHECK(cudaMemcpy(ref.data(), f.dref, bytes, cudaMemcpyDeviceToHost) == cudaSuccess);
+        CHECK(std::memcmp(got.data(), ref.data(), bytes) == 0);
+    }
+
     // Large-row prompts take the online-softmax kernel; compare all rows with the per-head reference.
     {
         using namespace halo::models::mistral5::kernels;

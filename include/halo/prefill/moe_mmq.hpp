@@ -1,8 +1,7 @@
 // include/halo/prefill/moe_mmq.hpp - prompt-speed plan step 2b: the prompt path's experts through llama.cpp's MMQ
 // kernels (ggml-cuda mmq.cuh, MIT): the weights stay quantized and the activations are rounded to q8_1, the
 // products run on int8 tensor cores.  The dequantize-to-FP16 + cuBLAS path wrote ~10 MB of FP16 per expert and
-// multiplied in FP16; this reads the ~1.4-2 MB expert once.  A group of experts is gathered into one buffer
-// (`gather_*`, one launch per expert as its blob arrives) and multiplied in one launch per product.
+// multiplied in FP16. MMQ reads strided or individually addressed expert matrices in one launch per product.
 #pragma once
 
 #include <cstddef>
@@ -57,9 +56,15 @@ void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void
 /// bytes `quantize` writes when given those ids.
 void gather_q8(const void* xq, int64_t src_rows, const int32_t* ids, void* dst, int64_t rows, int64_t cols, void* stream);
 
-/// One launch over n experts whose weights lie `expert_bytes` apart from `w`: for expert e, the activation rows
-/// [bounds[e], bounds[e+1]) of `xq` (bounds on the device, n+1 entries) times its [w_rows, w_cols] matrix into
-/// dst rows of the same indices (`ld_dst` floats apart, via `ids`: dst row = ids[row], an identity table works).
+constexpr int kBlobGroupMax = 16;
+/// Host descriptor copied into the launch. Each device matrix consumes [bounds[e], bounds[e+1]) of xq.
+struct MatrixGroup {
+    const uint8_t* weights[kBlobGroupMax] = {};
+    int32_t bounds[kBlobGroupMax + 1] = {};
+};
+
+/// Supply a single matrix `w`, strided matrices (`w`, `expert_bytes`, device `bounds` and `ids`),
+/// or a `group` of individually addressed matrices. Without `ids`, output rows follow input order.
 /// `total_rows`: the rows of xq; `max_rows`: the most rows one expert has (the launch grid).
 struct Product {
     const void* w = nullptr;
@@ -75,6 +80,7 @@ struct Product {
     int64_t ld_dst = 0;
     /// The rows MMQ sizes its tile against (it takes its smallest tile of at least this many); 0: max_rows.
     int64_t opt_rows = 0;
+    const MatrixGroup* group = nullptr;
 };
 
 /// Readies on the current device every tile `Context::run` may launch for weights of `ggml_type` with `w_rows` rows (its
@@ -115,23 +121,6 @@ bool gather_native_group(const GatherGroup& g, size_t up_off, size_t gate_bytes,
                          void* gu_dst, size_t gu_stride, void* d_dst, size_t d_stride, void* stream,
                          size_t tail_off = 0, void* tail_dst = nullptr, size_t up_bytes = 0);
 
-/// A bounded batch of native expert blobs at scattered addresses for one MMQ batch: `src[i]` is expert i's blob,
-/// `rows[i]` its routed row count and `bounds` the prefix sums ([0] = 0) over those rows.
-struct BlobGroup {
-    static constexpr int kMax = 16;
-    const uint8_t* src[kMax] = {};
-    int32_t rows[kMax] = {};        // per-expert row count for bounds
-    int32_t bounds[kMax + 1] = {};  // [0]=0, prefix sums of rows
-    int n = 0;
-};
-constexpr int kBlobGroupMax = BlobGroup::kMax;
-/// Copies each src[i] blob (`blob_bytes`) to dst + i * dst_stride in 16-byte copies and the group's n + 1 prefix-sum
-/// bounds to bounds_dst.  Returns false (nothing launched) when n < 1 or n > kMax, dst or bounds_dst is null, a
-/// src pointer is null, blob_bytes is zero or not 16-byte aligned, dst_stride < blob_bytes or not 16-byte aligned,
-/// dst or a src pointer is not 16-byte aligned, bounds_dst is not 4-byte aligned, a row is negative, or the prefix
-/// sums do not fit int32.  Enqueues on stream without a host synchronisation.
-bool copy_blob_group(const BlobGroup& group, size_t blob_bytes, void* dst, size_t dst_stride, void* bounds_dst,
-                     void* stream);
 /// A the engine-pack Q2_0 expert blob (codes and fp16 scales in separate planes, gate/up rows interleaved) into GGUF
 /// Q2_0 blocks: gate/up [1280, 2560] at `gu_dst` (rows stay interleaved), down [2560, 640] at `d_dst`.  Same values.
 void gather_q2(const uint8_t* blob, void* gu_dst, void* d_dst, void* stream);

@@ -2,7 +2,9 @@
 
 > Measurement note: the numbers below are historical local development observations, not reproducible repository evidence or acceptance claims. Prefer a committed eval directory when one exists.
 
-**Current prefill: Q8_0 MMQ dense projections with split-BF16 fallback, one-term BF16 grouped experts (`--diag-mistral-moe-terms 2` for two), and the tensor-core WY GDP scan. The compact native pack batches native IQ expert MMQ products in groups of up to 16 experts with a staged device gather.**
+**Current prefill:** Dense projections use Q8_0 MMQ or split-BF16. Grouped BF16 experts use one term by default (`--diag-mistral-moe-terms 2` for two).
+Large blocks use the tensor-core WY GDP scan.
+Native IQ prompt batches read up to 16 expert matrices directly from their device addresses.
 **Decode and projection weights: BF16X near-lossless by default. `--trunk bf16` keeps the stored BF16 trunk, `--trunk bf16x-lossless` adds sparse overflow tables for exact BF16 weights, and `--trunk mxfp8` selects runtime MXFP8 block-32 quantization of the 112 `qscale_weight` matrices.** The opt-in MXFP8 path is lossy: a 16-token prompt diagnostic kept top-1 agreement at 100% with first-row KL 0.02518; an earlier 20-chunk MXFP8 pack gate measured KLD 0.00372 and top-1 97.27%.
 On the 59,995,682,610-byte Mistral5 pack, BF16X covers all 443 block-aligned BF16 tensors (9.452 GiB, 99.95% of BF16 bytes); with the packed GPU row layout, `bf16x` stores 6.81 GiB at 11.52 bpw with 2.087% clamped elements and 99.437% exact bits. `bf16x-lossless` adds the same row layout and 411 MiB of CSR overflow tables, and reconstructs every BF16 bit. On the 4x500k server, `bf16x` reduced GPU weights 7.96 to 5.72 GiB and grew the expert cache from 4,037 to 4,733 slots; after adding the packed GPU row layout it uses 5.73 GiB and 4,836 slots (15.05 GiB) with the three-slot slot-full-context layout. Lossless reduced GPU weights to about 6.07 GiB before the row-layout padding and grew it to 4,622 slots. Both modes loaded and served requests; the first 96-token check measured 82.2 tok/s (near-lossless) and 74.1 to 75.3 tok/s (lossless) against 68.1 tok/s for the initial BF16 check. Lossless weights restored all four greedy tokens and all four top-1 logits on the fixed-cache 16-token diagnostic; logits still differed by up to 0.58 from the different decode-kernel summation order and expert placement. On four natural wikitext test chunks (1,020 scored rows, rows 256..510), near-lossless against lossless with the same compressed decode kernels and fixed placement measured KLD mean 0.00115, median 0.00024, p99 0.01365, max 0.05487, and top-1 agreement 99.80%; this isolates weight compression from kernel summation order.
 The projection fallback splits each activation into two BF16 terms. Grouped experts use one BF16
@@ -25,13 +27,13 @@ input row.
 
 ## Which build to use
 
-Work in the repository root on local `m5-consolidated`.
+Use local `master` for the IQ3_S optimizations on the `m5-consolidated` base.
 The [branch guide](../branches/halo-mistral/README.md) describes the architecture and pack format.
 Use the measurements here for the integrated build.
 
 | Reference | Role |
 |---|---|
-| `m5-consolidated` | Current consolidated source and the new build artifact when validated. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
+| `m5-consolidated` | Integrated Mistral5 base with shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
 | Local Mistral5 pack | A local text pack with MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
 | Local NemoChonk IQ3_S pack | A local pack with IQ3_S source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices), and the BF16 Pixtral projector in `vision/mmproj`. |
@@ -51,9 +53,11 @@ target experts to MXFP4 slots: the local IQ3_S pack is 45,021,923,566 bytes agai
 3,530,486,464-byte MTP GGUF and 3,375,478,720-byte mmproj GGUF. Its `gguf` section is 4,330,037,248 bytes (1,081
 tensors), its `experts` section is 37,320,916,992 bytes (28 native IQ layers plus the MXFP4 MTP layer, 512 experts
 each), and its `vision/mmproj` section is 3,339,257,984 bytes (276 tensors). The MTP layer gives the pack its drafter;
-use the default `--spec` or `--spec 0` to disable drafting. Native IQ target experts and the MTP layer run on the GPU
-through the expert cache; the MXFP4 CPU expert assist does not apply. `--trunk bf16` and `--trunk bf16x` affect only
-stored BF16 matrices, not the source-quantized trunk or experts. Verify the pack with
+use the default `--spec` or `--spec 0` to disable drafting.
+Native IQ target experts and the MTP layer use the GPU expert cache.
+The CPU pool can process cache misses when the expert weights reside in RAM.
+`--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices, not the source-quantized trunk or experts.
+Verify the pack with
 `python3 tools/model_file.py verify PACK.halo`.
 On this pack BF16X covers the host embedding (about 432 MiB host RAM saved) and 134 small BF16 matrices (about
 45 MiB VRAM saved); `--trunk bf16` keeps the stored BF16 weights exact and avoids BF16X decode work when that small
@@ -72,6 +76,35 @@ Above eight rows, projections and the recurrent scan use the accelerated path. A
 experts and [BF16 index scoring](../branches/halo-mistral/TILED-INDEXER.md) also qualify.
 Decode keeps its arithmetic, but different prompt state can change every subsequent prediction.
 The [disk cache key](../src/program/serve/session_engine.cpp) separates all prompt modes.
+
+### IQ3_S expert execution
+
+- The pack name does not specify each matrix type. Read `experts.layout` for the W1 and W2 types and byte offsets.
+- The AVX-512 CPU pool uses VBMI byte permutes for all 64 IQ3 indices per block. VNNI accumulates scaled products.
+  IQ3_S uses two packed nibble planes. IQ3_XXS uses four byte planes. Both retain the Q8_K signs, scales and FP32 reduction order.
+- For prompt groups above eight rows, MMQ takes device pointers and row boundaries as launch arguments.
+  W1 and W2 read the cache or upload slots in place. No second weight buffer is necessary.
+  If the activation buffer cannot hold a batch, MMQ processes one expert at a time.
+- Dense projections and native expert batches write contiguous rows without device identity maps. Stream-K fixup uses the same row boundaries as the product.
+- Check `iq_avx512_test`, `mistral5_colmajor_down_test`, `mistral5_native_prompt_group_test` and `mistral5_prefill_parity_test`.
+  The prompt group test compares scattered and strided matrices at the W1, quantized activation and W2 boundaries.
+
+[CPU row benchmark](../evals/2026-12-25/mistral5-iq3s/run.py) and [samples](../evals/2026-12-25/mistral5-iq3s/results.txt):
+144 first-layer experts, one Ryzen 9 7950X3D thread, synthetic activations, median microseconds per matrix.
+Outputs matched `ac81c6f8` bitwise for one to eight tokens. The timings exclude quantization, scheduling and GPU work.
+
+| Tokens per expert | IQ3_S W1 control / VBMI | IQ3_XXS W2 control / VBMI |
+|---:|---:|---:|
+| 1 | 328.20 / 128.35 | 231.97 / 115.30 |
+| 3 | 389.69 / 193.02 | 276.81 / 168.57 |
+| 8 | 619.13 / 404.67 | 497.75 / 359.11 |
+
+### Batched BF16 attention
+
+One grid processes all BF16 decode rows. Each row uses its session's cache bases, selection indices and causal length.
+Streamed single rows gather directly. Multirow segments share selected cells within the session only.
+The [host KV test](../tests/models/mistral5/host_kv_gpu_test.cpp) compares four-session grids with independent attention launches.
+The [shared KV test](../tests/models/mistral5/shared_kv_test.cpp) compares mixed cache layouts with the per-head reference.
 
 ## Expert swapping and external engine notes
 
@@ -152,10 +185,12 @@ activation vector keeps read-only caching. On a warmed four-token microbenchmark
 For 1-8 row decode windows, the wide residual write and the next sublayer's wide read plus RMSNorm
 run in one 256-thread block per row (`wide_write_read`), bitwise equal to the separate kernels. The
 H=3072 kernels store the residual streams as packed BF16x4 vectors and read/write the update,
-output, and norm vectors as float4, including the separate-write and fused paths. Q8_1 activation
-quantization is fused into those wide readers/writers and into gated RMSNorm, RMSNorm rows/vectors
-and the clamped-ReLU² epilogue for both single and batched windows, with bitwise parity against the
-separate quantize launch. The BF16 matrices sharing the GDP input and the sparse K/V/indexer input
+output, and norm vectors as float4, including the separate-write and fused paths; three threads
+compute the gate factors in parallel. Q8_1 activation
+quantization is fused into those wide readers/writers and into gated RMSNorm, RMSNorm and LayerNorm rows/vectors,
+the drafter/MTP embed+hidden RMSNorm pair and the clamped-ReLU² epilogue for both single and batched windows, with bitwise parity against the
+separate quantize launch. Wide reader lanes quantize each 32-value block directly from their output
+registers in eight-lane groups, so no shared output buffer or extra barrier is needed. The BF16 matrices sharing the GDP input and the sparse K/V/indexer input
 use one `bf16_proj_batch` launch with the same per-row arithmetic as `bf16_gemv_fp32_mmvf_multi`.
 On paired
 49,379-token prompts the total `d_wide` GPU event time fell from 791.8 ms to 768.8 ms (-2.9%),
@@ -189,7 +224,8 @@ device logprobs by `embed_row_dev` from a mapped draft-row embedding table. The 
 most the last window's accepted drafts plus one, with a minimum of two. A short-context MTP graph variant selects
 the single-block dynamic top-k when the deepest draft position is within `kSparseTopK`; deeper chains use the
 workspace selector. Host-position indexer batches up to 128 rows use the single-block selector below 64 Ki keys
-and the shared 128-block compact workspace above it; BF16 row scoring tiles 16 query rows and the deep-context
+and the shared 128-block compact workspace above it; both radix selectors aggregate equal histogram
+buckets within each warp before updating shared memory. BF16 row scoring tiles 16 query rows and the deep-context
 score buffer holds at least 16 rows.
 
 Basalt-Ada's Mistral5 page describes swaps that replace cached copies of experts a conversation
@@ -226,7 +262,8 @@ benchmark measured 0.445 ms for FP32 against 0.171 ms for tensor-core at 1,025 r
 2,048 rows it measured 0.891 ms against 0.352 ms (2.53x). The shorter FP32 scan
 stays for blocks below 64 rows and measures `2.5e-7` relative L2.
 The tensor-core scan uses a 31.1 MiB shared VRAM scratch, 64 chunks of 24 packed head records, and
-1,024-row strips. Explicit CPU MXFP4 row prefetch is retained in the BF16 dot4 and W2 loops although
+1,024-row strips. Stage A writes adjacent BF16 `T` and `QK` entries as packed `__nv_bfloat162`
+pairs, copies solved `QK` eight values per thread, and scales only the lower triangle of `T`. Explicit CPU MXFP4 row prefetch is retained in the BF16 dot4 and W2 loops although
 isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts across alternating runs.
 
 ## Earlier 1,000,000-token configuration
@@ -245,18 +282,20 @@ The live 1,000,000-token load reports `1081 tensors, 2.45 GiB on the GPU; expert
 `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4611.5 MiB`, `expert scratch 102.0 MiB`,
 `expert cache: 8310 slots (17.47 GiB), first layer 464, last 249, draft 64, shared by 6 sessions`,
 `resident RAM mode: 14.85 GiB of experts in RAM (page-locked), 8310 in the GPU cache`, and
-`987 MiB of VRAM free with everything loaded`. Native target expert groups above eight rows batch their MMQ
-products in groups of up to 16 experts using a staged 16-byte gather (`copy_blob_group`), keeping the same MMQ
-arithmetic; smaller groups use iq_mmvq. During decode, native IQ decode/verify windows use the grouped single-W1
-clamped-ReLU² path (one W1 launch, one activation+quantize launch and one W2 launch over all routed entries,
-bitwise equal to the per-entry iq_mmvq sequence), with up to 8-row trunk projections routed through native_mmvq
-for Q8_0, Q4_K and IQ4_XS and the four quantized GDP input matrices issued in one heterogeneous `iq_mmvq_batch`
-launch. Q8_1 activation quantization is fused into wide residual read/write, gated RMSNorm, RMSNorm rows/vectors
+`987 MiB of VRAM free with everything loaded`.
+
+Native target expert groups above eight rows use MMQ. Smaller groups use `iq_mmvq`.
+Native IQ decode and verification group all routed entries into W1, clamped-ReLU² with quantization, and W2 launches.
+The results match the per-entry `iq_mmvq` sequence bitwise.
+Trunk projections of up to eight rows use `native_mmvq` for Q8_0, Q4_K and IQ4_XS.
+One `iq_mmvq_batch` launch covers the four quantized GDP input matrices.
+Q8_1 activation quantization is fused into wide residual read/write, gated RMSNorm, RMSNorm rows/vectors
 and the clamped-ReLU² epilogue, using the same block arithmetic and warp reduction order as the separate
 quantizer. Producers invalidate old cache keys before writing and mark the fused Q8_1 result after writing, so
 projections reuse the producer's quantization; prompt projections share one cached MMQ activation across matrices
 with the same input, width, rows and layout, and `wide_write_read` also serves prompt blocks. Prompt native expert
-groups fuse clamped-ReLU² into the D4 Q8_1 quantizer and keep the two-step path for non-D4 layouts. Tensor-core
+groups fuse clamped-ReLU² into the D4 Q8_1 quantizer and keep the two-step path for non-D4 layouts; the prompt
+dense and shared-expert native w1→w2 pair uses the same fused quantizer and falls back to the two-step path. Tensor-core
 GDP prompt blocks write BF16 Q/K directly from conv+SiLU+RMSNorm and feed stage A without an FP32 round trip.
 Native target experts and the embedded MXFP4 MTP layer offload resident-RAM misses to the 11-worker CPU
 pool (Q8_K activations, clamped ReLU² with BF16 rounding) while resident GPU work runs on the async MoE stream;
@@ -368,7 +407,15 @@ kernels for types 12/16/17/18/20/21/22/23 (one row a block, shared per-call term
 lane order): 30-38% faster at T=8 on 1024 x 3072 small-row shapes; GDP batch T=3/4 improved 6-7% with 8-warp
 staged activation for smem <=25 KiB; projection shapes improved 8-18% at T=4/8; native Q5_K now handles the GDP
 `wo` path bitwise; small width-768 IQ4_XS projections improved 9-11% by row-group launch thresholds; and the
-device-planned single-W kernels use global activation rows with no per-block staging barriers. MTP MXFP4 small-T
+device-planned single-W kernels use global activation rows with no per-block staging barriers. In decode windows
+of at most eight rows, `proj_batch` sends the sparse-attention QKV/indexer group, the MoE down/gate pair, the
+drafter QKV/indexer group and the MTP QKV/indexer group through `iq_mmvq_batch` with one shared Q8_1 activation,
+and groups plain BF16 matrices in the same set through `bf16_proj_batch`. The MTP group keeps the indexer
+projections with attention QKV before `idx_wqb` replaces the cached activation; batched MTP history rows also
+group `wk`, `wv` and `idx_wk` behind one RMSNorm activation, and single-row MTP history uses the same fused
+norms and projection group. The drafter's shortcut and attention RMSNorms write Q8_1 blocks alongside their
+float output for the following gate and QKV/indexer group, and its gate and down projections share one
+routed activation pass. MTP MXFP4 small-T
 kernels added one-warp W1/W2 dispatch, hoisted weight/scale fragments, branchless sparse W2 tiles (5.7-7.2x faster
 at T=1..3) and a one-warp device plan for <=32 entries (~8% faster). CPU native W1 activation and Q8_K
 quantization are fused into one register pass (bitwise equal; pool launch/wait uses atomic completion); the restore
@@ -621,7 +668,8 @@ BF16 weight matrices into global scratch or calls cuBLAS once per expert. `mxfp4
 the MXFP4 weight blocks into shared memory, reuses each weight fragment across up to 96 routed rows on
 the BF16 tensor cores, skips MMA work for 16-row tiles beyond the task's active row count, and fuses
 the squared-ReLU activation into the w1 epilogue. One prefill work item covers 256 output rows with
-256 threads, so the activation tile is staged once per 256 output rows instead of 128. A paired
+256 threads, so the activation tile is staged once per 256 output rows instead of 128. The w2 path
+skips the w1 row-index barrier, and the activation base pointer is hoisted out of the 16-row tile loop. A paired
 49,364-token profile run measured `f_moe` 3,154 ms in the second baseline arm against 2,874 and
 2,719 ms in the two new-build arms (-8.9% and -13.8%; the first baseline arm hit a 5,174 ms transient),
 with all 128 greedy output token IDs identical. The production
@@ -719,9 +767,10 @@ each CTA reuses its staged query rows across key tiles; the decode launcher uses
 query grid. On a 128-row, 49,152-key microbench the prompt kernel measured 0.213 ms before the grid
 cap and 0.149 ms after (-30%); the 4-row dynamic decode kernel measured 0.049 ms before and 0.042 ms
 after (-14%). Sparse attention uses the single-pass F16 tensor-core online kernel for long prompt
-blocks and the batched kernel for short blocks. Online prompt calls with at least 512 keys split the
+blocks and the batched kernel for short blocks; the small-row BF16 kernel reuses its score
+shared-memory array for normalized probabilities. Online prompt calls with at least 512 keys split the
 key range to target 256 blocks (up to 16 splits), using the score buffer for partial outputs and
-per-split softmax state, then combine the splits before the next batch. On the 128-row, 2,048-key
+per-split softmax state, then combine the splits before the next batch. The online kernel resolves each selected cache row and its K scales once per key tile and reuses that row pointer for the V load; its split combine computes the maxima, weights and denominator once per head block and shares them. On the 128-row, 2,048-key
 microbench the online kernel measured 0.756 ms unsplit and 0.629 ms with two splits (-17%); an
 8-row batch measured 0.760 ms unsplit and 0.107 ms with eight splits. Split and unsplit attention
 outputs agreed within `1e-5` on the parity fixture (`2e-4` relative tolerance). A 49,364-token
@@ -763,6 +812,132 @@ weight A-B-B-A comparison matched all 128 greedy tokens of the previous default 
 experts in all four arms. A full 100-chunk paired KLD/PPL gate has not run for the Q8_0 and grouped
 one-term defaults; run it against a compatible frozen base before treating the quality trade as
 settled.
+
+### 2026-12-25 path updates
+
+- The native prompt expert path returns after a grouped kernel covers the whole chunk instead of
+  recomputing its large expert groups through MMQ. It quantizes the block activations once per
+  layer and gathers each pending group's Q8 rows with `mmq::gather_q8`. Grouped-task metadata moves
+  to the device in one packed copy per chunk.
+- Small-row BF16 projections use two-row output reuse for two- and three-row windows. The masked
+  draft-head projection dispatches an exact row-count kernel for one to eight rows.
+- Device-planned MoE statistics update routing heat, residency stamps and adaptive usage in one
+  pass over the entries.
+- `decode_batch` no longer copies each peer's full logits window. Every session, including the
+  lead, reads its row slice through a generation- and window-bounded view of the combined logits
+  until the next forward on the model.
+- BF16X and MXFP8 small-row projection kernels dispatch exact one-to-eight-row templates and
+  remove runtime row-tail guards. Small-output BF16X kernels pair two output rows per block and
+  MXFP8 kernels pair two rows per warp, sharing activation loads in both cases. MXFP8 projections
+  with a 128-aligned input width also skip per-block tail checks. The masked BF16 map projection
+  drops its dead partial-block path because callers guarantee an eight-aligned input width.
+- Large BF16X projections and mapped BF16 draft-head projections compute four output rows per
+  warp (or two when the output width is not a multiple of four), sharing each activation load
+  across those rows.
+- BF16X dequantization applies lossless overflow entries inside the same per-row warp kernel
+  instead of a second launch, and mapped BF16X projections skip packed decode and FMA work
+  for masked-out output rows.
+- The BF16 and BF16X fused GDP window kernels compute four output columns per thread group and
+  share each activation load across those columns. They keep the per-column accumulation and
+  reduction order of the separate projections.
+- `draft_batch` setup waits with per-session events instead of draining each session stream on
+  the host. Window buffers in the serving scheduler resize in place without refilling values
+  that the window fill overwrites.
+- Grouped expert combine kernels use two-dimensional row and column grids, removing per-element
+  division and keeping each row's partial reads coalesced.
+- CPU column-major sparse W2 processes two token rows per pass and shares column masks and
+  weight decode between them. Single-row tasks keep the existing sparse tile path.
+- The GPU sparse column-major W2 kernel skips inactive slots in each unrolled mask chunk
+  instead of loading and accumulating duplicate column zero entries.
+- The final hidden BF16 rounding kernel processes four floats per thread with float4 loads
+  and stores. Residual addition uses the same four-float vector path, and wide-stream
+  initialization converts and stores four elements per thread.
+- `clamped_relu2` and its BF16-output variant use the same four-element vector path when
+  aligned, with the scalar kernel retained for other lengths and alignments.
+- F32-to-BF16 conversion, split conversion, and residual conversion process four aligned
+  elements per thread with vector loads and packed stores.
+- Embedding kernels convert four aligned BF16 elements with uint2 loads and float4 stores,
+  and the unquantized RMSNorm and LayerNorm output passes use the same four-element vector
+  path.
+- IQ4_XS multi-row launches query the device SM count only when two-row grouping is eligible;
+  sparse-down verify skips empty trailing ballot slots and duplicate codebook shifts.
+- Single-column IQ4_XS and small-quant native MMVQ kernels run full row blocks without
+  per-block row guards and keep the guarded loop only for the last partial block.
+- GDP stage A shares its query fragment across the two QK blocks in work item 6, and stage B
+  hoists its loop-invariant lane and output-tile indices.
+- The GDP tensor-core stage A triangular inverse uses fixed unrolled loops with predicates so
+  the inverse column stays in registers. Stage B polls each barrier only on lane 0 and fuses
+  the final update loop to reuse one fragment set across both state MMAs.
+- BF16 ReLU² projections use a direct XOR warp sum for the selected output lane, and the FP8
+  indexer tensor-core kernel hoists row and head indices out of its inner loops.
+- Grouped MXFP4 warp sums unroll their shuffle tree, and BF16X lossless correction entries use
+  streaming loads matching the split projection path.
+- BF16 warp, shared-memory and mapped projection kernels use streaming loads for weight
+  fragments, avoiding L2 pollution from weights that are not reused across blocks.
+- Large-row BF16 projections, GDP input projections and batched BF16 projections use streaming
+  weight loads so the shared input activations stay cached. BF16-to-Q8 conversion uses the
+  read-only cache and explicit launch bounds for its fixed launch geometry.
+- Per-row MXFP4 W1/W2 and grouped expert kernels stream their one-shot code and scale bytes so
+  each token's reused activations remain cached. Sparse column-major decode W2 uses the same
+  streaming loads for its selected code and scale bytes. BF16X GDP lossless corrections use
+  the same streaming entry loads as the other BF16X projection paths.
+- The router copies its 32-entry exp2 table into shared memory once per block instead of reading
+  divergent constant-memory entries for every expert.
+- The single and batched GDP window kernels compute each head's decay exponent once per
+  timestep in the control thread instead of once per output state row, and compute the
+  query scale once per block. The gated RMSNorm window uses a two-dimensional grid so each
+  block reads its row and group directly. Their state and snapshot transpose loops unroll
+  four rows to overlap global loads and stores. Gated RMSNorm kernels omit per-thread group
+  bounds checks because their block size equals the group size.
+- Multi-token one-term grouped verify W1 launches use four warps per block so the activation
+  tile is staged once per 64 output rows; single-token windows keep the one-warp path.
+- The grouped prompt expert kernel loads each weight fragment and scale word once per four K
+  steps instead of once per step, matching the verify kernel. It pairs adjacent lanes on the
+  two 16-byte halves of each 32-byte row stage so a warp instruction touches 16 row sectors
+  instead of 32. The grouped verify kernel uses the same lane-pair mapping for its smaller
+  row blocks.
+- The paired embedding/RMSNorm MTP history kernels write normalized rows once instead of
+  storing raw rows and reading them back.
+- The Q8-fused RMSNorm vector and row kernels quantize each warp's block directly from
+  registers, removing the shared output buffer and its barrier.
+- Sparse KV and indexer row stores use float4 loads and packed uint2 BF16 stores when
+  aligned, with the scalar row path retained for other shapes. The single-row and cell-mod
+  sparse stores use the same vector path.
+- KV gather kernels read the device causal position through the read-only cache, and union
+  workspace preparation drops a redundant reset barrier before the count reset.
+- FP8 tile attention loads 16-byte key rows and converts E4M3 pairs shared across its grouped
+  heads, keeping the single-head accumulation order, and unrolls its value accumulation loop.
+  Its per-head softmax phases share block barriers across all grouped heads while keeping
+  each head's reduction order. The GPU check compares the tile path against per-row attention.
+- MTP shared-expert w1 projections use the fused clamped-ReLU² projection epilogue for
+  non-MXFP8 weights, removing the separate activation pass in the draft chain.
+- Grouped MXFP4 blocks use one run-length pass for duplicate experts; the device MoE plan
+  specializes `TOPK=10`, and the topk-10 combine preloads its shared descriptors once per
+  block. The prefill combine also specializes and unrolls its top-10 accumulation loop.
+- The multi-token verify W2 kernel skips the W1 row-index barrier and hoists row positions
+  out of the head loop.
+- The batched FP8 split-attention combine computes the shared block maximum once.
+- The sparse attention tile kernel reads V rows directly instead of staging a second shared
+  tile, removing the V-tile fill and barriers while keeping K rows staged. It computes the
+  softmax reciprocal once in the control thread. The single-pass online kernel uses the same
+  direct V read and drops the per-chunk barrier that protected the removed V tile. The tile
+  kernel batches both grouped heads' softmax phases behind shared barriers while keeping the
+  frozen per-head reduction order. The online kernel keeps its chunk maximum in registers
+  instead of relaying it through shared memory.
+- The workspace top-k sort reads rows from its launch grid without a redundant guard. FP8
+  indexer score kernels load each row scale only on lane 0, and GDP preparation and control
+  kernels cache the shared channel index for their bias and log-scale lookups. The bitonic
+  workspace sort skips cross-warp barriers when n is below 64 or the final span is done,
+  completed rows exit selection early, and the bucket walk reuses each histogram count. MTP
+  ring index and score relabeling uses conditional wraparound instead of integer modulo.
+- MXFP8 large-row projection stages its weight row with vectorized streaming loads. The
+  per-row MXFP4 W2 kernel uses ten warps to cover the top-10 experts in one pass, and the
+  top-10 device combine uses 256-thread blocks to reduce descriptor preload and barrier count.
+- The paired embedding/RMSNorm and row norm kernels hoist their Q8 row bases out of the
+  element loops.
+- CPU BF16 W2 upload advances row pointers, and W2 tiles precompute their row pointers.
+
+These changes remove redundant work; no new end-to-end wall-time claim is recorded yet.
 
 ## CPU expert assist
 
@@ -850,8 +1025,10 @@ decoding starts.
 
 Concurrent slot windows decode together through `ModelSession::decode_batch`. The server packs
 active slot windows into groups of at most 8 rows; the lowest active slot runs the combined row
-forward in its decode row arena, then copies each session's hidden rows and logits back and samples
-each session on the combined stream. Shared projections, routed and shared experts, FFN and output
+forward in its decode row arena, copies each session's hidden rows back, samples each session from
+its slice of the combined logits buffer on the combined stream, and keeps a generation-checked
+view of those logits rows for later resampling and log-probability reads. Shared projections,
+routed and shared experts, FFN and output
 head read weights once across all rows of the group. Batched GDP convolution, recurrence and gated
 RMSNorm take one descriptor per session and keep state and verification slots isolated per session;
 sparse KV/indexer writes and attention, indexer selection, logits, sampling and MTP drafting stay
