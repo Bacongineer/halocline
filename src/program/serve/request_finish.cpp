@@ -71,7 +71,7 @@ Flow Request::complete() {
         return Flow::error;
     }
     if (runtime_.admit_slot >= 0) {   // --batch: BADM <slot> <1 = continues in the batch windows | 0 = done>
-        const bool pending_stop = runtime_.bs[(size_t) runtime_.admit_slot].stop;
+        BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
         bool cont = ram_out ? false : in_slot ? !cancelled && (int64_t) runtime_.live.size() == p
                             : !cancelled && produced_n == 1 && runtime_.admit_max_new > 1 && std::strcmp(finish, "length") == 0 &&
                               (int64_t) runtime_.live.size() == p;
@@ -89,13 +89,13 @@ Flow Request::complete() {
             }
         } else if (cont && !runtime_.copy_to_slot(runtime_.admit_slot, runtime_.live, runtime_.err)) {
             halo::log::error("halo serve", "batch admission failed: %s", runtime_.err.c_str());
-            runtime_.bs[(size_t) runtime_.admit_slot].cached = false;   // its sessions may be half written
+            sl.cached = false;   // its sessions may be half written
             cont = false;
         }
         if (cont) {
             if (runtime_.slot0_solo() && runtime_.admit_slot == 0) runtime_.live_ok = false;   // the batch windows move the state on
             slot_set_sampling(runtime_.admit_slot);   // the request's own sampling, row by row
-            BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
+            const bool pending_stop = sl.stop;
             sl = BSlot{};
             sl.active = true;
             sl.stop = pending_stop;
@@ -108,7 +108,7 @@ Flow Request::complete() {
             sl.t0 = Clock::now();
             sl.cvec = runtime_.cvec_cached;
             sl.lp_top = req_logprobs;
-                            sl.guard = std::move(gguard);   // the request's grammar, already past the tokens the request decoded here
+            sl.guard = std::move(gguard);
             const size_t taken_tokens = runtime_.live.size();
             // the slot keeps its conversation's longest checkpoint (its next turn) and its shortest (the
             // system prompt, which other requests may share)
@@ -116,7 +116,8 @@ Flow Request::complete() {
             size_t best_i = none, root_i = none;
             for (size_t i = 0; i < runtime_.checks.size(); ++i) {
                 const ConvCheckpoint& c = runtime_.checks[i];
-                if (c.ids.size() < runtime_.live.size() &&
+                // A slot that starts decoding in the batch still holds exactly the prompt checkpoint.
+                if (c.ids.size() <= taken_tokens &&
                     halo::core::conversation_ids_equal(c.ids.data(), c.ids.size(), runtime_.live.data())) {
                     if (best_i == none || c.ids.size() > runtime_.checks[best_i].ids.size()) best_i = i;
                     if (root_i == none || c.ids.size() < runtime_.checks[root_i].ids.size()) root_i = i;
@@ -144,6 +145,8 @@ Flow Request::complete() {
             }
             halo::log::info("halo batch", "slot %d takes %lld tokens (copied in %.1f ms)", runtime_.admit_slot,
                          (long long) taken_tokens, std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+        } else if (!sl.partial) {
+            sl.stop = false;
         }
         if (!ram_out)   // (after ERR the server reads no BADM)
             std::printf("BADM %d %d\n", runtime_.admit_slot, cont ? (in_slot ? 2 : 1) : 0);   // 2: no token yet

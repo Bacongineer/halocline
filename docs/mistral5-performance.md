@@ -1388,7 +1388,13 @@ back together.
 
 Projections, experts, FFN and the output head share weights across rows. Batched GDP operations use
 one descriptor per session. Verification state, KV, indexer selections and logits remain separate.
+Batch peers retain the logits allocation until their views expire or the sessions close.
+The model rejects batches that exceed the verification budget before changing session state.
+If another verification starts before settlement, the model copies the pending rollback rows to private device memory.
+`verify_state_bytes` gives 30.1875 MiB per pending row, up to 211.3125 MiB for an unresolved eight-row window.
+Sequential verification needs no copy.
 MTP drafting runs only with one active slot. Batch decode maintains draft history for the return to one slot.
+A completed admission discards its stop request. A continuing batch retains the prompt checkpoint even before its first token.
 For windows with at least 32 entries, grouped MXFP4 shares a repeated expert blob across up to 4 rows.
 Small projection windows reuse one activation load across two or four output rows per warp.
 Long-input windows with T=6..8 share a double-buffered activation slice.

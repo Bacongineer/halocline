@@ -62,13 +62,16 @@ int main(int argc, char** argv) {
     halo::model::LoadRequest load;
     load.paths = {pack};
     load.max_context = 8192;
+    load.sessions = 2;
+    load.adapt_swaps = 0;
     load.spec = 4;
     load.draft = true;
     if (argc == 3) load.draft_vocab = argv[2];
     std::unique_ptr<halo::model::LoadedModel> model;
     std::unique_ptr<halo::model::ModelSession> session;
+    std::unique_ptr<halo::model::ModelSession> peer;
     if (!success(adapter->load(load, model)) || !success(model->make_session(session)) ||
-        !success(session->prepare())) return 1;
+        !success(model->make_session(peer)) || !success(session->prepare()) || !success(peer->prepare())) return 1;
     if (session->max_window() != 4) {
         std::printf("FAIL: expected an active four-row drafter\n");
         return 1;
@@ -107,5 +110,55 @@ int main(int argc, char** argv) {
     if (!success(session->decode_window(request)) || !check_restore(*session, "already settled", false)) return 1;
     request.pos += request.n_tokens;
     if (!success(session->decode_window(request)) || !check_restore(*session, "full acceptance", false)) return 1;
+
+    halo::model::ModelSession* sessions[] = {session.get(), peer.get()};
+    halo::model::DecodeRequest batch[2]{};
+    batch[0].tokens = tokens;
+    batch[1].tokens = tokens + 1;
+    batch[0].n_tokens = batch[1].n_tokens = 1;
+    if (!success(session->decode_batch(sessions, batch, 2))) return 1;
+    batch[0].pos = batch[1].pos = 1;
+    batch[0].n_tokens = 3;
+    batch[1].n_tokens = 2;
+    if (session->decode_batch(sessions, batch, 2).ok()) {
+        std::printf("FAIL: accepted a batch wider than the shared state slots\n");
+        return 1;
+    }
+    batch[0].n_tokens = batch[1].n_tokens = 1;
+    if (!success(session->decode_batch(sessions, batch, 2))) return 1;
+    batch[0].pos = batch[1].pos = 2;
+    if (!success(session->decode_batch(sessions, batch, 2))) return 1;
+    bool ok = check_restore(*session, "retry after rejected batch", false);
+
+    std::vector<float> reference(262144), actual(reference.size());
+    request.pos = 0;
+    auto after_first_row = [&](bool interleave, float* logits) {
+        if (!success(session->decode_window(request))) return false;
+        auto other = request;
+        other.tokens = tokens + 1;
+        other.n_tokens = 3;
+        if (interleave && !success(peer->decode_window(other))) return false;
+        auto next = request;
+        next.pos = 1;
+        next.n_tokens = 1;
+        next.logits = logits;
+        return success(session->decode_window(next));
+    };
+    if (!after_first_row(false, reference.data()) || !after_first_row(true, actual.data())) return 1;
+    if (actual != reference) {
+        std::printf("FAIL: another session overwrote pending verification state\n");
+        ok = false;
+    }
+    batch[0].pos = batch[1].pos = 0;
+    batch[0].n_tokens = batch[1].n_tokens = 2;
+    batch[1].logits = reference.data();
+    if (!success(session->decode_batch(sessions, batch, 2))) return 1;
+    session.reset();
+    if (!success(peer->copy_logits(1, actual.data())) || actual != reference) {
+        std::printf("FAIL: peer logits did not survive lead destruction\n");
+        ok = false;
+    }
+    if (!ok) return 1;
+    std::printf("PASS: batch admission, independent rollback and logits lifetime\n");
     return 0;
 }

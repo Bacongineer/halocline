@@ -40,11 +40,12 @@ class ChunkedBody(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
 
-    def send(self, head: bytes, body: bytes):
+    def send(self, head: bytes, body: bytes, *, truncated=False):
         """-> (status, JSON body) of one raw request."""
         with socket.create_connection(("127.0.0.1", self.port), timeout=20) as s:
             s.sendall(b"POST " + head + b"Host: 127.0.0.1" + CRLF + b"Connection: close" + CRLF + CRLF + body)
-            s.shutdown(socket.SHUT_WR)
+            if truncated:
+                s.shutdown(socket.SHUT_WR)
             data = b""
             while True:
                 piece = s.recv(65536)
@@ -89,7 +90,9 @@ class ChunkedBody(unittest.TestCase):
         self.assertIn("chunk", body["error"]["message"])
 
     def test_a_truncated_chunked_body_is_a_400(self):
-        status, body = self.chat(b"Transfer-Encoding: chunked" + CRLF, b"10" + CRLF + b"{}")
+        head = b"/v1/chat/completions HTTP/1.1" + CRLF + b"Content-Type: application/json" + CRLF
+        head += b"Transfer-Encoding: chunked" + CRLF
+        status, body = self.send(head, b"10" + CRLF + b"{}", truncated=True)
         self.assertEqual(status, 400, body)
 
     def test_an_oversized_chunked_body_is_a_413_and_is_never_allocated(self):

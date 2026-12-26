@@ -37,7 +37,7 @@ struct Cpu final : Runtime {
     void between_requests(const std::string&) override { std::abort(); }
     Flow run_request() override { std::abort(); }
     bool capture_admit(uint64_t, uint64_t) override { std::abort(); }
-    bool copy_to_slot(int, const Ids&, std::string&) override { std::abort(); }
+    bool copy_to_slot(int b, const Ids&, std::string&) override { return b == 0; }
     void enc_command(const std::string&) override { std::abort(); }
     size_t spill_to_disk(bool, size_t) override { std::abort(); }
     bool park_idle_engine(std::string&) override { std::abort(); }
@@ -52,6 +52,21 @@ struct Read final : Request {
     Flow read_to(int64_t) override { std::abort(); }
     bool release_room() override { return true; }
     bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0}; }
+    void admit(int slot, int limit) {
+        runtime_.admit_slot = slot_b = slot;
+        runtime_.admit_max_new = limit;
+        in_slot = slot > 0;
+        n = prompt.size();
+        produced_n = in_slot ? 0 : 1;
+        p = n - 1 + produced_n;
+        consumed.assign(prompt.begin(), prompt.begin() + p);
+        finish = "length";
+        yielded_at = -1;
+        d0 = Clock::now();
+        int yield = -1;
+        runtime_.take_batch_controls(yield);
+        check(complete() == Flow::next, "complete batch admission");
+    }
     int64_t short_pass(bool clip) {
         runtime_.line = std::string("GEN 3 request=48 ") + (clip ? "clip=1 " : "") + "0,0,5,6,0,0,0,0";
         check(parse() == Flow::proceed && prepare_prompt() == Flow::proceed, "short solo pass admitted");
@@ -111,6 +126,37 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        r.in_lines.push_back("BSTOP 0");
+        Read(r).admit(0, 1);
+        check(!r.bs[0].active && r.in_lines.empty(), "one-token request ended during admission");
+        Read(r).admit(0, 8);
+        check(r.bs[0].active && !r.bs[0].stop, "a completed admission cannot cancel the next request");
+
+        r.in_lines.push_back("BSTOP 1");
+        r.cvec_cached = true;
+        r.checks.resize(2);
+        r.checks[0].ids = {0, 0};
+        r.checks[1].ids.assign(prompt.begin(), prompt.end() - 1);
+        Read(r).admit(1, 8);
+        auto& slot = r.bs[1];
+        check(slot.active && slot.stop, "preserve a stop for the continuing admission");
+        check(slot.checks.size() == 2 && slot.checks.back().ids == slot.ids, "retain the prompt-end checkpoint");
+        slot.ids.push_back(prompt.back());
+        slot.active = false;
+        slot.cached = true;
+        check(r.slot_meets(prompt, false, 8)[1].match == 7, "repeat prompt reuses its prefix after a batch window");
+    }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
     replay(2, longer, 6, "the longest prefix wins when both fit");

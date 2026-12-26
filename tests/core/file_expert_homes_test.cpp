@@ -43,7 +43,7 @@ struct TempDirectory {
 };
 
 int run() {
-    constexpr int64_t layers = 2, experts = 128, held = 50;   // the GPU cache holds experts [0, held) of each layer
+    constexpr int64_t layers = 6, experts = 64, held = 50;   // the GPU cache holds experts [0, held) of each layer
     TempDirectory dir;
     halo::kernels::cpu::NativeFmt fmt;
     std::string err;
@@ -111,18 +111,23 @@ int run() {
     src.homes_commit();
     require(src.has_resident(1, 3) && src.equals_file(1, 3, src.blob(1, 3)), "a homed expert reads its file bytes");
     uint64_t homed = src.homes_bytes();
-    require(homed >= (uint64_t) give.size() * blob && homed > (192ull << 20), "several regions were taken");
+    require(homed == give.size() * blob, "the new regions must hold exactly the returned experts");
 
     // every expert but each 20th goes back into a slot: the regions with a survivor stay, an empty one is returned
     std::vector<std::pair<int32_t, int32_t>> keep;
     for (size_t k = 0; k < give.size(); ++k) {
+        if (k == 100) {
+            const uint64_t slack = (k - keep.size()) * blob;
+            require(slack > (96ull << 20) && slack < (512ull << 20), "intermediate compaction threshold");
+            require(src.homes_compact() == 0 && src.homes_bytes() == homed, "compacted below the slack threshold");
+        }
         if (k % 20 == 0) keep.push_back(give[k]);
         else require(src.home_release(give[k].first, give[k].second), "home_release");
     }
     const uint64_t returned = src.homes_reclaim();
     require(returned > 0 && src.homes_bytes() + returned == homed, "a region with no expert was not returned");
     homed -= returned;
-    require(src.homes_bytes() > (96ull << 20), "regions with a survivor were freed");
+    require(homed >= keep.size() * blob + (512ull << 20), "not enough slack to exercise compaction");
 
     // an exchange in flight: no new take, no compaction
     std::copy(out_blob.begin(), out_blob.end(), src.exchange_buffer(1));

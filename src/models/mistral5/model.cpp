@@ -517,11 +517,6 @@ LayeredCachePlan plan_layered_cache(int max_slots, uint64_t budget, const std::v
 
 int verify_state_slots(int spec) { return std::clamp(spec, 1, kMaxWindow); }
 
-int verify_state_slots_for(int spec, int sessions) {
-    (void) sessions;
-    return verify_state_slots(spec);
-}
-
 size_t verify_state_bytes(int slots) {
     if (slots <= 0) return 0;
     return (size_t) slots * ((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK +
@@ -745,6 +740,8 @@ struct LayerW {
     std::vector<float> router_bias_host;
 };
 
+class Session;
+
 struct MtpW {
     const uint16_t *norm_e = nullptr, *norm_h = nullptr, *linear = nullptr;
     const uint16_t *attn_norm = nullptr, *wq = nullptr, *wk = nullptr, *wv = nullptr, *wo = nullptr;
@@ -796,6 +793,7 @@ struct Model {
         float* group_h = nullptr;
         float* gdp_slots = nullptr;
         float* conv_slots = nullptr;
+        Session* verify_owners[kMaxWindow]{};
         void* blas_workspace = nullptr;
         void* gdp_tc_scratch = nullptr;
         void* topk_ws = nullptr;
@@ -2893,6 +2891,9 @@ public:
         if (profile_) halo::log::info("halo mistral5", "profiling enabled (--profile); each block syncs for event timing");
     }
     ~Session() override {
+        std::lock_guard<std::mutex> lock(m_->run_mu);
+        for (auto& owner : m_->shared.verify_owners)
+            if (owner == this) owner = nullptr;
         stop_dev_service();
         // Graph execs first: they bake pointers into every owned buffer. Then the buffers, then the stream, so
         // no queued kernel can reference a freed buffer (branches/halo-mistral/GDP-GRAPH.md).
@@ -4187,7 +4188,7 @@ public:
             const size_t idx_tail = idx_total > idx_floor ? idx_total - idx_floor : 0;
             const size_t shared_vram =
                 shared_scratch_vram_bytes(max_ctx_, kv_fp8_, draft_, streamed, trunk_scratch, m_->expert_slot_bytes_);
-            const size_t state_vram = draft_ ? verify_state_bytes(verify_state_slots_for(spec_, ns)) : 0;
+            const size_t state_vram = draft_ ? verify_state_bytes(verify_state_slots(spec_)) : 0;
             const size_t fixed_total = (size_t) ns * session_fixed + shared_vram + state_vram;
             const uint64_t free_left =
                 free_at_start > fixed_total + reserve ? free_at_start - fixed_total - reserve : 0;
@@ -4350,9 +4351,9 @@ public:
                  salloc(kQ8WeightBytes, (void**) &sh.q8_weight);
             if (ok && draft_)
                 ok = ok &&
-                     SA((size_t) verify_state_slots_for(spec_, m_->sessions) * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4,
+                     SA((size_t) verify_state_slots(spec_) * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4,
                         sh.gdp_slots) &&
-                     SA((size_t) verify_state_slots_for(spec_, m_->sessions) * kGdpLayers * 3 * kConvCh, 4,
+                     SA((size_t) verify_state_slots(spec_) * kGdpLayers * 3 * kConvCh, 4,
                         sh.conv_slots);
             if (ok && streamed) {
                 if (kv_fp8_) {
@@ -4427,7 +4428,11 @@ public:
         static_assert(kConvCh == 3072 + 9216 + 4608 && kConvCh >= kDenseHidden && kConvCh >= kTopK * kMoeLatent);
         static_assert(kConvCh >= 4096 + 256 + 256 + 4096 + kH + 512 + 128 + 128 + 4);
         ok = ok && A(kH, 4, tail_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_);
-        ok = ok && A((size_t) kMaxRows * kVocab, 4, logits_);
+        if (ok) {
+            ok = cudaMalloc(&logits_, (size_t) kMaxRows * kVocab * sizeof(float)) == cudaSuccess;
+            if (ok) logits_owner_.reset(logits_, cudaFree);
+            else (void) cudaGetLastError();
+        }
         ok = ok && A(1, 4, pick_zero_);
         {
             const size_t split_heads = (size_t) kMaxWindow * (size_t) kSparseHeads * (size_t) kAttnMaxSplits;
@@ -4665,7 +4670,8 @@ public:
         const int T = r.n_tokens;
         if (T < 1 || T > max_window())
             return fail("mistral5: a window of " + std::to_string(T) + " rows (max " + std::to_string(max_window()) + ")");
-        if (r.pos < 0 || r.pos + T > max_ctx_) return fail("mistral5: the window passes the context");
+        if (!r.tokens) return fail("mistral5: a decode window without tokens");
+        if (r.pos < 0 || r.pos > max_ctx_ - T) return fail("mistral5: the window passes the context");
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         use_rows(decode_rows_);
         if (Result s = settle(r.pos); !s.ok()) return s;
@@ -4675,11 +4681,8 @@ public:
         }
         const bool capture = T > 1;
         if (capture) {
-            if (T > verify_state_slots_for(spec_, m_->sessions))
-                return fail("mistral5: the verify window is too wide for its state slots");
             if (gdp_slots_ == nullptr || conv_slots_ == nullptr) return fail("mistral5: no state slots for a verify window");
             state_slot_base_ = 0;
-            state_capture_T_ = T;
         }
         hk::SamplerParams sp{};
         sp.greedy = true;
@@ -4700,6 +4703,7 @@ public:
             }
         }
         if (std::string se; !reserve_wide_sampler(sp, se)) return fail(se);
+        if (capture && !reserve_verify_slots()) return fail("mistral5: cannot preserve pending verification state");
         if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture, nullptr, true)) return fail("mistral5: forward failed");
         last_sampling_ = sp;
         if (history_len_ > 0 &&
@@ -4718,8 +4722,7 @@ public:
         if (restore_start_ && !read_restore_time()) return fail("mistral5: cannot time the decode restore");
         if (r.row_tokens != nullptr) std::copy(h_picks_, h_picks_ + T, r.row_tokens);
         if (r.next_token != nullptr) *r.next_token = h_picks_[T - 1];
-        pend_pos_ = r.pos;
-        pend_T_ = T;
+        publish_window(r.pos, T);
         return {};
     }
 
@@ -4957,7 +4960,7 @@ public:
         if (on && mtp_history_valid_) mtp_enabled_ = true;
     }
     bool batch_cumulative_drafts() const override { return true; }
-    int batch_state_slots() const override { return draft_ ? verify_state_slots_for(spec_, m_->sessions) : 0; }
+    int batch_state_slots() const override { return draft_ ? verify_state_slots(spec_) : 0; }
     bool supports_short_read() const override { return true; }
     bool supports_periodic_checkpoints() const override { return true; }
     int64_t prefill_span_tokens() const override {
@@ -4977,6 +4980,7 @@ public:
         }
         Session* ss[kMaxRows];
         int rows = 0;
+        int verify_rows = 0;
         int lead_idx = -1;
         for (int i = 0; i < n; ++i) {
             ss[(size_t) i] = dynamic_cast<Session*>(peers[i]);
@@ -4988,12 +4992,14 @@ public:
             if (r.n_tokens < 1 || r.n_tokens > ss[(size_t) i]->max_window())
                 return fail("mistral5: a window of " + std::to_string(r.n_tokens) + " rows (max " +
                             std::to_string(ss[(size_t) i]->max_window()) + ")");
-            if (r.pos < 0 || r.pos + r.n_tokens > ss[(size_t) i]->max_ctx_)
+            if (r.pos < 0 || r.pos > ss[(size_t) i]->max_ctx_ - r.n_tokens)
                 return fail("mistral5: the window passes the context");
+            if (r.n_tokens > 1) verify_rows += r.n_tokens;
             rows += r.n_tokens;
         }
         if (lead_idx < 0) return fail("mistral5: the batch does not include this session");
         if (rows > kMaxRows) return fail("mistral5: a batch of " + std::to_string(rows) + " rows");
+        if (verify_rows > batch_state_slots()) return fail("mistral5: the verify windows exceed the state slots");
         for (int i = 0; i < n; ++i) {
             Session& s = *ss[(size_t) i];
             if (s.max_ctx_ != max_ctx_ || s.kv_fp8_ != kv_fp8_ || s.kv_resident_ != kv_resident_ ||
@@ -5050,14 +5056,8 @@ public:
             }
             const bool capture = T > 1;
             if (capture) {
-                if (s.gdp_slots_ == nullptr || s.conv_slots_ == nullptr)
-                    return fail("mistral5: no state slots for a verify window");
-                if (T > verify_state_slots(spec_) ||
-                    capture_used + T > verify_state_slots_for(spec_, m_->sessions))
-                    return fail("mistral5: the verify windows exceed the state slots");
                 s.state_slot_base_ = capture_used;
                 capture_used += T;
-                s.state_capture_T_ = T;
             }
             segs[(size_t) oi].s = &s;
             segs[(size_t) oi].tokens = r.tokens;
@@ -5080,6 +5080,7 @@ public:
             if (sync != cudaSuccess)
                 return fail("mistral5: decode batch setup sync failed: " + std::string(cudaGetErrorString(sync)));
         }
+        if (verify_rows && !reserve_verify_slots()) return fail("mistral5: cannot preserve pending verification state");
         if (!forward_rows_batch(segs, n, rows, true, draft_)) return fail("mistral5: batched forward failed");
         const uint64_t batch_logits_gen = m_->logits_generation.load(std::memory_order_acquire);
         const hk::SamplerParams* sampling[kMaxRows];
@@ -5125,9 +5126,8 @@ public:
             const int32_t* picks = h_picks_ + sg.row0;
             if (r.row_tokens != nullptr) std::copy_n(picks, sg.rows, r.row_tokens);
             if (r.next_token != nullptr) *r.next_token = picks[sg.rows - 1];
-            s.pend_pos_ = r.pos;
-            s.pend_T_ = sg.rows;
-            s.batch_logits_ = logits_ + (size_t) sg.row0 * kVocab;
+            s.publish_window(r.pos, sg.rows);
+            s.batch_logits_ = std::shared_ptr<const float>(logits_owner_, logits_ + (size_t) sg.row0 * kVocab);
             s.batch_logits_rows_ = sg.rows;
             s.batch_logits_gen_ = batch_logits_gen;
         }
@@ -5137,13 +5137,15 @@ public:
     bool ensure_mtp_batch(std::string& err) {
         if (m_->mtp_batch.ready) return true;
         const int K = kMaxRows;
+        auto& allocations = m_->shared.device;
+        const size_t start = allocations.size();
         auto take = [&](size_t count, auto*& ptr) {
             void* v = nullptr;
             if (cudaMalloc(&v, count * sizeof(*ptr)) != cudaSuccess) {
                 (void) cudaGetLastError();
                 return false;
             }
-            m_->shared.device.push_back(v);
+            allocations.push_back(v);
             ptr = static_cast<std::decay_t<decltype(ptr)>>(v);
             return true;
         };
@@ -5163,6 +5165,11 @@ public:
                   take((size_t) K * kH, b.routed_in) &&
                   take((size_t) K * (size_t) m_->draft_rows, b.logits);
         if (!ok) {
+            while (allocations.size() > start) {
+                cudaFree(allocations.back());
+                allocations.pop_back();
+            }
+            b = {};
             err = "mistral5: out of device memory for the batched drafter scratch";
             return false;
         }
@@ -5542,7 +5549,7 @@ public:
         return {};
     }
     const float* logits_for_rows(int row0, int n) const {
-        const BatchLogitsView view{batch_logits_, batch_logits_rows_, batch_logits_gen_};
+        const BatchLogitsView view{batch_logits_.get(), batch_logits_rows_, batch_logits_gen_};
         return view.resolve(logits_, kMaxRows, row0, n, kVocab,
                             m_->logits_generation.load(std::memory_order_acquire));
     }
@@ -5687,7 +5694,7 @@ public:
         if (h[0] != pos) return fail("mistral5: restoring the state failed: its head does not match the position");
         tail_cell_ = h[1];
         pend_T_ = 0;
-        state_capture_T_ = 0;
+        saved_verify_.reset();
         return {};
     }
     Result set_low_memory(bool low, int64_t& expert_slots) override {
@@ -6327,6 +6334,7 @@ private:
             return fail("mistral5: clearing the recent KV ring tags failed");
         pend_T_ = 0;
         pend_pos_ = -1;
+        saved_verify_.reset();
         reuse_state_.restored(positions);
         return {};
     }
@@ -6341,7 +6349,7 @@ private:
         mtp_drafting_ = true;
         mtp_history_valid_ = true;
         native_mmq_valid_ = false;
-        state_capture_T_ = 0;
+        saved_verify_.reset();
         if (!ensure_target_state()) {
             reset_incomplete_ = true;
             return false;
@@ -6411,13 +6419,46 @@ private:
 
     bool ensure_target_state() { return wait_restore_on(stream_); }
 
+    void publish_window(int64_t pos, int rows) {
+        pend_pos_ = pos;
+        pend_T_ = rows;
+        if (rows > 1) m_->shared.verify_owners[state_slot_base_] = this;
+    }
+
+    // Normally the previous window has already settled. Only an interleaved, unresolved window needs a copy.
+    bool reserve_verify_slots() {
+        for (auto& owner : m_->shared.verify_owners) {
+            if (!owner) continue;
+            if (owner != this && !owner->finish_restore_host()) return false;
+            if (owner->pend_T_ > 1) {
+                const int n = owner->pend_T_ - 1;
+                const size_t first = (size_t) owner->state_slot_base_ + 1;
+                float* p = nullptr;
+                if (cudaMalloc(&p, verify_state_bytes(n)) != cudaSuccess) return false;
+                owner->saved_verify_.reset(p);
+                if (cudaMemcpyAsync(p, gdp_slots_ + first * gdp_total_floats(), n * gdp_total_floats() * sizeof(float),
+                                    cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaMemcpyAsync(p + n * gdp_total_floats(), conv_slots_ + first * conv_total_floats(),
+                                    n * conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaStreamSynchronize(stream_) != cudaSuccess) {
+                    owner->saved_verify_.reset();
+                    return false;
+                }
+            }
+            owner = nullptr;
+        }
+        return true;
+    }
+
     bool slot_to_state(int slot) {
-        const size_t at = (size_t) (state_slot_base_ + slot);
+        const size_t at = saved_verify_ ? (size_t) slot - 1 : (size_t) (state_slot_base_ + slot);
+        const float* gd = saved_verify_ ? saved_verify_.get() : gdp_slots_;
+        const float* cv = saved_verify_ ? gd + (pend_T_ - 1) * gdp_total_floats() : conv_slots_;
         if (restore_stream_ == nullptr) {
             if (restore_start_ && cudaEventRecord(restore_start_, stream_) != cudaSuccess) return false;
-            if (cudaMemcpyAsync(gdp_state_, gdp_slots_ + at * gdp_total_floats(), gdp_total_floats() * sizeof(float),
+            if (cudaMemcpyAsync(gdp_state_, gd + at * gdp_total_floats(), gdp_total_floats() * sizeof(float),
                                 cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
-                cudaMemcpyAsync(conv_state_, conv_slots_ + at * conv_total_floats(),
+                cudaMemcpyAsync(conv_state_, cv + at * conv_total_floats(),
                                 conv_total_floats() * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
                 return false;
             if (restore_end_ && cudaEventRecord(restore_end_, stream_) != cudaSuccess) return false;
@@ -6428,10 +6469,10 @@ private:
             cudaStreamWaitEvent(restore_stream_, restore_src_ready_, 0) != cudaSuccess)
             return false;
         if (restore_start_ && cudaEventRecord(restore_start_, restore_stream_) != cudaSuccess) return false;
-        if (cudaMemcpyAsync(gdp_state_, gdp_slots_ + at * gdp_total_floats(), gdp_total_floats() * sizeof(float),
+        if (cudaMemcpyAsync(gdp_state_, gd + at * gdp_total_floats(), gdp_total_floats() * sizeof(float),
                             cudaMemcpyDeviceToDevice, restore_stream_) != cudaSuccess)
             return false;
-        if (cudaMemcpyAsync(conv_state_, conv_slots_ + at * conv_total_floats(), conv_total_floats() * sizeof(float),
+        if (cudaMemcpyAsync(conv_state_, cv + at * conv_total_floats(), conv_total_floats() * sizeof(float),
                             cudaMemcpyDeviceToDevice, restore_stream_) != cudaSuccess) {
             restore_pending_ = true;
             restore_done_recorded_ = cudaEventRecord(restore_done_, restore_stream_) == cudaSuccess;
@@ -6474,15 +6515,14 @@ private:
         if (pos < pend_pos_ || pos - pend_pos_ > pend_T_)
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
         const int n = (int) (pos - pend_pos_);
-        if (state_capture_T_ > 0) {
+        if (pend_T_ > 1) {
             if (n == 0)
                 return fail("mistral5: a verify window cannot commit zero rows: no pre-window state slot is saved");
-            const int slot = state_restore_slot(n, state_capture_T_);
+            const int slot = state_restore_slot(n, pend_T_);
             if (slot >= 0) {
                 if (!slot_to_state(slot)) return fail("mistral5: rolling the verify window state back failed");
                 restore_recorded_ = true;
             }
-            state_capture_T_ = 0;
         }
         if (draft_ && n > 0 && mtp_enabled_ && mtp_history_valid_) {
             if (tail_cell_ == pend_pos_ - 1 && pend_pos_ > 0) {
@@ -6500,6 +6540,7 @@ private:
             tail_cell_ = -1;
         }
         pend_T_ = 0;
+        saved_verify_.reset();
         return {};
     }
 
@@ -9776,6 +9817,7 @@ private:
     float *attn_split_out_ = nullptr, *attn_split_m_ = nullptr, *attn_split_l_ = nullptr;
     float *idx_qin_ = nullptr, *idx_q_ = nullptr, *idx_kraw_ = nullptr, *idx_k_ = nullptr, *idx_w_ = nullptr;
     float* logits_ = nullptr;
+    std::shared_ptr<float> logits_owner_;
     int score_batch_ = 0;
     float* scores_ = nullptr;
     int32_t* idx_dev_ = nullptr;
@@ -9802,7 +9844,7 @@ private:
     float* gdp_slots_ = nullptr;
     float* conv_slots_ = nullptr;
     int state_slot_base_ = 0;
-    int state_capture_T_ = 0;
+    std::unique_ptr<float, decltype(&cudaFree)> saved_verify_{nullptr, cudaFree};
     uint16_t* kv_cache_ = nullptr;
     uint8_t* kv_cache_fp8_ = nullptr;
     int32_t* kv_ring_tags_ = nullptr;
@@ -9885,7 +9927,7 @@ private:
     int32_t* d_hist_ = nullptr;
     size_t hist_cap_ = 0;
     int history_len_ = 0;
-    const float* batch_logits_ = nullptr;
+    std::shared_ptr<const float> batch_logits_;
     int batch_logits_rows_ = 0;
     uint64_t batch_logits_gen_ = 0;   // view of the lead session's combined logits until the next forward
     bool bias_on_ = false;
