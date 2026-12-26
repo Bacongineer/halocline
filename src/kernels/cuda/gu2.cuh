@@ -106,8 +106,8 @@ template<> struct Fmt2<16> {   // IQ2_XXS: 66-byte blocks
     using W = Split<16>::W;
     __device__ static W load(const uint8_t* row, int k, const uint32_t* grid) {
         const uint8_t* b = row + (k >> 3) * 66;
-        uint32_t q, aux;
-        int2_at(b + 2 + 8 * (k & 7), q, aux);
+        const int j = 2 * (k & 7);
+        const uint32_t q = get_int_b2(b + 2, j), aux = get_int_b2(b + 2, j + 1);
         const char* gb = (const char*) grid;
         W r;
 #pragma unroll
@@ -199,7 +199,8 @@ template<> struct Fmt2<18> {   // IQ3_XXS: 98-byte blocks (d, 64 grid bytes, 8 w
         const int j = k & 7;
         uint32_t q0, q1;
         int2_at(b + 2 + 8 * j, q0, q1);
-        const uint32_t aux = int_at(b + 66 + 4 * j);
+        // This field can end exactly at the allocation boundary. Do not fetch a trailing word.
+        const uint32_t aux = get_int_b2(b + 66, j);
         const char* gb = (const char*) grid;
         W r;
 #pragma unroll

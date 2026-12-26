@@ -82,6 +82,8 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 - The pack name does not specify each matrix type. Read `experts.layout` for the W1 and W2 types and byte offsets.
 - The AVX-512 CPU pool uses VBMI byte permutes for all 64 IQ3 indices per block. VNNI accumulates scaled products.
   IQ3_S uses two packed nibble planes. IQ3_XXS uses four byte planes. Both retain the Q8_K signs, scales and FP32 reduction order.
+- IQ2_S and IQ2_XS use BMI2 to expand four packed scale codes at once.
+  The CPU forms Q8_K sums from packed bytes. Squared ReLU outputs need no second scan for the peak sign.
 - For prompt groups above eight rows, MMQ takes device pointers and row boundaries as launch arguments.
   W1 and W2 read the cache or upload slots in place. No second weight buffer is necessary.
   If the activation buffer cannot hold a batch, MMQ processes one expert at a time.
@@ -101,10 +103,88 @@ Outputs matched `ac81c6f8` bitwise for one to eight tokens. The timings exclude 
 
 ### Batched BF16 attention
 
-One grid processes all BF16 decode rows. Each row uses its session's cache bases, selection indices and causal length.
+Each BF16 decode row uses its session's cache bases, selection indices and causal length.
 Streamed single rows gather directly. Multirow segments share selected cells within the session only.
+
+- Eight lanes score each indexer key. Local sums replace the first two shuffle stages without changing the FP32 reduction tree.
+- For up to eight decode rows, the attention grid processes independent 128-key tiles in parallel.
+  A second grid normalizes scores and accumulates values in selection order. It stages the indices in shared memory.
+  The scores reuse the FP8 split buffer. A single tile needs no second grid when its width is known.
+- Native IQ W1 and W2 share a packed decoder. The device plan stages the codebook once per block, including IQ3_S.
+  Each block processes a contiguous range of expert rows. The launch grid stays fixed when residency changes.
+
 The [host KV test](../tests/models/mistral5/host_kv_gpu_test.cpp) compares four-session grids with independent attention launches.
 The [shared KV test](../tests/models/mistral5/shared_kv_test.cpp) compares mixed cache layouts with the per-head reference.
+
+### Streamed KV and native expert scheduling
+
+- FP8 rows with the same split count share one attention grid and one merge grid across sessions.
+  Each row keeps its own cache address, index array and causal width. The split count comes from the individual window.
+  Each block reserves space for its part of the selection. Eight splits need 3 KiB for scores, coefficients and offsets instead of 24 KiB.
+- Device-planned IQ experts start on the MoE stream when the router publishes the plan.
+  Both KV formats overlap resident W1, activation quantization and W2 with the mixer and shared FFN.
+  The ordered combine waits for the MoE event and CPU results.
+- A longer streamed prefix moves the BF16 value buffer and can move Q8 scratch.
+  Recompute the layout even when the existing mapping has enough pages.
+  `mistral5_sparse_bypass_gpu_test PACK` compares logits after growing the layout and after allocating it again.
+
+### Sparse selection across sessions
+
+Each session has separate score rows. One grid or one workspace sequence selects keys for the batch.
+Each row retains its own causal limit. BF16 bypass rows skip selection entirely.
+Both selectors rank by score bits and take cutoff ties in ascending position order.
+At 2,048 keys, each warp merges 128-key runs in registers before exchanging longer runs.
+
+The BF16 and FP8 single-query scorers use the same eight-lane dot product.
+The drafter visits live ring entries in logical order and skips inactive blocks before loading the query.
+FP8 applies each key scale before the head sum. BF16 applies the common scale after that sum.
+
+[GPU samples](../evals/2026-12-26/mistral5-rank/gpu.txt), RTX 4090 at 450 W, versus `6deae107`:
+
+| Isolated operation | Depth | Control µs | Candidate µs |
+|---|---:|---:|---:|
+| Three-row top-k | 2,048 | 12.17 | 8.60 |
+| Four separate session selections | 65,536 | 121.92 | 29.99 |
+| FP8 single-query scoring | 65,536 | 44.04 | 15.59 |
+| FP8 draft ring scoring | 32,768 | 22.65 | 8.86 |
+| FP8 single-query scoring | 128 | 2.40 | 2.92 |
+
+Short FP8 scoring costs more. The deeper rows and batched selections cost less.
+The [CPU samples](../evals/2026-12-26/mistral5-rank/cpu.txt) use one Ryzen 9 7950X3D thread.
+They include the six-layer IQ2_S down-projection format, not an average across all experts.
+
+### Isolated IQ3_S GPU timings
+
+[Runner](../evals/2026-12-25/mistral5-decode/run.py) and [samples](../evals/2026-12-25/mistral5-decode/results.txt): RTX 4090 at 450 W, three query rows, warm buffers, median microseconds per call.
+The expert kernels use first-layer weights. The queries, cache and routing are synthetic.
+The runner times workspace selection directly, independently of the host dispatch threshold.
+All output bytes matched `537e527d`. These timings exclude host traffic and do not measure serving throughput.
+
+| Kernel | Shape | Control | Optimized | Time reduction |
+|---|---|---:|---:|---:|
+| BF16 indexer | 65,536 keys | 124.57 | 40.08 | 67.8% |
+| Workspace top-k | 65,536 scores | 46.10 | 31.53 | 31.6% |
+| BF16 sparse attention | 2,048 selected keys | 178.36 | 67.94 | 61.9% |
+| IQ3_S W1 | 30 distinct experts | 34.10 | 28.11 | 17.6% |
+| IQ3_XXS W2 | 30 distinct experts | 22.86 | 20.77 | 9.1% |
+
+### IQ3_S decode with one and four active slots
+
+[Setup and native records](../evals/2026-12-26/mistral5-rank/results.txt): RTX 4090 at 450 W, BF16 trunk, 7,200 fixed expert slots and 5,120 resident KV cells.
+Each KV type reproduced all token IDs from `6deae107`. Rates divide total generated tokens by total decode time across two runs.
+
+| KV | Solo, 35 input tokens | Solo, 6,543 input tokens | Four active slots, aggregate |
+|---|---:|---:|---:|
+| BF16 | 227.76 → 228.94 | 210.20 → 224.15 | 295.19 → 294.09 |
+| FP8 | 282.62 → 235.94 | 258.51 → 240.22 | 302.05 → 297.77 |
+
+These rates are tokens per second on integer sequences. Solo requests accept nearly every draft.
+The four-slot test measures batches `a` and `b` from last admission to first completion.
+These short BF16 requests bypass selection. The FP8 score and top-k savings at longer contexts do not predict short chat throughput.
+FP8 solo decode slowed on both short runs. The longer FP8 result changed direction when the launch order reversed.
+The measurements do not establish the cause or compare KV quality.
+
+[Sampler results](../evals/2026-12-26/mistral5-iq3s/results.txt): four independent rows took 88.55 µs instead of 306.83 µs on the same GPU.
 
 ## Expert swapping and external engine notes
 
@@ -114,6 +194,11 @@ coldest resident slots when the candidate has usage at least 1.5 and beats the v
 1.5. A round moves up to `adapt-swaps` slots; the Mistral5 default is 16, and the round runs every
 `adapt-every` decode window (1 in server mode, 4 outside `--serve`) with `adapt-decay` (0.85 server
 default, 0.7 otherwise). Slot ownership can move between layers or be replaced inside one layer.
+
+A min-heap selects victims by usage, then age stamp and slot ID. The host counts available slots for
+all 28 target layers in one pass after swap preparation. Owned empty slots count toward capacity.
+Pending slots do not. Device-planned windows skip this scan. The loader checks native kernel support once.
+Host planning excludes pending replacements directly from the refill and swap lists.
 
 A round queues slot copies on a dedicated adapt stream. An evicted GPU-only expert is copied to a
 spare place in the resident RAM pool before the incoming RAM expert is copied into its slot; the
@@ -210,23 +295,23 @@ rows, and a task longer than eight rows processes another eight-token tile. It p
 before attention and the shared-expert projections, so the
 topology worker pool runs while the GPU continues and the combine waits only for the mailbox ack.
 FP8 decode indexer scoring uses a fixed-grid dynamic-position tensor-core kernel for one to eight rows.
-Selection uses a multi-CTA radix workspace with 128 histogram blocks per row and a final bitonic sort.
-When the selected boundary bucket has at most 6,144 keys, the next pass compacts all keys at or above
-the prefix into an 8,192-key per-row buffer; the remaining radix passes then scan that compact list,
-reducing the usual full-context scans from eight to three. The workspace is fixed per session and
-graph-safe. Small-window FP8 sparse attention splits the selected keys across blocks (eight splits for
+Workspace selection uses four radix passes over the ordered score bits and a final bitonic sort.
+Only cutoff ties require a second look at positions. The sort block visits matching ranges in ascending index order.
+Uncaptured calls pass known positions as arguments. Graph replay reads the position from device memory.
+The VRAM planner counts the shared workspace once, independently of the session count.
+
+Small-window FP8 sparse attention splits the selected keys across blocks (eight splits for
 one row, four for two, two for three or four, capped at eight) and merges partial softmax outputs in
 split order. On a 2,048-key, 16-head microbenchmark, one row measured 0.035 ms against 0.352 ms and
 three rows measured 0.112 ms against 0.355 ms. Solo MTP chains capture all requested draft steps in
 one CUDA graph: the ring position is a device scalar, draft KV and indexer rows write physical ring
 slots, the physical ring is scored with invalid slots masked, and the next draft token is read from
 device logprobs by `embed_row_dev` from a mapped draft-row embedding table. The server requests at
-most the last window's accepted drafts plus one, with a minimum of two. A short-context MTP graph variant selects
-the single-block dynamic top-k when the deepest draft position is within `kSparseTopK`; deeper chains use the
-workspace selector. Host-position indexer batches up to 128 rows use the single-block selector below 64 Ki keys
-and the shared 128-block compact workspace above it; both radix selectors aggregate equal histogram
-buckets within each warp before updating shared memory. BF16 row scoring tiles 16 query rows and the deep-context
-score buffer holds at least 16 rows.
+most the last window's accepted drafts plus one, with a minimum of two.
+
+For up to eight rows, selection uses one block per row below 16,384 keys and the shared workspace otherwise.
+Larger batches use the workspace above 65,536 keys. MTP graphs use the deepest draft width, capped by the ring window.
+Both selectors aggregate matching histogram buckets within each warp. BF16 scoring tiles 16 query rows at a time.
 
 Basalt-Ada's Mistral5 page describes swaps that replace cached copies of experts a conversation
 stopped using with experts it keeps routing to, prompt staging that borrows from cached copies, and
@@ -396,9 +481,7 @@ drafts of 74-81 offered (acceptance varies). Synthetic measurements show union-s
 against 0.73 ms for the per-row gather at 75% overlap (U=5,632), wide residual write plus next-norm fusion
 1.6x faster (37.1 to 23.2 us at 118 rows), CPU native IQ row decode 1.37-1.90x faster at nt=5..8 and
 1.04-1.32x at nt=1..4 bitwise, and the combined device-release MoE wait removes the per-layer wait launch
-while avoiding multi-block host-memory polling. Indexer top-k scales its compact capacity within the existing
-workspace when the active batch has fewer than 256 rows, and the tensor-core indexer kernel specializes query
-group count to active rows. MTP policy keeps separate cost tables for greedy/sampled regimes and no-draft
+while avoiding multi-block host-memory polling. The tensor-core indexer specializes the query group count for active rows. MTP policy keeps separate cost tables for greedy/sampled regimes and no-draft
 windows, resets per-request acceptance, and requests only the draft width the policy expects to verify. Streaming
 APIs group frames per event batch for one handler write while preserving exact SSE bytes.
 
@@ -1023,23 +1106,26 @@ maps its indexer cache from a 4,096-cell floor. Prompt row scratch and prefix st
 from the shared cache for the active request and refill through the background worker while
 decoding starts.
 
-Concurrent slot windows decode together through `ModelSession::decode_batch`. The server packs
-active slot windows into groups of at most 8 rows; the lowest active slot runs the combined row
-forward in its decode row arena, copies each session's hidden rows back, samples each session from
-its slice of the combined logits buffer on the combined stream, and keeps a generation-checked
-view of those logits rows for later resampling and log-probability reads. Shared projections,
-routed and shared experts, FFN and output
-head read weights once across all rows of the group. Batched GDP convolution, recurrence and gated
-RMSNorm take one descriptor per session and keep state and verification slots isolated per session;
-sparse KV/indexer writes and attention, indexer selection, logits, sampling and MTP drafting stay
-isolated per session. MTP drafting runs only when one slot is active; with two or more active slots the batch path
-leaves MTP idle and keeps drafter history current so drafting resumes alone. The grouped MXFP4
-kernel shares one expert blob across up to 4 rows when a chunk repeats the expert (window count
-at least 32 entries). During decode, the routed-expert branch runs on a high-priority non-blocking
-stream after the router event, overlapping its GPU work with attention and shared-expert
-projections on the main stream before the combine join. Small-row projection windows reuse one
-activation load across two or four output rows per warp, dispatch exact token widths, and share a
-double-buffered activation slice for long-input T=6..8 windows.
+For streamed BF16 prefill, the staging stream copies the older prefix during projection.
+After the KV store, it reads recent rows from the GPU ring when their tags match.
+It reads misses from host memory and converts new projection rows directly into the staging buffers.
+A full 4,096-row ring saves up to 32 MiB of host reads across eight sparse layers per 256-row block.
+
+`ModelSession::decode_batch` groups active slots into batches of at most 8 rows. The lowest active
+slot runs the forward pass and copies each session's hidden rows back. Each session retains a
+generation-checked view of its logits for resampling and log probabilities.
+
+Compatible single-row requests share one greedy or wide sampling pass. Each sampled row uses its
+own Philox seed and counter. The wide sampler locates the min-p cutoff in the one sorted chunk
+that crosses the threshold. Other batches sample each session separately. Both paths copy all picks
+back together.
+
+Projections, experts, FFN and the output head share weights across rows. Batched GDP operations use
+one descriptor per session. Verification state, KV, indexer selections and logits remain separate.
+MTP drafting runs only with one active slot. Batch decode maintains draft history for the return to one slot.
+For windows with at least 32 entries, grouped MXFP4 shares a repeated expert blob across up to 4 rows.
+Small projection windows reuse one activation load across two or four output rows per warp.
+Long-input windows with T=6..8 share a double-buffered activation slice.
 
 On an earlier local run with `--parallel 4 --max-context 262144 --prefill auto:16384 --kv-resident 5120`, startup chose 2,048-row automatic blocks, reported 851.5 MiB of borrowable
 prefill scratch per slot, 3,761 shared expert-cache slots (11.71 GiB), 1.96 GiB of pinned target KV

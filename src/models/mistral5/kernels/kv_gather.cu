@@ -167,6 +167,35 @@ __global__ void __launch_bounds__(kThreads) gather_fp8_split_batch_kernel(
     if (lane == 0) dst[32] = src[32];
 }
 
+__device__ __forceinline__ void copy_bf16_cell(
+    const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k, const uint16_t* host_v,
+    int prefix, int ring_cells, const int32_t* ring_tags, int cell, uint16_t* kd, uint16_t* vd) {
+    const int lane = (int) threadIdx.x & 31;
+    int at = cell;
+    if (cell >= prefix) {
+        const int slot = cell & (ring_cells - 1);
+        if (ring_cells > 0 && __ldg(ring_tags + slot) == cell) {
+            at = prefix + slot;
+        } else {
+            dev_k = host_k;
+            dev_v = host_v;
+            at = cell - prefix;
+        }
+    }
+    const size_t offset = (size_t) at * kKvDim;
+    reinterpret_cast<uint4*>(kd)[lane] = reinterpret_cast<const uint4*>(dev_k + offset)[lane];
+    reinterpret_cast<uint4*>(vd)[lane] = reinterpret_cast<const uint4*>(dev_v + offset)[lane];
+}
+
+__global__ void __launch_bounds__(kThreads) stage_bf16_recent_kernel(
+    const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k, const uint16_t* host_v,
+    int prefix, int ring_cells, const int32_t* ring_tags, int first, int end, uint16_t* k_stage, uint16_t* v_stage) {
+    const int cell = first + (int) blockIdx.x * kRowsPerBlock + (int) (threadIdx.x >> 5);
+    if (cell >= end) return;
+    const size_t dst = (size_t) cell * kKvDim;
+    copy_bf16_cell(dev_k, dev_v, host_k, host_v, prefix, ring_cells, ring_tags, cell, k_stage + dst, v_stage + dst);
+}
+
 __global__ void __launch_bounds__(kThreads) gather_bf16_split_batch_ring_kernel(
     const uint16_t* __restrict__ dev_k, const uint16_t* __restrict__ dev_v,
     const uint16_t* __restrict__ host_k, const uint16_t* __restrict__ host_v, int prefix, int ring_cells,
@@ -176,30 +205,9 @@ __global__ void __launch_bounds__(kThreads) gather_bf16_split_batch_ring_kernel(
     const int s = (int) blockIdx.x * kRowsPerBlock + (int) (threadIdx.x >> 5);
     const int nk = min(nk_base + row_id, 2048);
     if (row_id >= n_rows || s >= nk) return;
-    const int lane = (int) threadIdx.x & 31;
-    const int src_cell = ids ? __ldg(ids + (size_t) row_id * 2048 + (size_t) s) : s;
-    const uint16_t* kbase;
-    const uint16_t* vbase;
-    int at;
-    if (src_cell < prefix) {
-        kbase = dev_k;
-        vbase = dev_v;
-        at = src_cell;
-    } else if (ring_cells > 0 && __ldg(ring_tags + (src_cell & (ring_cells - 1))) == src_cell) {
-        kbase = dev_k;
-        vbase = dev_v;
-        at = prefix + (src_cell & (ring_cells - 1));
-    } else {
-        kbase = host_k;
-        vbase = host_v;
-        at = src_cell - prefix;
-    }
-    const uint4* ks = reinterpret_cast<const uint4*>(kbase + (size_t) at * kKvDim);
-    const uint4* vs = reinterpret_cast<const uint4*>(vbase + (size_t) at * kKvDim);
-    uint4* kd = reinterpret_cast<uint4*>(k_out + (size_t) row_id * (size_t) row_stride + (size_t) s * kKvDim);
-    uint4* vd = reinterpret_cast<uint4*>(v_out + (size_t) row_id * (size_t) row_stride + (size_t) s * kKvDim);
-    kd[lane] = ks[lane];
-    vd[lane] = vs[lane];
+    const int cell = ids ? __ldg(ids + (size_t) row_id * 2048 + (size_t) s) : s;
+    const size_t dst = (size_t) row_id * row_stride + (size_t) s * kKvDim;
+    copy_bf16_cell(dev_k, dev_v, host_k, host_v, prefix, ring_cells, ring_tags, cell, k_out + dst, v_out + dst);
 }
 
 __global__ void __launch_bounds__(kThreads) gather_fp8_split_batch_ring_kernel(
@@ -376,33 +384,12 @@ __global__ void __launch_bounds__(kThreads) union_gather_bf16_kernel(
     const uint16_t* __restrict__ host_v, int prefix, int ring_cells, const int32_t* __restrict__ ring_tags,
     const int32_t* __restrict__ union_cells, const int32_t* __restrict__ count_dev, uint16_t* __restrict__ k_out,
     uint16_t* __restrict__ v_out) {
-    const int lane = (int) threadIdx.x & 31;
     const int warp = (int) threadIdx.x >> 5;
     const int count = __ldg(count_dev);
     for (int u = (int) blockIdx.x * kRowsPerBlock + warp; u < count; u += (int) gridDim.x * kRowsPerBlock) {
-        const int32_t cell = __ldg(union_cells + u);
-        const uint16_t* kb;
-        const uint16_t* vb;
-        int at;
-        if (cell < prefix) {
-            kb = dev_k;
-            vb = dev_v;
-            at = cell;
-        } else if (ring_cells > 0 && __ldg(ring_tags + (cell & (ring_cells - 1))) == cell) {
-            kb = dev_k;
-            vb = dev_v;
-            at = prefix + (cell & (ring_cells - 1));
-        } else {
-            kb = host_k;
-            vb = host_v;
-            at = cell - prefix;
-        }
-        const uint4* ks = reinterpret_cast<const uint4*>(kb + (size_t) at * kKvDim);
-        const uint4* vs = reinterpret_cast<const uint4*>(vb + (size_t) at * kKvDim);
-        uint4* kd = reinterpret_cast<uint4*>(k_out + (size_t) u * kKvDim);
-        uint4* vd = reinterpret_cast<uint4*>(v_out + (size_t) u * kKvDim);
-        kd[lane] = ks[lane];
-        vd[lane] = vs[lane];
+        const size_t dst = (size_t) u * kKvDim;
+        copy_bf16_cell(dev_k, dev_v, host_k, host_v, prefix, ring_cells, ring_tags, __ldg(union_cells + u),
+                       k_out + dst, v_out + dst);
     }
 }
 
@@ -553,6 +540,15 @@ void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host
     gather_fp8_split_batch_kernel<<<dim3(blocks, (unsigned) n_rows), kThreads, 0, (cudaStream_t) stream>>>(
         dev_rows, host_rows, prefix, ids, nk_base, n_rows, scratch, row_stride);
     check("gather_kv_rows_fp8_split_batch");
+}
+
+void stage_kv_bf16_recent(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
+                          const uint16_t* host_v, int prefix, int ring_cells, const int32_t* ring_tags,
+                          int first, int end, uint16_t* k_stage, uint16_t* v_stage, void* stream) {
+    const int blocks = (end - first + kRowsPerBlock - 1) / kRowsPerBlock;
+    stage_bf16_recent_kernel<<<blocks, kThreads, 0, (cudaStream_t) stream>>>(
+        dev_k, dev_v, host_k, host_v, prefix, ring_cells, ring_tags, first, end, k_stage, v_stage);
+    check("stage_kv_bf16_recent");
 }
 
 void gather_kv_rows_bf16_split_batch_ring(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,

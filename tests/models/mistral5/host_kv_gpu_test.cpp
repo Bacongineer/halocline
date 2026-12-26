@@ -168,7 +168,7 @@ void run_union_bf16_tests() {
              *v_new = nullptr;
     int32_t *tags_d = nullptr, *ids_d = nullptr, *ident_d = nullptr, *remap_d = nullptr, *pos_d = nullptr;
     void* workspace_d = nullptr;
-    float *q_d = nullptr, *out_ref = nullptr, *out_new = nullptr;
+    float *q_d = nullptr, *out_ref = nullptr, *out_new = nullptr, *score_scratch = nullptr;
     const size_t out_max = (size_t) kMaxRows * kHeads * kDim * sizeof(float);
     const bool alloc =
         cudaMalloc(&dev_k_d, dev_k.size() * sizeof(uint16_t)) == cudaSuccess &&
@@ -183,6 +183,7 @@ void run_union_bf16_tests() {
         cudaMalloc(&v_old, (size_t) kMaxRows * kRowStride * sizeof(uint16_t)) == cudaSuccess &&
         cudaMalloc(&k_new, (size_t) kMaxRows * kRowStride * sizeof(uint16_t)) == cudaSuccess &&
         cudaMalloc(&v_new, (size_t) kMaxRows * kRowStride * sizeof(uint16_t)) == cudaSuccess &&
+        cudaMalloc(&score_scratch, (size_t) kMaxRows * kHeads * kStride * sizeof(float)) == cudaSuccess &&
         cudaMalloc(&q_d, q_h.size() * sizeof(float)) == cudaSuccess &&
         cudaMalloc(&out_ref, out_max) == cudaSuccess && cudaMalloc(&out_new, out_max) == cudaSuccess;
     check(alloc, "allocate union BF16 parity buffers");
@@ -265,7 +266,7 @@ void run_union_bf16_tests() {
         if (validate) ok = ok && download_remap(T) && validate_map(T, 0, pos, unique);
         const size_t out_bytes = (size_t) T * kHeads * kDim * sizeof(float);
         sparse_attn_dyn_k(q_d, k_old, v_old, ident_d, pos_d, T, kHeads, kDim, kScale, out_ref, nullptr, kRowStride);
-        sparse_attn_dyn_k(q_d, k_new, v_new, remap_d, pos_d, T, kHeads, kDim, kScale, out_new, nullptr, 0);
+        sparse_attn_dyn_k(q_d, k_new, v_new, remap_d, pos_d, T, kHeads, kDim, kScale, out_new, nullptr, 0, score_scratch);
         ok = ok && same_device_bytes(out_ref, out_new, out_bytes);
         return ok;
     };
@@ -322,7 +323,7 @@ void run_union_bf16_tests() {
             }
             row += rows;
         }
-        sparse_attn_batch(q_d, batch, row, kHeads, kScale, out_new, nullptr);
+        sparse_attn_batch(q_d, batch, row, kHeads, kScale, out_new, nullptr, score_scratch);
         check(same_device_bytes(out_ref, out_new, (size_t) row * kHeads * kDim * sizeof(float)),
               "BF16 session grid matches independent ring gathers and attention");
     }
@@ -389,7 +390,7 @@ void run_union_bf16_tests() {
                     remap_d, workspace_d, static_cast<void*>(cs));
                 if (cap) {
                     sparse_attn_dyn_k(q_d, k_new, v_new, remap_d, pos_d, T, kHeads, kDim, kScale, out_new,
-                                      static_cast<void*>(cs), 0);
+                                      static_cast<void*>(cs), 0, score_scratch);
                     cap = cudaStreamEndCapture(cs, &graph) == cudaSuccess && graph != nullptr;
                 } else {
                     (void) cudaStreamEndCapture(cs, &graph);
@@ -607,6 +608,7 @@ void run_union_bf16_tests() {
     cudaFree(remap_d); cudaFree(pos_d); cudaFree(workspace_d);
     cudaFree(k_old); cudaFree(v_old); cudaFree(k_new); cudaFree(v_new);
     cudaFree(q_d); cudaFree(out_ref); cudaFree(out_new);
+    cudaFree(score_scratch);
     cudaFreeHost(hk_map);
     cudaFreeHost(hv_map);
 }
@@ -1027,8 +1029,8 @@ int main() {
                   cudaMalloc(&dev_v, (size_t) (prefix + ring) * dim * 2) == cudaSuccess &&
                   cudaMalloc(&host_k, (size_t) stored * dim * 2) == cudaSuccess &&
                   cudaMalloc(&host_v, (size_t) stored * dim * 2) == cudaSuccess &&
-                  cudaMalloc(&sk, (size_t) 3 * dim * 2) == cudaSuccess &&
-                  cudaMalloc(&sv, (size_t) 3 * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&sk, (size_t) total * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&sv, (size_t) total * dim * 2) == cudaSuccess &&
                   cudaMalloc(&tags, (size_t) ring * 4) == cudaSuccess &&
                   cudaMalloc(&ids, (size_t) 2048 * 4) == cudaSuccess,
               "BF16 ring allocations");
@@ -1073,6 +1075,25 @@ int main() {
                      std::memcmp(gv.data() + (size_t) i * dim, fv.data() + (size_t) cell * dim, dim * 2) == 0;
             }
             check(ok, "BF16 ring gather matches all-VRAM rows");
+            constexpr int pos = total - 17, stale = 60, hit = 67;
+            const size_t bytes = (size_t) dim * sizeof(uint16_t);
+            const size_t bad = (prefix + (stale & (ring - 1))) * dim;
+            const size_t cold = (hit - prefix) * dim;
+            check(cudaMemset(tags + (stale & (ring - 1)), 0xff, sizeof(int32_t)) == cudaSuccess &&
+                      cudaMemset(dev_k + bad, 0, bytes) == cudaSuccess && cudaMemset(dev_v + bad, 0, bytes) == cudaSuccess &&
+                      cudaMemset(host_k + cold, 0, bytes) == cudaSuccess && cudaMemset(host_v + cold, 0, bytes) == cudaSuccess &&
+                      cudaMemset(sk, 0, total * bytes) == cudaSuccess && cudaMemset(sv, 0, total * bytes) == cudaSuccess,
+                  "poison stale VRAM and valid-tag host row");
+            kernels::stage_kv_bf16_recent(dev_k, dev_v, host_k, host_v, prefix, ring, tags, ring_start, pos,
+                                          sk, sv, nullptr);
+            kernels::store_sparse_kv_rows(sk, sv, pos, kf + pos * dim, vf + pos * dim, dim, total - pos, nullptr);
+            gk.resize(fk.size());
+            gv.resize(fv.size());
+            std::fill_n(fk.begin(), ring_start * dim, 0);
+            std::fill_n(fv.begin(), ring_start * dim, 0);
+            check(cudaMemcpy(gk.data(), sk, total * bytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(gv.data(), sv, total * bytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      gk == fk && gv == fv, "BF16 prompt staging preserves prefix and handles wrap, misses and new rows");
         }
         cudaFree(kf); cudaFree(vf); cudaFree(full_k); cudaFree(full_v); cudaFree(dev_k); cudaFree(dev_v);
         cudaFree(host_k); cudaFree(host_v); cudaFree(sk); cudaFree(sv); cudaFree(tags); cudaFree(ids);

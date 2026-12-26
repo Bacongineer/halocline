@@ -301,6 +301,15 @@ int main(int argc, char** argv) {
             cpu::quantize_q8_K_avx512(blk.data(), qref.data() + b * 292, 256);
         }
         if (std::memcmp(qgot.data(), qref.data(), qgot.size()) != 0) ++fbad;
+        for (size_t i = 0; i < qgot.size(); i += 292) {
+            for (int j = 0; j < 16; ++j) {
+                int sum = 0;
+                for (int k = 0; k < 16; ++k) sum += (int8_t) qgot[i + 4 + j * 16 + k];
+                int16_t actual;
+                std::memcpy(&actual, qgot.data() + i + 260 + 2 * j, sizeof actual);
+                if (sum != actual) ++fbad;
+            }
+        }
         std::vector<uint8_t> qgot_one(292), qref_one(292);
         const float zero_block[256] = {};
         float zero_act[256];

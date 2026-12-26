@@ -15,6 +15,7 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -212,6 +213,52 @@ std::vector<int32_t> engine_section(const std::string& pack, const char* force) 
     cudaDeviceSynchronize();
     return picks;
 }
+
+void streamed_growth(const std::string& pack) {
+    auto adapter = halo::models::mistral5::make_adapter();
+    halo::model::LoadRequest req;
+    req.paths = {pack};
+    req.max_context = 4096;
+    req.kv_resident = 128;
+    req.prefill_given = true;
+    req.prefill_chunk = 128;
+    req.expert_cache = 4096;
+    req.adapt_swaps = 0;
+    std::vector<int32_t> ids(257);
+    for (int i = 0; i < (int) ids.size(); ++i) ids[i] = 451 + i % 12;
+    std::vector<float> reference(262144), grown(reference.size());
+    for (bool reuse : {false, true}) {
+        // Both paths must start with the same expert placement and use the same block boundaries.
+        std::unique_ptr<halo::model::LoadedModel> model;
+        std::unique_ptr<halo::model::ModelSession> session;
+        if (!adapter->load(req, model).ok() || !model->make_session(session).ok() || !session->prepare().ok()) {
+            check(false, "prepare streamed prompt");
+            return;
+        }
+        for (int pos : {0, 128}) {
+            halo::model::PrefillRequest part;
+            part.tokens = ids.data() + pos;
+            part.n_tokens = 128;
+            part.pos = pos;
+            part.total_tokens = 256 - pos;
+            part.more = pos == 0 && reuse;
+            if (!session->prefill_chunk(part).ok()) {
+                check(false, "streamed prompt block");
+                return;
+            }
+            if (!part.more) session->end_prompt();
+        }
+        halo::model::DecodeRequest last;
+        last.tokens = ids.data() + 256;
+        last.n_tokens = 1;
+        last.pos = 256;
+        last.logits = reuse ? grown.data() : reference.data();
+        check(session->decode_window(last).ok(), "decode after streamed prefill");
+    }
+    check(std::memcmp(reference.data(), grown.data(), grown.size() * sizeof(float)) == 0 &&
+              std::all_of(grown.begin(), grown.end(), [](float x) { return std::isfinite(x); }),
+          "growing KV staging in place matches a fresh layout");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -231,6 +278,7 @@ int main(int argc, char** argv) {
     if (pack.empty()) {
         std::printf("engine section skipped: no mistral5 pack (argument or HALO_MISTRAL5_PACK)\n");
     } else {
+        streamed_growth(pack);
         const std::vector<int32_t> full = engine_section(pack, "full");
         const std::vector<int32_t> bypass = engine_section(pack, "bypass");
         bool valid = full.size() == 8 && bypass.size() == 8;

@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
@@ -21,6 +22,33 @@ namespace halo::models::mistral5 {
 inline constexpr int kMoeLayers = 28;
 inline constexpr int kGroupEntries = 2048;
 inline constexpr int kGroupScratchBlobs = 32;
+inline constexpr int32_t kPendingExpertSlot = -2;
+
+using TargetCapacity = std::array<int, kMoeLayers>;
+
+// Each target layer runs once. Admissions can claim its own or unowned slots, never a later layer's.
+inline TargetCapacity target_capacity(const std::vector<int32_t>& layers, const std::vector<int32_t>& experts) {
+    TargetCapacity counts{};
+    for (size_t i = 0; i < experts.size(); ++i) {
+        const auto layer = (unsigned) layers[i];
+        if (layer < kMoeLayers && experts[i] != kPendingExpertSlot) ++counts[layer];
+    }
+    return counts;
+}
+
+struct AdaptVictim {
+    float usage;
+    uint64_t stamp;
+    int32_t slot;
+    int32_t layer;
+    int32_t expert;
+
+    bool operator<(const AdaptVictim& other) const {
+        if (usage != other.usage) return usage > other.usage;
+        if (stamp != other.stamp) return stamp > other.stamp;
+        return slot > other.slot;
+    }
+};
 
 // The first six Nano routers spread traffic across more experts. The drafter visits its layer repeatedly,
 // so keep a larger hot set there and let the adaptive tier trade slots when traffic changes.
@@ -211,7 +239,12 @@ inline std::vector<uint8_t> select_resident_experts_frozen(const ExpertGroupPlan
         });
         std::fill(resident.begin(), resident.end(), 0);
         for (int i = 0; i < slots; ++i) resident[(size_t) kept[(size_t) i]] = 1;
-        cached_n = slots;
+        return resident;
+    }
+    if (cached_n == slots) return resident;
+    if (plan.group_expert.size() <= (size_t) (slots - cached_n)) {
+        for (int32_t e : plan.group_expert) resident[(size_t) e] = 1;
+        return resident;
     }
     std::vector<int32_t> cand;
     cand.reserve(plan.group_expert.size());

@@ -24,6 +24,38 @@ void check(bool ok, const char* what) {
 
 int main() {
     using namespace halo::models::mistral5;
+    {
+        std::mt19937 rng(208);
+        std::vector<int32_t> layers(7629), owners(layers.size());
+        std::vector<AdaptVictim> victims;
+        for (size_t s = 0; s < layers.size(); ++s) {
+            layers[s] = (int) (rng() % (kMoeLayers + 2)) - 1;
+            owners[s] = s % 7 == 0 ? kPendingExpertSlot : s % 3 == 0 ? -1 : (int) (rng() % 512);
+            if (layers[s] >= 0 && owners[s] >= 0)
+                victims.push_back({float(rng() % 7), rng() % 32, (int32_t) s, layers[s], owners[s]});
+        }
+        const auto capacity = target_capacity(layers, owners);
+        for (int l = 0; l < kMoeLayers; ++l) {
+            int expected = 0;
+            for (size_t s = 0; s < layers.size(); ++s) {
+                if (layers[s] == l && owners[s] != kPendingExpertSlot) ++expected;
+                if (layers[s] == -1 && owners[s] == -1 && s % kMoeLayers == (size_t) l) layers[s] = l;
+            }
+            check(expected == capacity[l], "target capacity includes owned empty slots, not pending or unowned slots");
+        }
+        auto sorted = victims;
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            if (a.usage != b.usage) return a.usage < b.usage;
+            if (a.stamp != b.stamp) return a.stamp < b.stamp;
+            return a.slot < b.slot;
+        });
+        std::make_heap(victims.begin(), victims.end());
+        for (const auto& v : sorted) {
+            check(victims.front().slot == v.slot, "victim priority matches full ordering under usage and stamp ties");
+            std::pop_heap(victims.begin(), victims.end());
+            victims.pop_back();
+        }
+    }
     for (const bool draft : {false, true}) {
         const int layers = draft ? 29 : 28;
         const auto offsets = expert_slot_offsets(layers * 129, 512, 10, draft);

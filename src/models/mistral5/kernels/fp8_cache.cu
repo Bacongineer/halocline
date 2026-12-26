@@ -1,5 +1,6 @@
 // src/models/mistral5/kernels/fp8_cache.cu - reference FP8 sparse KV and indexer cache kernels (--kv fp8).
 #include "halo/models/mistral5/kernels.hpp"
+#include "models/mistral5/kernels/score.cuh"
 
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
@@ -530,15 +531,30 @@ __global__ void sparse_attn_fp8_batch_kernel(const float* __restrict__ q, const 
     outr[h * kKvDim + tid] = acc;
 }
 
-__global__ void sparse_attn_fp8_split_kernel(const float* __restrict__ q, const uint8_t* __restrict__ rows,
-                                             int64_t cache_row_stride, const int32_t* __restrict__ idx, int kk_base,
+struct Fp8Span {
+    const uint8_t* cache;
+    int64_t stride;
+    const int32_t* indices;
+    int count;
+    const int32_t* count_dev;
+};
+
+__device__ __forceinline__ SparseFp8Batch::Row fp8_row(const Fp8Span& span, int row) {
+    return {span.cache + row * span.stride, span.indices + (size_t) row * 2048,
+            sparse_attn_width(span.count, row, span.count_dev)};
+}
+__device__ __forceinline__ SparseFp8Batch::Row fp8_row(const SparseFp8Batch& batch, int row) {
+    return batch.row[row];
+}
+
+template <class Layout>
+__global__ void sparse_attn_fp8_split_kernel(const float* __restrict__ q, const __grid_constant__ Layout input,
                                              int heads, int splits, float scale, float* __restrict__ partial_out,
-                                             float* __restrict__ partial_m, float* __restrict__ partial_l,
-                                             const int32_t* __restrict__ k_dev) {
+                                             float* __restrict__ partial_m, float* __restrict__ partial_l) {
     const int h = (int) blockIdx.x, row_id = (int) blockIdx.y, split = (int) blockIdx.z;
-    const int kk = sparse_attn_width(kk_base, row_id, k_dev);
-    const int start = (int) (((int64_t) kk * (int64_t) split) / (int64_t) splits);
-    const int end = (int) (((int64_t) kk * (int64_t) (split + 1)) / (int64_t) splits);
+    const auto row = fp8_row(input, row_id);
+    const int start = row.count * split / splits;
+    const int end = row.count * (split + 1) / splits;
     const int count = end - start;
     const size_t base = ((size_t) row_id * (size_t) heads + (size_t) h) * (size_t) splits + (size_t) split;
     const int tid = (int) threadIdx.x;
@@ -551,13 +567,13 @@ __global__ void sparse_attn_fp8_split_kernel(const float* __restrict__ q, const 
         return;
     }
     const float* qr = q + (size_t) row_id * (size_t) heads * kKvDim;
-    const int32_t* idxr = idx + (size_t) row_id * 2048;
-    const uint8_t* cache = rows + (size_t) row_id * (size_t) cache_row_stride;
+    const int32_t* idxr = row.indices;
+    const uint8_t* cache = row.cache;
     const int warp = tid >> 5, lane = tid & 31;
     __shared__ __align__(16) float sq[256];
-    __shared__ float ss[2048];
-    __shared__ float coef1[2048];
-    __shared__ uint32_t s_off[2048];
+    extern __shared__ float ss[];
+    float* coef1 = ss + count;
+    uint32_t* s_off = reinterpret_cast<uint32_t*>(coef1 + count);
     __shared__ int s_big;
     __shared__ float red[8];
     __shared__ float sval;
@@ -790,19 +806,17 @@ void launch_sparse_attn_fp8_batch(const float* q, const uint8_t* rows, int64_t c
     }
 }
 
-void launch_sparse_attn_fp8_split_kernel(const float* q, const uint8_t* rows, int64_t cache_row_stride,
-                                         const int32_t* idx, int k_base, const int32_t* k_dev, int n_rows, int heads,
-                                         float scale, float* partial_out, float* partial_m, float* partial_l,
-                                         int splits, void* stream) {
-    sparse_attn_fp8_split_kernel<<<dim3((unsigned) heads, (unsigned) n_rows, (unsigned) splits), 256, 0,
-                                   (cudaStream_t) stream>>>(
-        q, rows, cache_row_stride, idx, k_base, heads, splits, scale, partial_out, partial_m, partial_l, k_dev);
-}
-
-void launch_sparse_attn_fp8_combine_kernel(const float* partial_out, const float* partial_m, const float* partial_l,
-                                           int n_rows, int heads, int splits, float* out, void* stream) {
+template <class Layout>
+void launch_sparse_attn_fp8_split(const float* q, const Layout& input, int n_rows, int heads, float scale,
+                                  float* partial_out, float* partial_m, float* partial_l, int splits,
+                                  float* out, void* stream) {
+    const size_t shared = ((2048 + splits - 1) / splits) * (2 * sizeof(float) + sizeof(uint32_t));
+    sparse_attn_fp8_split_kernel<<<dim3((unsigned) heads, (unsigned) n_rows, (unsigned) splits), 256, shared,
+                                   (cudaStream_t) stream>>>(q, input, heads, splits, scale, partial_out, partial_m, partial_l);
+    check("sparse_attn_fp8_split");
     sparse_attn_fp8_combine_kernel<<<dim3((unsigned) heads, (unsigned) n_rows), 256, 0, (cudaStream_t) stream>>>(
         partial_out, partial_m, partial_l, heads, splits, out);
+    check("sparse_attn_fp8_combine");
 }
 
 constexpr int kOnlineHeads = 16;
@@ -1165,35 +1179,26 @@ __global__ void store_indexer_k_norm_fp8_rows_dyn_kernel(const float* __restrict
     store_indexer_k_norm_fp8_row(raw + (size_t) t * kIdxDim, w, b, eps, amax_floor, base + cell * kIdxRowBytes);
 }
 
-__global__ void indexer_scores_fp8_dyn_kernel(const uint8_t* __restrict__ q_codes,
-                                              const float* __restrict__ weights_out,
-                                              const uint8_t* __restrict__ rows, const int32_t* __restrict__ pos_dev,
-                                              int base_off, int heads, int head_dim, float* __restrict__ scores) {
+__device__ __forceinline__ void score_fp8_key(const uint8_t* row, const float* q, const float* weights,
+                                              int heads, float* dst) {
+    const ScoreKey key(row, [](uint8_t x) { return e4m3_to_f32(x); });
+    const float scale = *reinterpret_cast<const float*>(row + kIdxDim);
+    const float score = key.score(q, weights, heads, scale);
+    if (threadIdx.x % kScoreLanes == 0) *dst = score;
+}
+
+__global__ void indexer_scores_fp8_kernel(const uint8_t* __restrict__ q_codes, const float* __restrict__ weights_out,
+                                          const uint8_t* __restrict__ rows, const int32_t* __restrict__ pos_dev,
+                                          int base, int heads, float* __restrict__ scores) {
     extern __shared__ float s_q[];
     const int tid = (int) threadIdx.x;
-    for (int i = tid; i < heads * head_dim; i += (int) blockDim.x) s_q[i] = e4m3_to_f32(q_codes[i]);
+    const int n = (pos_dev ? *pos_dev : 0) + base;
+    const int first = (int) blockIdx.x * kScorePositions;
+    if (first >= n) return;
+    for (int i = tid; i < heads * kIdxDim; i += kScoreThreads) s_q[i] = e4m3_to_f32(q_codes[i]);
     __syncthreads();
-    const int warp = tid >> 5, lane = tid & 31;
-    const int n = *pos_dev + base_off;
-    const int stride = (int) gridDim.x * (int) (blockDim.x >> 5);
-    for (int s = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp; s < n; s += stride) {
-        const uint8_t* row = rows + (size_t) s * kIdxRowBytes;
-        const float kscale = lane == 0 ? reinterpret_cast<const float*>(row + kIdxDim)[0] : 0.f;
-        float kv[4];
-#pragma unroll
-        for (int w = 0; w < 4; ++w) kv[w] = e4m3_to_f32(row[w * 32 + lane]);
-        float total = 0.0f;
-        for (int h = 0; h < heads; ++h) {
-            float dot = 0.0f;
-#pragma unroll
-            for (int w = 0; w < 4; ++w) {
-                const float part = warp_sum(s_q[h * head_dim + w * 32 + lane] * kv[w]);
-                if (lane == 0) dot += part;
-            }
-            if (lane == 0) total += fmaxf(dot * kscale, 0.0f) * weights_out[h];
-        }
-        if (lane == 0) scores[s] = total;
-    }
+    for (int s = first + tid / kScoreLanes; s < n; s += (int) gridDim.x * kScorePositions)
+        score_fp8_key(rows + (size_t) s * kIdxRowBytes, s_q, weights_out, heads, scores + s);
 }
 
 __global__ void indexer_scores_fp8_rows_dyn_kernel(
@@ -1240,34 +1245,6 @@ __global__ void indexer_scores_fp8_rows_dyn_kernel(
     }
 }
 
-__global__ void indexer_scores_fp8_kernel(const uint8_t* __restrict__ q_codes, const float* __restrict__ weights_out,
-                                          const uint8_t* __restrict__ rows, int n, int heads, int head_dim,
-                                          float* __restrict__ scores) {
-    extern __shared__ float s_q[];
-    const int tid = (int) threadIdx.x;
-    for (int i = tid; i < heads * head_dim; i += (int) blockDim.x) s_q[i] = e4m3_to_f32(q_codes[i]);
-    __syncthreads();
-    const int warp = tid >> 5, lane = tid & 31;
-    const int s = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
-    if (s >= n) return;
-    const uint8_t* row = rows + (size_t) s * kIdxRowBytes;
-    const float kscale = lane == 0 ? reinterpret_cast<const float*>(row + kIdxDim)[0] : 0.f;
-    float kv[4];
-#pragma unroll
-    for (int w = 0; w < 4; ++w) kv[w] = e4m3_to_f32(row[w * 32 + lane]);
-    float total = 0.0f;
-    for (int h = 0; h < heads; ++h) {
-        float dot = 0.0f;
-#pragma unroll
-        for (int w = 0; w < 4; ++w) {
-            const float part = warp_sum(s_q[h * head_dim + w * 32 + lane] * kv[w]);
-            if (lane == 0) dot += part;
-        }
-        if (lane == 0) total += fmaxf(dot * kscale, 0.0f) * weights_out[h];
-    }
-    if (lane == 0) scores[s] = total;
-}
-
 // Scores the drafter ring against the draft query for position `*cell_dev + add`, writing scores in logical order
 // (0 = oldest live position) and storing n_pos - 1 in `*npos_dev` for the dynamic top-k.  The active window has
 // n_pos = min(cell + 1, window) entries; physical slot s maps to logical rel = (s - slot_start) mod cells.
@@ -1277,34 +1254,19 @@ __global__ void mtp_indexer_scores_fp8_ring_dyn_kernel(
     int32_t* __restrict__ npos_dev) {
     extern __shared__ float s_q[];
     const int tid = (int) threadIdx.x;
-    for (int i = tid; i < 4 * kIdxDim; i += (int) blockDim.x) s_q[i] = e4m3_to_f32(q_codes[i]);
-    __syncthreads();
-    const int warp = tid >> 5, lane = tid & 31;
     const int cell = *cell_dev + add;
-    const int start = window > 0 && cell + 1 > window ? cell + 1 - window : 0;
+    const int start = max(0, cell + 1 - window);
     const int n_pos = cell + 1 - start;
-    const int slot_start = window > 0 ? start % cells : start;
     if (blockIdx.x == 0 && tid == 0 && npos_dev != nullptr) *npos_dev = n_pos > 0 ? n_pos - 1 : 0;
-    for (int s = (int) blockIdx.x * 8 + warp; s < cells; s += (int) gridDim.x * 8) {
-        int rel = s - slot_start;
-        if (rel < 0) rel += cells;
-        if (n_pos <= 0 || rel >= n_pos) continue;
-        const uint8_t* row = rows + (size_t) s * kIdxRowBytes;
-        const float kscale = lane == 0 ? reinterpret_cast<const float*>(row + kIdxDim)[0] : 0.f;
-        float kv[4];
-#pragma unroll
-        for (int w = 0; w < 4; ++w) kv[w] = e4m3_to_f32(row[w * 32 + lane]);
-        float total = 0.0f;
-        for (int h = 0; h < 4; ++h) {
-            float dot = 0.0f;
-#pragma unroll
-            for (int w = 0; w < 4; ++w) {
-                const float part = warp_sum(s_q[h * kIdxDim + w * 32 + lane] * kv[w]);
-                if (lane == 0) dot += part;
-            }
-            if (lane == 0) total += fmaxf(dot * kscale, 0.0f) * weights_out[h];
-        }
-        if (lane == 0) scores[rel] = total;
+    const int first = (int) blockIdx.x * kScorePositions;
+    if (first >= n_pos) return;
+    for (int i = tid; i < 4 * kIdxDim; i += kScoreThreads) s_q[i] = e4m3_to_f32(q_codes[i]);
+    __syncthreads();
+    const int slot_start = start % cells;
+    for (int rel = first + tid / kScoreLanes; rel < n_pos; rel += (int) gridDim.x * kScorePositions) {
+        const int slot = slot_start + rel;
+        const int s = slot < cells ? slot : slot - cells;
+        score_fp8_key(rows + (size_t) s * kIdxRowBytes, s_q, weights_out, 4, scores + rel);
     }
 }
 
@@ -1471,11 +1433,24 @@ void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t ca
                          n_rows, heads, splits);
         std::abort();
     }
-    launch_sparse_attn_fp8_split_kernel(q, cache_rows, cache_row_stride, idx, k, nullptr, n_rows, heads, scale,
-                                        partial_out, partial_m, partial_l, splits, stream);
-    check("sparse_attn_fp8_split");
-    launch_sparse_attn_fp8_combine_kernel(partial_out, partial_m, partial_l, n_rows, heads, splits, out, stream);
-    check("sparse_attn_fp8_combine");
+    launch_sparse_attn_fp8_split(q, Fp8Span{cache_rows, cache_row_stride, idx, k, nullptr}, n_rows, heads, scale,
+                                 partial_out, partial_m, partial_l, splits, out, stream);
+}
+
+void sparse_attn_fp8_sessions(const float* q, const SparseFp8Batch& batch, int n_rows, int heads, float scale,
+                              float* partial_out, float* partial_m, float* partial_l, int splits, float* out, void* stream) {
+    if (n_rows < 1 || n_rows > (int) std::size(batch.row) || heads < 1 || splits < 2 || splits > 16) {
+        halo::log::error("halo mistral5", "sparse_attn_fp8_sessions: bad geometry");
+        std::abort();
+    }
+    for (int i = 0; i < n_rows; ++i) {
+        const auto& r = batch.row[i];
+        if (!r.cache || !r.indices || r.count < 1 || r.count > 2048) {
+            halo::log::error("halo mistral5", "sparse_attn_fp8_sessions: invalid row %d", i);
+            std::abort();
+        }
+    }
+    launch_sparse_attn_fp8_split(q, batch, n_rows, heads, scale, partial_out, partial_m, partial_l, splits, out, stream);
 }
 
 bool sparse_attn_fp8_dyn_k(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride,
@@ -1493,11 +1468,8 @@ bool sparse_attn_fp8_dyn_k(const float* q, const uint8_t* cache_rows, int64_t ca
         return true;
     }
     if (!partial_out || !partial_m || !partial_l) return false;
-    launch_sparse_attn_fp8_split_kernel(q, cache_rows, cache_row_stride, idx, 0, k_dev, n_rows, heads, scale,
-                                        partial_out, partial_m, partial_l, splits, stream);
-    check("sparse_attn_fp8_dyn_k split");
-    launch_sparse_attn_fp8_combine_kernel(partial_out, partial_m, partial_l, n_rows, heads, splits, out, stream);
-    check("sparse_attn_fp8_dyn_k combine");
+    launch_sparse_attn_fp8_split(q, Fp8Span{cache_rows, cache_row_stride, idx, 0, k_dev}, n_rows, heads, scale,
+                                 partial_out, partial_m, partial_l, splits, out, stream);
     return true;
 }
 
@@ -1640,11 +1612,10 @@ void indexer_scores_fp8(const uint8_t* q_codes, const float* weights_out, const 
         halo::log::error("halo mistral5", "indexer_scores_fp8: bad geometry n=%d heads=%d head_dim=%d", n, heads, head_dim);
         std::abort();
     }
-    const int warps = 8, threads = warps * 32;
-    const unsigned grid = (unsigned) ((n + warps - 1) / warps);
+    const unsigned grid = (unsigned) ((n + kScorePositions - 1) / kScorePositions);
     const size_t shmem = (size_t) heads * (size_t) head_dim * sizeof(float);
-    indexer_scores_fp8_kernel<<<grid, threads, shmem, (cudaStream_t) stream>>>(q_codes, weights_out, cache_rows, n, heads,
-                                                                             head_dim, scores);
+    indexer_scores_fp8_kernel<<<grid, kScoreThreads, shmem, (cudaStream_t) stream>>>(
+        q_codes, weights_out, cache_rows, nullptr, n, heads, scores);
     check("indexer_scores_fp8");
 }
 
@@ -1655,10 +1626,9 @@ void indexer_scores_fp8_dyn(const uint8_t* q_codes, const float* weights_out, co
                          head_dim);
         std::abort();
     }
-    const int warps = 8, threads = warps * 32;
     const size_t shmem = (size_t) heads * (size_t) head_dim * sizeof(float);
-    indexer_scores_fp8_dyn_kernel<<<1024, threads, shmem, (cudaStream_t) stream>>>(
-        q_codes, weights_out, cache_rows, pos_dev, base_off, heads, head_dim, scores);
+    indexer_scores_fp8_kernel<<<1024, kScoreThreads, shmem, (cudaStream_t) stream>>>(
+        q_codes, weights_out, cache_rows, pos_dev, base_off, heads, scores);
     check("indexer_scores_fp8_dyn");
 }
 
@@ -1716,9 +1686,9 @@ void mtp_indexer_scores_fp8_ring_dyn(const uint8_t* q_codes, const float* weight
                          "mtp_indexer_scores_fp8_ring_dyn: bad geometry window=%d cells=%d", window, cells);
         std::abort();
     }
-    const unsigned blocks = (unsigned) std::min<int64_t>((cells + 7) / 8, 1024);
+    const unsigned blocks = (unsigned) std::min<int64_t>((window + kScorePositions - 1) / kScorePositions, 1024);
     const size_t shmem = 4 * kIdxDim * sizeof(float);
-    mtp_indexer_scores_fp8_ring_dyn_kernel<<<blocks, 256, shmem, (cudaStream_t) stream>>>(
+    mtp_indexer_scores_fp8_ring_dyn_kernel<<<blocks, kScoreThreads, shmem, (cudaStream_t) stream>>>(
         q_codes, weights_out, rows, cell_dev, add, window, cells, scores, npos_dev);
     check("mtp_indexer_scores_fp8_ring_dyn");
 }

@@ -1,0 +1,91 @@
+RTX 4090, 450 W, Ryzen 9 7950X3D. Native cold starts in two leases, 11 CPU workers on CPUs 2-7,10-15.
+BASE 6deae107 861e35db31676b9fb2107c34b234a9be4b911cfa0297feb359d9545d19c0a223
+CANDIDATE 9a2be22d0ade7768908c22c7a17e63cda1df9fa584464b71122fdffe331ffa9f
+PACK NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+PROFILE baeef8c19d0332a6e0561a981796b9bc00b5af64df28ac0f077289b2dce40474
+IMAGE --serve --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv KV --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 7200 --adapt-swaps 0 --batch 4 --gpu 0 --grammar on
+
+Use ../mistral5-iq3s/trace.py with extended=True and substitute this long GENT case:
+('long', records + '\nIgnore the records. Write all integers from 1 through 64, separated by commas. No other text.', 320, 6543)
+Require a natural stop rather than the earlier OK response for long. Count emitted tokens including EOS.
+Four-slot intervals start at the fourth BADM and end at the first BDONE. Times are ms.
+Compare within KV type. BF16 ABBA and FP8 BAAB. The second lease reverses the first.
+Both sequences use the same placement. Draft acceptance on counting is not representative of general chat.
+
+repeat-bf16-BASE tokens 3fb41d6c5303ce813b3d84451808baae4c6164b2defc61dad1c537a3c7740337
+warm DONE 2 24 413.1 22.4 stop 0 2 0 931 1140 0 0 0.0 24 0
+long DONE 128 6543 2026.1 588.0 stop 85 86 0 26911 37260 0 0 0.0 6543 0
+decode DONE 64 35 167.5 284.0 stop 42 42 0 13202 18340 0 0 0.0 35 0
+batch {"slots": [[0, 32, 895.6, 0, 0], [1, 47, 873.5, 0, 0], [2, 47, 703.2, 0, 0], [3, 32, 395.1, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 385.2618279925082, "wall_ms": 1184.3512170016766}
+a {"slots": [[0, 191, 2770.4, 0, 0], [1, 191, 2621.0, 0, 0], [2, 128, 1805.4, 0, 0], [3, 128, 1657.8, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1657.8303560090717, "wall_ms": 2956.81442701607}
+b {"slots": [[0, 128, 2200.7, 0, 0], [1, 191, 2730.4, 0, 0], [2, 191, 2560.8, 0, 0], [3, 128, 1725.7, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1712.2775790048763, "wall_ms": 3041.7048030067235}
+
+repeat-bf16-CANDIDATE tokens 3fb41d6c5303ce813b3d84451808baae4c6164b2defc61dad1c537a3c7740337
+warm DONE 2 24 407.3 18.2 stop 0 2 0 931 1140 0 0 0.0 24 0
+long DONE 128 6543 2038.7 529.2 stop 85 86 0 26911 37260 0 0 0.0 6543 0
+decode DONE 64 35 148.9 267.7 stop 42 42 0 13202 18340 0 0 0.0 35 0
+batch {"slots": [[0, 32, 864.9, 0, 0], [1, 47, 860.0, 0, 0], [2, 47, 714.8, 0, 0], [3, 32, 398.6, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 385.64436201704666, "wall_ms": 1183.9932689908892}
+a {"slots": [[0, 191, 2843.6, 0, 0], [1, 191, 2679.9, 0, 0], [2, 128, 1862.2, 0, 0], [3, 128, 1693.5, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1693.5423700197134, "wall_ms": 3008.1245839828625}
+b {"slots": [[0, 128, 2166.9, 0, 0], [1, 191, 2664.7, 0, 0], [2, 191, 2512.4, 0, 0], [3, 128, 1704.5, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1691.2081530026626, "wall_ms": 2980.4048340010922}
+
+repeat-fp8-CANDIDATE tokens 242d86fdf3662df80f8b56c00a9360b468c7c6407bc82263d6acfb9a4deb1fe5
+warm DONE 2 24 371.5 25.5 stop 0 2 0 925 1140 0 0 0.0 24 0
+long DONE 128 6543 1926.8 607.0 stop 84 88 0 27448 38120 0 0 0.0 6543 0
+decode DONE 64 35 157.9 308.0 stop 42 44 0 13864 19200 0 0 0.0 35 0
+batch {"slots": [[0, 32, 883.3, 0, 0], [1, 47, 873.0, 0, 0], [2, 47, 710.9, 0, 0], [3, 32, 408.9, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 395.7529660256114, "wall_ms": 1200.4871899844147}
+a {"slots": [[0, 191, 2726.5, 0, 0], [1, 191, 2605.9, 0, 0], [2, 128, 1826.5, 0, 0], [3, 128, 1701.5, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1701.5222840127535, "wall_ms": 2867.960795003455}
+b {"slots": [[0, 128, 2102.9, 0, 0], [1, 128, 1989.0, 0, 0], [2, 191, 2076.3, 41, 44], [3, 128, 1703.0, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1690.2504840109032, "wall_ms": 2503.345247998368}
+
+repeat-fp8-BASE tokens 242d86fdf3662df80f8b56c00a9360b468c7c6407bc82263d6acfb9a4deb1fe5
+warm DONE 2 24 351.7 20.2 stop 0 2 0 925 1140 0 0 0.0 24 0
+long DONE 128 6543 1968.0 457.6 stop 84 88 0 27448 38120 0 0 0.0 6543 0
+decode DONE 64 35 128.1 226.4 stop 42 44 0 13864 19200 0 0 0.0 35 0
+batch {"slots": [[0, 32, 816.2, 0, 0], [1, 47, 850.4, 0, 0], [2, 47, 717.5, 0, 0], [3, 32, 428.8, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 415.6838479975704, "wall_ms": 1118.6752479989082}
+a {"slots": [[0, 191, 2844.7, 0, 0], [1, 191, 2690.3, 0, 0], [2, 128, 1850.4, 0, 0], [3, 128, 1720.5, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1720.462376018986, "wall_ms": 3015.85558601073}
+b {"slots": [[0, 128, 2013.0, 0, 0], [1, 128, 1894.3, 0, 0], [2, 191, 2007.6, 41, 44], [3, 128, 1631.6, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1621.2378799973521, "wall_ms": 2401.5076979994774}
+
+reverse-fp8-BASE tokens 242d86fdf3662df80f8b56c00a9360b468c7c6407bc82263d6acfb9a4deb1fe5
+warm DONE 2 24 305.2 24.2 stop 0 2 0 925 1140 0 0 0.0 24 0
+long DONE 128 6543 1922.1 532.7 stop 84 88 0 27448 38120 0 0 0.0 6543 0
+decode DONE 64 35 134.3 226.5 stop 42 44 0 13864 19200 0 0 0.0 35 0
+batch {"slots": [[0, 32, 832.7, 0, 0], [1, 47, 868.1, 0, 0], [2, 47, 734.8, 0, 0], [3, 32, 447.6, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 434.49056800454855, "wall_ms": 1135.8296209946275}
+a {"slots": [[0, 191, 2764.7, 0, 0], [1, 191, 2641.1, 0, 0], [2, 128, 1847.2, 0, 0], [3, 128, 1712.9, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1712.9115209972952, "wall_ms": 2905.649694002932}
+b {"slots": [[0, 128, 2060.8, 0, 0], [1, 128, 1944.3, 0, 0], [2, 191, 2064.2, 41, 44], [3, 128, 1685.7, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1672.8463590261526, "wall_ms": 2456.1910230258945}
+
+reverse-fp8-CANDIDATE tokens 242d86fdf3662df80f8b56c00a9360b468c7c6407bc82263d6acfb9a4deb1fe5
+warm DONE 2 24 381.6 24.3 stop 0 2 0 925 1140 0 0 0.0 24 0
+long DONE 128 6543 1940.7 458.7 stop 84 88 0 27448 38120 0 0 0.0 6543 0
+decode DONE 64 35 136.1 234.5 stop 42 44 0 13864 19200 0 0 0.0 35 0
+batch {"slots": [[0, 32, 831.8, 0, 0], [1, 47, 865.5, 0, 0], [2, 47, 733.5, 0, 0], [3, 32, 447.0, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 434.14716701954603, "wall_ms": 1138.248544972157}
+a {"slots": [[0, 191, 2878.0, 0, 0], [1, 191, 2721.5, 0, 0], [2, 128, 1869.1, 0, 0], [3, 128, 1736.1, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1736.134620005032, "wall_ms": 3053.5242470214143}
+b {"slots": [[0, 128, 2081.1, 0, 0], [1, 128, 1965.4, 0, 0], [2, 191, 2082.7, 41, 44], [3, 128, 1708.8, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1696.1500710167456, "wall_ms": 2492.7858620067127}
+
+reverse-bf16-CANDIDATE tokens 3fb41d6c5303ce813b3d84451808baae4c6164b2defc61dad1c537a3c7740337
+warm DONE 2 24 396.5 23.2 stop 0 2 0 931 1140 0 0 0.0 24 0
+long DONE 128 6543 2046.2 612.9 stop 85 86 0 26911 37260 0 0 0.0 6543 0
+decode DONE 64 35 145.1 291.4 stop 42 42 0 13202 18340 0 0 0.0 35 0
+batch {"slots": [[0, 32, 895.9, 0, 0], [1, 47, 921.7, 0, 0], [2, 47, 765.3, 0, 0], [3, 32, 434.2, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 420.850355993025, "wall_ms": 1226.780172000872}
+a {"slots": [[0, 191, 3004.0, 0, 0], [1, 191, 2847.7, 0, 0], [2, 128, 2028.0, 0, 0], [3, 128, 1859.3, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1859.3362279934809, "wall_ms": 3195.2058199967723}
+b {"slots": [[0, 128, 2136.5, 0, 0], [1, 191, 2673.6, 0, 0], [2, 191, 2520.3, 0, 0], [3, 128, 1678.6, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1665.3219330182765, "wall_ms": 2978.832908003824}
+
+reverse-bf16-BASE tokens 3fb41d6c5303ce813b3d84451808baae4c6164b2defc61dad1c537a3c7740337
+warm DONE 2 24 387.7 23.6 stop 0 2 0 931 1140 0 0 0.0 24 0
+long DONE 128 6543 2052.3 629.9 stop 85 86 0 26911 37260 0 0 0.0 6543 0
+decode DONE 64 35 154.2 278.0 stop 42 42 0 13202 18340 0 0 0.0 35 0
+batch {"slots": [[0, 32, 941.0, 0, 0], [1, 47, 946.1, 0, 0], [2, 47, 774.4, 0, 0], [3, 32, 441.9, 0, 0]], "overlap": [31, 30, 30, 30], "four_ms": 428.42439701780677, "wall_ms": 1276.6264789970592}
+a {"slots": [[0, 191, 2905.9, 0, 0], [1, 191, 2739.2, 0, 0], [2, 128, 1891.0, 0, 0], [3, 128, 1744.5, 0, 0]], "overlap": [128, 128, 128, 127], "four_ms": 1744.5569580013398, "wall_ms": 3094.8173380165827}
+b {"slots": [[0, 128, 2258.5, 0, 0], [1, 191, 2800.3, 0, 0], [2, 191, 2617.7, 0, 0], [3, 128, 1782.5, 0, 0]], "overlap": [127, 126, 126, 126], "four_ms": 1768.9356670016423, "wall_ms": 3108.5963399964385}
+bf16 BASE tokens/s long,short,a,b,a+b: 210.20, 227.76, 300.38, 290.13, 295.19
+bf16 CANDIDATE tokens/s long,short,a,b,a+b: 224.15, 228.94, 287.65, 300.91, 294.09
+fp8 BASE tokens/s long,short,a,b,a+b: 258.51, 282.62, 297.67, 306.61, 302.05
+fp8 CANDIDATE tokens/s long,short,a,b,a+b: 240.22, 235.94, 297.30, 298.25, 297.77
+
+group
+all grouped MoE GPU parity tests passed
+
+draft
+initial: no restore PASS
+decode: expect restore PASS
+draft: expect restore PASS
+already settled: no restore PASS
+full acceptance: no restore PASS

@@ -64,6 +64,11 @@ struct SamplerParams {
 void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
                    const SamplerParams& p, int* out, void* stream);
 
+/// One row per independent request, with a separate seed and counter. `params` is a host array.
+/// Returns false without launching when the rows need different passes, histories or draft proposals.
+bool sample_independent_rows(const float* logits, int rows, int n_vocab, const SamplerParams* const* params,
+                             int* out, void* stream);
+
 // sample_tokens, and on the sampled path also qprob[t] (t < n_query) = the probability of token query[t] under row
 // t's final distribution (the chain's survivors after temperature; 0 outside them).  The picks are sample_tokens'
 // own.  On the greedy path qprob is not written.  `query` and `qprob` are device (or mapped) pointers.

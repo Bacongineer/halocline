@@ -1109,11 +1109,17 @@ constexpr int kWideTermChunks = 8;     // chunks one block of the terms pass tak
 constexpr int kWideTermThreads = 256;
 constexpr int kWideRows = 8;           // rows of one pass (their buffers); more rows take several passes
 
+struct WideDraws {
+    uint64_t seed[kWideRows];
+    uint64_t counter[kWideRows];
+};
+
 // a row's scan state between the wide path's launches
 struct WideRow {
     double total1, total2;   // top_p's sum over the list, the temperature pass's over the kept prefix
     int cut, below;          // the first entry meeting top_p, the first under min_p's threshold (k: none)
     int n_keep, pick, qpos;  // the kept prefix, the first entry the draw meets, the query's place (INT_MAX: none)
+    float draw;
 };
 
 __device__ __forceinline__ unsigned wide_key(float x) {
@@ -1134,11 +1140,12 @@ __device__ __forceinline__ float wide_value(unsigned key) {
 __global__ void __launch_bounds__(kWideKeyThreads)
 sampler_wide_keys_kernel(const float* __restrict__ logits, int n_vocab, const int* __restrict__ history, int history_len,
                          const SamplerParams p, int k, unsigned* __restrict__ keys, int* __restrict__ ids,
-                         WideRow* __restrict__ st) {
+                         WideRow* __restrict__ st, const __grid_constant__ WideDraws draws) {
     const int t = blockIdx.y;
     const float* l = logits + (size_t) t * n_vocab;
     const int blo = (int) blockIdx.x * kWideBlockSpan;
-    if (blockIdx.x == 0 && threadIdx.x == 0) st[t] = WideRow{0.0, 0.0, k, k, k, INT_MAX, INT_MAX};
+    if (blockIdx.x == 0 && threadIdx.x == 0)
+        st[t] = WideRow{0.0, 0.0, k, k, k, INT_MAX, INT_MAX, philox_uniform(draws.seed[t], draws.counter[t])};
     const int* hrow = history ? history + (size_t) t * history_len : nullptr;
     int hlen = 0;
     if (hrow) {
@@ -1192,6 +1199,10 @@ sampler_wide_terms_kernel(const unsigned* __restrict__ keys, int n_vocab, int k,
     if (pass == 2 && c0 == 0 && threadIdx.x == 0) st[t].n_keep = n;
     const int C = (n + kWideChunks - 1) / kWideChunks;
     const int lo = min(n, c0 * C), hi = min(n, (c0 + kWideTermChunks) * C);
+    if (lo == hi) {
+        if (threadIdx.x < kWideTermChunks) part[(size_t) t * kWideChunks + c0 + threadIdx.x] = 0.0;
+        return;
+    }
     for (int i = lo + (int) threadIdx.x; i < hi; i += kWideTermThreads) {
         const float x = wide_value(kr[i]);
         er[i] = pass == 1 ? exp((double) x - (double) x0) : exp((double) (x * inv_t) - (double) smx);
@@ -1253,11 +1264,20 @@ sampler_wide_search_kernel(const unsigned* __restrict__ keys, const int* __restr
     const int n = pass == 1 ? k : r.n_keep;
     const int C = (n + kWideChunks - 1) / kWideChunks;
     const int lo = min(n, c * C), hi = min(n, lo + C);
+    if (lo == hi) return;
     if (pass == 1) {
         if (p.min_p > 0.0f) {
             const float thresh = wide_value(kr[0]) + logf(p.min_p);
-            for (int i = lo; i < hi; ++i)
-                if (wide_value(kr[i]) < thresh) { atomicMin(&r.below, i); break; }
+            // Sorted chunks have exactly one boundary. Only its owner searches and publishes the cut.
+            if (wide_value(kr[hi - 1]) < thresh && (lo == 0 || wide_value(kr[lo - 1]) >= thresh)) {
+                int begin = lo, end = hi - 1;
+                while (begin < end) {
+                    const int mid = begin + (end - begin) / 2;
+                    if (wide_value(kr[mid]) < thresh) end = mid;
+                    else begin = mid + 1;
+                }
+                r.below = begin;
+            }
         }
         if (p.top_p < 1.0f) {
             const double thr = (double) p.top_p * r.total1;
@@ -1269,7 +1289,7 @@ sampler_wide_search_kernel(const unsigned* __restrict__ keys, const int* __restr
         }
         return;
     }
-    const double thr = (double) philox_uniform(p.seed, p.counter + (uint64_t) t) * r.total2;
+    const double thr = (double) r.draw * r.total2;
     double cum = pre[(size_t) t * kWideChunks + c];
     for (int i = lo; i < hi; ++i) {
         cum += er[i];
@@ -1401,7 +1421,8 @@ bool wide_buffers(void* stream, int n_vocab, WideBuffers& out) {
 }
 
 void sample_wide(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
-                 const SamplerParams& p, int k, int* out, const int* query, int n_query, float* qprob, void* stream) {
+                 const SamplerParams& p, int k, int* out, const int* query, int n_query, float* qprob, void* stream,
+                 const SamplerParams* const* independent) {
     WideBuffers w{};
     if (!wide_buffers(stream, n_vocab, w)) {
         halo::log::error("halo", "sample_tokens: no memory for a %d-entry list (top_k %d)", k, p.top_k);
@@ -1412,11 +1433,15 @@ void sample_wide(const float* logits, int n_tokens, int n_vocab, const int* hist
     const bool hist = history != nullptr && history_len > 0 && p.penalty_last_n > 0;
     for (int t0 = 0; t0 < n_tokens; t0 += kWideRows) {
         const int R = n_tokens - t0 < kWideRows ? n_tokens - t0 : kWideRows;
-        SamplerParams pr = p;
-        pr.counter = p.counter + (uint64_t) t0;   // row t0 + t draws Philox(seed, counter + t0 + t)
+        WideDraws draws{};
+        for (int t = 0; t < R; ++t) {
+            const int row = t0 + t;
+            draws.seed[t] = independent ? independent[row]->seed : p.seed;
+            draws.counter[t] = independent ? independent[row]->counter : p.counter + (uint64_t) row;
+        }
         sampler_wide_keys_kernel<<<dim3((unsigned) nb, (unsigned) R), kWideKeyThreads, 0, cs>>>(
             logits + (size_t) t0 * n_vocab, n_vocab, hist ? history + (size_t) t0 * history_len : nullptr, history_len,
-            pr, k, w.keys_in, w.ids_in, w.rows);
+            p, k, w.keys_in, w.ids_in, w.rows, draws);
         // each row's sort on a stream of its own, joined before the terms
         if (R > 1 && cudaEventRecord(w.fork, cs) != cudaSuccess) {
             halo::log::error("halo", "sample_tokens sort: cannot fork the rows' sorts");
@@ -1443,17 +1468,17 @@ void sample_wide(const float* logits, int n_tokens, int n_vocab, const int* hist
             }
         const dim3 grid(kWideChunks / 32, (unsigned) R), tgrid(kWideChunks / kWideTermChunks, (unsigned) R);
         if (p.top_p < 1.0f) {
-            sampler_wide_terms_kernel<<<tgrid, kWideTermThreads, 0, cs>>>(w.keys, n_vocab, k, pr, 1, w.terms, w.part, w.rows);
+            sampler_wide_terms_kernel<<<tgrid, kWideTermThreads, 0, cs>>>(w.keys, n_vocab, k, p, 1, w.terms, w.part, w.rows);
             sampler_wide_scan_kernel<<<(unsigned) R, kWideChunks, 0, cs>>>(w.part, w.pre, 1, w.rows);
         }
         if (p.top_p < 1.0f || p.min_p > 0.0f)
-            sampler_wide_search_kernel<<<grid, 32, 0, cs>>>(w.keys, w.ids, n_vocab, k, pr, 1, w.terms, w.pre, nullptr, 0,
+            sampler_wide_search_kernel<<<grid, 32, 0, cs>>>(w.keys, w.ids, n_vocab, k, p, 1, w.terms, w.pre, nullptr, 0,
                                                             w.rows);
-        sampler_wide_terms_kernel<<<tgrid, kWideTermThreads, 0, cs>>>(w.keys, n_vocab, k, pr, 2, w.terms, w.part, w.rows);
+        sampler_wide_terms_kernel<<<tgrid, kWideTermThreads, 0, cs>>>(w.keys, n_vocab, k, p, 2, w.terms, w.part, w.rows);
         sampler_wide_scan_kernel<<<(unsigned) R, kWideChunks, 0, cs>>>(w.part, w.pre, 2, w.rows);
         // the query rows of this pass (row t0 + t asks for query[t0 + t])
         const int nq = n_query - t0 > 0 ? n_query - t0 : 0;
-        sampler_wide_search_kernel<<<grid, 32, 0, cs>>>(w.keys, w.ids, n_vocab, k, pr, 2, w.terms, w.pre,
+        sampler_wide_search_kernel<<<grid, 32, 0, cs>>>(w.keys, w.ids, n_vocab, k, p, 2, w.terms, w.pre,
                                                         query != nullptr && nq > 0 ? query + t0 : nullptr, nq, w.rows);
         sampler_wide_out_kernel<<<1, 32, 0, cs>>>(w.keys, w.ids, n_vocab, R, w.terms, w.rows, t0, out,
                                                   qprob != nullptr ? n_query : 0, qprob);
@@ -1481,7 +1506,8 @@ namespace {
 constexpr int kEngineSplit = 2;
 
 void sample_tokens_impl(int split, const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
-                        const SamplerParams& p, int* out, const int* query, int n_query, float* qprob, void* stream) {
+                        const SamplerParams& p, int* out, const int* query, int n_query, float* qprob, void* stream,
+                        const SamplerParams* const* independent = nullptr) {
     if (n_tokens <= 0 || n_vocab <= 0) return;
     if (qprob == nullptr) n_query = 0;
     if (p.penalty_last_n > 0 && (history == nullptr || history_len <= 0)) {
@@ -1516,7 +1542,8 @@ void sample_tokens_impl(int split, const float* logits, int n_tokens, int n_voca
             std::exit(1);
         }
         if (k > kSelMax || split == 3) {
-            sample_wide(logits, n_tokens, n_vocab, history, history_len, p, k, out, query, n_query, qprob, stream);
+            sample_wide(logits, n_tokens, n_vocab, history, history_len, p, k, out, query, n_query, qprob, stream,
+                        independent);
         } else if (scratch == nullptr) {
             sampler_one_block_kernel<<<(unsigned) n_tokens, 1024, shmem, cs>>>(
                 logits, n_vocab, history, history_len, p, out, query, n_query, qprob);
@@ -1542,6 +1569,23 @@ void sample_tokens_impl(int split, const float* logits, int n_tokens, int n_voca
 }
 
 }  // namespace
+
+bool sample_independent_rows(const float* logits, int rows, int n_vocab, const SamplerParams* const* params,
+                             int* out, void* stream) {
+    if (rows < 1 || rows > kWideRows || n_vocab <= 0) return false;
+    const auto& first = *params[0];
+    const bool greedy = first.greedy || first.temperature <= 0.0f;
+    if (!greedy && sampler_list_len(first.top_k, n_vocab) <= kSelMax) return false;
+    for (int t = 0; t < rows; ++t) {
+        const auto& p = *params[t];
+        if (p.penalty_last_n > 0 || p.logit_bias != first.logit_bias || p.n_drawn || p.top_ids ||
+            (p.greedy || p.temperature <= 0.0f) != greedy) return false;
+        if (!greedy && (p.top_k != first.top_k || p.top_p != first.top_p || p.min_p != first.min_p ||
+                        p.temperature != first.temperature || p.min_keep != first.min_keep)) return false;
+    }
+    sample_tokens_impl(kEngineSplit, logits, rows, n_vocab, nullptr, 0, first, out, nullptr, 0, nullptr, stream, params);
+    return true;
+}
 
 void sample_tokens_probe(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
                          const SamplerParams& p, int* out, const int* query, int n_query, float* qprob, void* stream) {

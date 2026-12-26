@@ -748,6 +748,31 @@ void run_optimized_fp8_attention_tests() {
     check(unaligned_ok, "misaligned FP8 cache fallback matches aligned cache bitwise T=1..8");
     check(path_ok, "optimized dynamic FP8 attention matches batch/split/single-row paths bitwise T=1..8");
 
+    std::rotate(rows_h.begin(), rows_h.begin() + kKvRowBytes, rows_h.end());
+    check(cudaMemcpy(urows_d + 4, rows_h.data(), rows_h.size(), cudaMemcpyHostToDevice) == cudaSuccess,
+          "give alternate FP8 sessions different cache contents");
+    for (int width : {1, 2}) {
+        const int splits = splits_for(width);
+        const int counts[] = {1, 95, 517, kCells};
+        kernels::SparseFp8Batch batch{};
+        for (int s = 0; s < 4; ++s) {
+            const int row = s * width;
+            const size_t qoff = (size_t) row * kHeads * kDim;
+            const size_t off = (size_t) row * kHeads * splits;
+            const uint8_t* cache = s % 2 ? urows_d + 4 : rows_d;
+            kernels::sparse_attn_fp8_split(q_d + qoff, cache, 0, idx_d + row * kCells, counts[s], width,
+                                           kHeads, kScale, po_a + off * kDim, pm_a + off, pl_a + off, splits,
+                                           out_a + qoff, nullptr);
+            for (int r = 0; r < width; ++r)
+                batch.row[row + r] = {cache, idx_d + (row + r) * kCells, std::min(kCells, counts[s] + r)};
+        }
+        kernels::sparse_attn_fp8_sessions(q_d, batch, 4 * width, kHeads, kScale, po_b, pm_b, pl_b, splits, out_b, nullptr);
+        const size_t n = (size_t) 4 * width * kHeads * sizeof(float);
+        check(cudaDeviceSynchronize() == cudaSuccess && same_device_bytes(out_a, out_b, n * kDim) &&
+                  same_device_bytes(po_a, po_b, n * splits * kDim) && same_device_bytes(pm_a, pm_b, n * splits) &&
+                  same_device_bytes(pl_a, pl_b, n * splits), "FP8 session grid matches independent splits and outputs");
+    }
+
     cudaStream_t cs = nullptr;
     const bool stream_ok = cudaStreamCreateWithFlags(&cs, cudaStreamNonBlocking) == cudaSuccess;
     check(stream_ok, "create optimized FP8 attention graph stream");
@@ -1579,6 +1604,16 @@ int main(int argc, char** argv) {
                   cudaMemcpy(got.data(), scores_d, n * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
                   "download indexer score outputs");
             check(qc == q_codes_cpu, "FP8 query codes match CPU helper");
+            int* pos = nullptr;
+            check(cudaMalloc(&pos, sizeof(int)) == cudaSuccess && cudaMemset(pos, 0, sizeof(int)) == cudaSuccess,
+                  "allocate FP8 reference position");
+            kernels::indexer_scores_fp8_rows_dyn(qc_d, wo_d, 512, 4, cache_d, pos, n, 1, n, heads, 128,
+                                                 scores_d, nullptr);
+            std::vector<float> reference(n);
+            check(cudaMemcpy(reference.data(), scores_d, n * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      !std::memcmp(got.data(), reference.data(), n * sizeof(float)),
+                  "FP8 subgroup matches the full warp reduction bitwise");
+            cudaFree(pos);
             float wmax = 0.0f, smax = 0.0f;
             for (int h = 0; h < heads; ++h) wmax = std::fmax(wmax, std::fabs(wo[h] - w_out_cpu[h]));
             for (int t = 0; t < n; ++t) smax = std::fmax(smax, std::fabs(got[t] - scores_cpu[t]));

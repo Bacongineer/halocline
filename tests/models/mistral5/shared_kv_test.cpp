@@ -113,6 +113,7 @@ struct Fixture {
     float* dq = nullptr;
     float* dout = nullptr;
     float* dref = nullptr;
+    float* scratch = nullptr;
     uint16_t *dkc = nullptr, *dvc = nullptr;
     int32_t* didx = nullptr;
 };
@@ -122,7 +123,8 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
     CHECK(cudaMemcpy(f.didx, idx.data(), static_cast<size_t>(k) * 4, cudaMemcpyHostToDevice) == cudaSuccess);
     CHECK(cudaMemset(f.dout, 0, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
     CHECK(cudaMemset(f.dref, 0, static_cast<size_t>(kHeads) * kDim * 4) == cudaSuccess);
-    halo::models::mistral5::kernels::sparse_attn(f.dq, f.dkc, f.dvc, f.didx, k, 1, kHeads, kDim, kScale, f.dout, nullptr);
+    halo::models::mistral5::kernels::sparse_attn(f.dq, f.dkc, f.dvc, f.didx, k, 1, kHeads, kDim, kScale, f.dout,
+                                                nullptr, 0, f.scratch);
     halo::models::mistral5::kernels::sparse_attn_ref_for_test(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim, kScale,
                                                               f.dref, nullptr);
     CHECK(cudaDeviceSynchronize() == cudaSuccess);
@@ -149,17 +151,14 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
     if (max_rel > worst_rel) worst_rel = max_rel;
     std::printf("%s k=%d: tile vs frozen bitwise %s (%zu/%zu differ); vs CPU max abs %.3e, max rel(floor %g) %.3e\n",
                 label, k, diff ? "DIFFERS" : "identical", diff, got.size(), max_abs, kRelFloor, max_rel);
-    // Resource readback for the shared dynamic tile (restored per review 7849516516): the layout size for
-    // the launched geometry (G = 2 heads per block, C = 128 rows per tile) is pinned, the launcher runs
-    // successfully at every k (each round above launches with the request set), and the size fits the
-    // device opt-in maximum.
+    // The single-tile path also holds scores. Its dynamic shared request bounds both paths.
     {
         int max_shared = 0;
         CHECK(cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0) == cudaSuccess);
         const size_t want = halo::models::mistral5::kernels::sparse_tile_shared_bytes(2, 128);
         CHECK(want == 84488u);
         CHECK(want <= static_cast<size_t>(max_shared));
-        std::printf("resource: tile dynamic shared %zu B, device opt-in max %d B\n", want, max_shared);
+        std::printf("resource: tile dynamic shared maximum %zu B, device opt-in max %d B\n", want, max_shared);
     }
 
     CHECK(off == 0);
@@ -170,13 +169,11 @@ void round(Fixture& f, const std::vector<int>& idx, int k, const char* label) {
 // Timing-only microbench (CONTRIBUTING item 2): prints mean/median us per call and achieved GB/s for the shipped
 // shared-KV tile path and the frozen per-head reference; it never adds a check or a failure.
 //
-// Bytes per call from the geometry (heads = 16, head_dim = 256; q/out fp32, K/V cache BF16):
+// Logical payload only, excluding indices, score scratch and repeated query loads.
 //   q_bytes   = heads * head_dim * 4
 //   out_bytes = heads * head_dim * 4
 //   K+V bytes = blocks * k * head_dim * 2 * 2
-//     Each block stages every selected row once for K and once for V (head_dim * 2 bytes per row, each pass).
-//     blocks = heads / kSparseTileG for the tile kernel (8 blocks), blocks = heads for the per-head reference (16).
-//   bytes = q_bytes + K+V bytes + out_bytes. The idx reads are address metadata and are not counted.
+//     blocks = head groups in the tile path and heads in the per-head reference.
 // GB/s = bytes / (mean_us * 1e3). One CUDA event pair measures each call; event overhead is included in the sample.
 unsigned long long bench_bytes(int k, bool tile) {
     const unsigned long long blocks =
@@ -197,7 +194,7 @@ void bench_one(Fixture& f, int k, const std::vector<int>& idx, bool tile, const 
     const auto run = [&] {
         if (tile) {
             halo::models::mistral5::kernels::sparse_attn(f.dq, f.dkc, f.dvc, f.didx, k, 1, kHeads, kDim, kScale, f.dout,
-                                                          nullptr);
+                                                          nullptr, 0, f.scratch);
         } else {
             halo::models::mistral5::kernels::sparse_attn_ref_for_test(f.dq, f.dkc, f.dvc, f.didx, k, kHeads, kDim,
                                                                        kScale, f.dref, nullptr);
@@ -241,7 +238,7 @@ void bench_one(Fixture& f, int k, const std::vector<int>& idx, bool tile, const 
     for (const double v : us) sum += v;
     const double mean = sum / kReps;
     const double median = kReps % 2 ? us[kReps / 2] : 0.5 * (us[kReps / 2 - 1] + us[kReps / 2]);
-    std::printf("bench k=%d %-4s: mean %.2f us (%.2f GB/s), median %.2f us, %d reps after %d warmup, %llu B/call\n",
+    std::printf("bench k=%d %-4s: mean %.2f us (%.2f GB/s payload), median %.2f us, %d reps after %d warmup, %llu B/call\n",
                 k, label, mean, static_cast<double>(bytes) / (mean * 1e3), median, kReps, kWarmup, bytes);
 }
 
@@ -265,6 +262,7 @@ int main() {
     CHECK(cudaMalloc(&f.dq, rows * width * sizeof(float)) == cudaSuccess);
     CHECK(cudaMalloc(&f.dout, rows * width * sizeof(float)) == cudaSuccess);
     CHECK(cudaMalloc(&f.dref, rows * width * sizeof(float)) == cudaSuccess);
+    CHECK(cudaMalloc(&f.scratch, rows * kHeads * kMaxK * sizeof(float)) == cudaSuccess);
     CHECK(cudaMalloc(&f.didx, rows * kMaxK * sizeof(int)) == cudaSuccess);
     CHECK(cudaMemcpy(f.dkc, f.kc.data(), f.kc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess);
     CHECK(cudaMemcpy(f.dvc, f.vc.data(), f.vc.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess);
@@ -304,7 +302,8 @@ int main() {
         CHECK(cudaMemcpy(f.didx, table.data(), table.size() * sizeof(int), cudaMemcpyHostToDevice) == cudaSuccess);
         for (const bool indexed : {false, true}) {
             const int k = indexed ? kMaxK - 1 : 127;
-            sparse_attn(f.dq, f.dkc, f.dvc, indexed ? f.didx : nullptr, k, rows, kHeads, kDim, kScale, f.dout, nullptr);
+            sparse_attn(f.dq, f.dkc, f.dvc, indexed ? f.didx : nullptr, k, rows, kHeads, kDim, kScale, f.dout, nullptr,
+                        0, f.scratch);
             for (int r = 0; r < rows; ++r)
                 sparse_attn_ref_for_test(f.dq + r * width, f.dkc, f.dvc, indexed ? f.didx + r * kMaxK : nullptr,
                                          std::min(k + r, kMaxK), kHeads, kDim, kScale, f.dref + r * width, nullptr);
@@ -320,7 +319,7 @@ int main() {
         batch.row[0] = {f.dkc, f.dvc, nullptr, 1};
         batch.row[1] = {f.dvc, f.dkc, f.didx + kMaxK, 2048};
         batch.row[2] = {f.dkc + 16 * kDim, f.dvc + 16 * kDim, nullptr, 129};
-        sparse_attn_batch(f.dq, batch, rows, kHeads, kScale, f.dout, nullptr);
+        sparse_attn_batch(f.dq, batch, rows, kHeads, kScale, f.dout, nullptr, f.scratch);
         for (int r = 0; r < rows; ++r) {
             const auto& src = batch.row[r];
             sparse_attn_ref_for_test(f.dq + r * width, src.keys, src.values, src.indices, src.count,
@@ -387,6 +386,7 @@ int main() {
             bench_one(f, k, bidx, false, "ref");
         }
     }
+    CHECK(cudaFree(f.scratch) == cudaSuccess);
     std::printf("max CPU-transcription drift across the fixture: abs %.3e, rel %.3e (tolerance abs %g, rel %g, floor %g)\n",
                 worst_abs, worst_rel, kAbsTolerance, kRelTolerance, kRelFloor);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);

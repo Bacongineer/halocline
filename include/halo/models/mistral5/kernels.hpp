@@ -156,7 +156,7 @@ void store_indexer_k_norm_bf16_cell_mod(uint16_t* base, const int32_t* cell_dev,
 void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, float wscale, const uint16_t* rows,
                                       const int32_t* cell_dev, int add, int window, int cells, float* scores,
                                       int32_t* npos_dev, void* stream);
-// Score up to 128 adjacent rows in tiles of sixteen. Each position's key is
+// Score up to 256 adjacent rows in tiles of sixteen. Each position's key is
 // read and converted once for the whole tile. Row r reads q + r * q_row_stride, weights + r * w_row_stride, scores
 // scores + r * score_row_stride, and its causal length is n_base + r * n_inc, the indexer_topk row convention.
 // Per-row arithmetic is bit-identical to indexer_scores on the same inputs.
@@ -169,6 +169,14 @@ void indexer_sum_heads(const float* dots, const float* weights, int width, int r
 // scores + r * row_stride, first n_base + r * n_inc (>= 1) positions; k must be a power of two <= 2048.
 void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,
                   void* stream);
+struct TopkBatch {
+    struct Row {
+        const float* scores;
+        int length;
+    } row[8];
+};
+// A zero length denotes a bypassed row. The workspace is only needed for long rows.
+void indexer_topk_sessions(const TopkBatch& batch, int rows, int k, int32_t* out_idx, void* workspace, void* stream);
 /// Map n selected local indices into a ring: idx[i] = (idx[i] + add) % mod.
 void indexer_add_mod(int32_t* idx, int n, int add, int mod, void* stream);
 
@@ -198,9 +206,11 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
 // Row r uses min(k + r, 2048) positions from idx[r][0..2048) or a contiguous prefix for null idx.
 // Queries and output have shape [rows][heads][head_dim].
-// Decode uses the shared K tile kernel. Large prompt blocks can use online softmax.
+// With score_scratch [8][16][2048], small decode grids can distribute independent key tiles across SMs.
+// Large prompt blocks can use online softmax.
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int rows,
-                 int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride = 0);
+                 int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride = 0,
+                 float* score_scratch = nullptr);
 struct SparseBatch {
     struct Row {
         const uint16_t* keys;
@@ -209,13 +219,13 @@ struct SparseBatch {
         int count;
     } row[8];
 };
-/// One tile grid for independent BF16 decode rows. Indices refer to each row's own cache bases.
+/// Independent BF16 decode rows. Indices refer to each row's own cache bases.
 void sparse_attn_batch(const float* q, const SparseBatch& batch, int rows, int heads, float scale, float* out,
-                       void* stream);
+                       void* stream, float* score_scratch);
 /// sparse_attn whose selection length is read from device (`*k_dev + 1`, capped at 2048), for captured MTP steps.
 void sparse_attn_dyn_k(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
                        const int32_t* k_dev, int rows, int heads, int head_dim, float scale, float* out, void* stream,
-                       int64_t cache_row_stride = 0);
+                       int64_t cache_row_stride = 0, float* score_scratch = nullptr);
 
 // The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
 // reject the kernel's own launch, so the gpu parity test reaches the frozen per-head kernel through the
@@ -317,6 +327,15 @@ bool sparse_attn_fp8_online_split_cache(const float* q, const uint8_t* dev_rows,
 void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                            int k, int n_rows, int heads, float scale, float* partial_out, float* partial_m,
                            float* partial_l, int splits, float* out, void* stream);
+struct SparseFp8Batch {
+    struct Row {
+        const uint8_t* cache;
+        const int32_t* indices;
+        int count;
+    } row[8];
+};
+void sparse_attn_fp8_sessions(const float* q, const SparseFp8Batch& batch, int n_rows, int heads, float scale,
+                              float* partial_out, float* partial_m, float* partial_l, int splits, float* out, void* stream);
 // Graph-safe dynamic-count FP8 sparse attention. Row r selects min(*k_dev + 1 + r, 2048) keys from idx[r][2048].
 // splits == 1 runs the batch/tile path, matching sparse_attn_fp8_batch at the same width. splits in [2, 16]
 // runs the split path and combines in split order, matching sparse_attn_fp8_split at the same width.
@@ -351,8 +370,10 @@ void gather_kv_rows_fp8_split(const uint8_t* dev_rows, const uint8_t* host_rows,
                               int n, uint8_t* scratch, void* stream);
 void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix, const int32_t* ids,
                                     int nk_base, int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
-// Recent-window ring: cells [prefix, prefix + ring_cells) with a matching tag in the direct-mapped slot are read
-// from VRAM; all other cells beyond prefix come from the mapped host arrays.
+// Beyond the prefix, read VRAM only when the direct-mapped slot holds the requested logical cell.
+void stage_kv_bf16_recent(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
+                          const uint16_t* host_v, int prefix, int ring_cells, const int32_t* ring_tags,
+                          int first, int end, uint16_t* k_stage, uint16_t* v_stage, void* stream);
 void gather_kv_rows_bf16_split_batch_ring(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
                                           const uint16_t* host_v, int prefix, int ring_cells, const int32_t* ring_tags,
                                           const int32_t* ids, int nk_base, int n_rows, uint16_t* k_scratch,
@@ -445,7 +466,7 @@ size_t indexer_topk_workspace_bytes();
 void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
                          int n_inc, int k, int32_t* out_idx, void* workspace, void* stream);
 // Host-known positions variant of indexer_topk_dyn_ws: row r scores scores + r * row_stride over its first
-// n_base + r * n_inc (>= 1) positions, with the same 128-block histogram/compact path and ordered result as
+// n_base + r * n_inc (>= 1) positions, with the same 128-block histogram and ordered result as
 // indexer_topk_kernel.  n_rows <= 256, k a power of two <= 2048, workspace from indexer_topk_workspace_bytes().
 void indexer_topk_ws_host(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k,
                           int32_t* out_idx, void* workspace, void* stream);

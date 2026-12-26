@@ -48,12 +48,14 @@ inline uint64_t ksigns8(uint64_t x) {
 }
 
 // lanes 0-7 -> s0, 8-15 -> s1, 16-23 -> s2, 24-31 -> s3 (int16 lanes of a maddubs result: two values each)
-inline __m512i scales4(int s0, int s1, int s2, int s3) {
+inline __m512i scales4_packed(uint64_t packed) {
     const __m512i idx = _mm512_set_epi16(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,
                                          0, 0, 0, 0, 0, 0, 0, 0);
-    const uint64_t packed = (uint64_t) (uint16_t) s0 | ((uint64_t) (uint16_t) s1 << 16) |
-                            ((uint64_t) (uint16_t) s2 << 32) | ((uint64_t) (uint16_t) s3 << 48);
     return _mm512_permutexvar_epi16(idx, _mm512_set1_epi64((long long) packed));
+}
+
+inline __m512i odd_scales(uint16_t nibbles) {
+    return scales4_packed(_pdep_u64(nibbles, 0x001e001e001e001eull) | 0x0001000100010001ull);
 }
 
 // two scales only: int16 lanes 0-15 -> s0, 16-31 -> s1
@@ -96,8 +98,7 @@ template <> struct Fmt<17> {   // IQ2_XS: d, qs[32] u16 (9-bit grid index + 7-bi
         // the top 7 bits of each u16 are its sign index
         const uint64_t s = ksigns8(_pext_u64(u64(q), 0xFE00FE00FE00FE00ull) | (_pext_u64(u64(q + 8), 0xFE00FE00FE00FE00ull) << 28));
         m = _cvtu64_mask64(s);
-        const uint8_t s0 = b[66 + 2 * j], s1 = b[66 + 2 * j + 1];
-        sc = scales4(2 * (s0 & 15) + 1, 2 * (s0 >> 4) + 1, 2 * (s1 & 15) + 1, 2 * (s1 >> 4) + 1);
+        sc = odd_scales(u16(b + 66 + 2 * j));
     }
 };
 
@@ -113,8 +114,7 @@ template <> struct Fmt<22> {   // IQ2_S: d, qs[64] (32 grid bytes, 32 sign bytes
         const __m256i idx = _mm256_or_si256(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*) qs)), _mm256_slli_epi32(hb, 8));
         g = _mm512_i32gather_epi64(idx, (const void*) iq2s_grid, 8);
         m = _cvtu64_mask64(u64(b + 2 + 32 + 8 * j));
-        const uint8_t s0 = b[74 + 2 * j], s1 = b[74 + 2 * j + 1];
-        sc = scales4(2 * (s0 & 15) + 1, 2 * (s0 >> 4) + 1, 2 * (s1 & 15) + 1, 2 * (s1 >> 4) + 1);
+        sc = odd_scales(u16(b + 74 + 2 * j));
     }
 };
 
@@ -339,7 +339,7 @@ inline void iq1m_row_dot(const uint8_t* row, int nb, const block_q8_K* const* y,
             const __m512i ga = _mm512_abs_epi8(g);
             const __mmask64 ds = _cvtu64_mask64(_pdep_u64(_pext_u32(qh, 0x88888888u), 0x0101010101010101ULL) * 0xff);
             const int w = sc[j];
-            const __m512i ls = scales4(2 * (w & 7) + 1, 2 * ((w >> 3) & 7) + 1, 2 * ((w >> 6) & 7) + 1, 2 * ((w >> 9) & 7) + 1);
+            const __m512i ls = scales4_packed(_pdep_u64(w, 0x000e000e000e000eull) | 0x0001000100010001ull);
             for (int t = 0; t < NT; ++t) {
                 const __m512i yv = _mm512_loadu_si512((const void*) (y[t][i].qs + 64 * j));
                 const __m512i dot = _mm512_maddubs_epi16(ga, _mm512_mask_sub_epi8(yv, gm, zero, yv));
@@ -669,34 +669,36 @@ inline __m512 activate_ps(__m512 s) {
     return bf_round_ps(_mm512_mul_ps(r, r));
 }
 
-inline float lane_of(__m512 v, int lane) {
-    return _mm_cvtss_f32(_mm512_castps512_ps128(
-        _mm512_permutexvar_ps(_mm512_set1_epi32(lane), v)));
-}
-
-template <typename ScalarAt>
-inline void quantize_q8_K_block(const __m512 v[QK_K / 16], float amax, ScalarAt scalar_at, block_q8_K* y) {
-    if (amax == 0.f) {
+inline void quantize_q8_K_block(const __m512 v[QK_K / 16], float mx, block_q8_K* y) {
+    if (mx == 0.f) {
         y->d = 0;
         std::memset(y->qs, 0, QK_K);
         std::memset(y->bsums, 0, sizeof(y->bsums));
         return;
     }
-    // the signed value of the first element of largest magnitude fixes the scale
-    const __m512 amv = _mm512_set1_ps(amax);
-    float mx = 0.f;
-    for (int j = 0; j < QK_K / 16; ++j) {
-        const __mmask16 m = _mm512_cmp_ps_mask(_mm512_abs_ps(v[j]), amv, _CMP_EQ_OQ);
-        if (m != 0) { mx = scalar_at(j, lowest_bit((unsigned) m)); break; }
-    }
     const float iscale = -127.f / mx;
     const __m512 is = _mm512_set1_ps(iscale);
     const __m512i top = _mm512_set1_epi32(127);
-    for (int j = 0; j < QK_K / 16; ++j) {
-        const __m512i q = _mm512_min_epi32(_mm512_cvtps_epi32(_mm512_mul_ps(is, v[j])), top);
-        _mm_storeu_si128((__m128i*) (y->qs + 16 * j), _mm512_cvtepi32_epi8(q));
-        y->bsums[j] = (int16_t) _mm512_reduce_add_epi32(q);
+    __m512i sums[4];
+    for (int i = 0; i < 4; ++i) {
+        auto pack = [&](int j) {
+            const __m512i q = _mm512_cvtps_epi32(_mm512_mul_ps(is, v[4 * i + j]));
+            return _mm512_cvtepi32_epi8(_mm512_min_epi32(q, top));
+        };
+        __m512i bytes = _mm512_castsi128_si512(pack(0));
+        bytes = _mm512_inserti32x4(bytes, pack(1), 1);
+        bytes = _mm512_inserti32x4(bytes, pack(2), 2);
+        bytes = _mm512_inserti32x4(bytes, pack(3), 3);
+        _mm512_storeu_si512(y->qs + 64 * i, bytes);
+        // SAD sums eight unsigned bytes. Remove the sign bias after merging each pair of sums.
+        sums[i] = _mm512_sad_epu8(_mm512_xor_si512(bytes, _mm512_set1_epi8(-128)), _mm512_setzero_si512());
     }
+    const __m512 a = _mm512_shuffle_ps(_mm512_castsi512_ps(sums[0]), _mm512_castsi512_ps(sums[1]), 0x88);
+    const __m512 b = _mm512_shuffle_ps(_mm512_castsi512_ps(sums[2]), _mm512_castsi512_ps(sums[3]), 0x88);
+    const __m512i pairs = _mm512_add_epi32(_mm512_castps_si512(_mm512_shuffle_ps(a, b, 0x88)),
+                                           _mm512_castps_si512(_mm512_shuffle_ps(a, b, 0xdd)));
+    const __m512i total = Iq3Block::transpose(_mm512_sub_epi32(pairs, _mm512_set1_epi32(16 * 128)));
+    _mm256_storeu_si256((__m256i*) y->bsums, _mm512_cvtepi32_epi16(total));
     y->d = 1 / iscale;
 }
 
@@ -712,8 +714,14 @@ void quantize_q8_K_avx512(const float* x_in, void* dst, int64_t k) {
             v[j] = _mm512_loadu_ps(x_in + 16 * j);
             am = _mm512_max_ps(am, _mm512_abs_ps(v[j]));
         }
-        const float amax = _mm512_reduce_max_ps(am);
-        quantize_q8_K_block(v, amax, [x_in](int j, int lane) { return x_in[16 * j + lane]; }, &y[i]);
+        // The first element of largest magnitude determines the sign of the scale.
+        const __m512 peak = _mm512_set1_ps(_mm512_reduce_max_ps(am));
+        float mx = 0.f;
+        for (int j = 0; j < QK_K / 16; ++j) {
+            const __mmask16 m = _mm512_cmp_ps_mask(_mm512_abs_ps(v[j]), peak, _CMP_EQ_OQ);
+            if (m) { mx = x_in[16 * j + lowest_bit(m)]; break; }
+        }
+        quantize_q8_K_block(v, mx, &y[i]);
     }
 }
 
@@ -730,10 +738,9 @@ void quantize_q8_K_activate_avx512(const float* x, void* dst, int64_t k) {
         __m512 am = _mm512_setzero_ps();
         for (int j = 0; j < QK_K / 16; ++j) {
             v[j] = activate_ps(_mm512_loadu_ps(x + 16 * j));
-            am = _mm512_max_ps(am, _mm512_abs_ps(v[j]));
+            am = _mm512_max_ps(am, v[j]);
         }
-        const float amax = _mm512_reduce_max_ps(am);
-        quantize_q8_K_block(v, amax, [&v](int j, int lane) { return lane_of(v[j], lane); }, &y[i]);
+        quantize_q8_K_block(v, _mm512_reduce_max_ps(am), &y[i]);
     }
 }
 

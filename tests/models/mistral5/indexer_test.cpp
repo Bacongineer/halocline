@@ -210,18 +210,56 @@ int main() {
         cudaFree(dsc);
         cudaFree(dout);
     }
-    // Host-position workspace top-k parity against indexer_topk_kernel, including compact-path triggers.
+    {
+        constexpr int count[] = {0, 2049, 1, 17, 128, 65537, 16383, 8193};
+        constexpr int pitch = 65541, rows = 8, k = 2048;
+        std::vector<float> scores(pitch * rows, 1e9f);
+        std::vector<int> expected(k * rows, 0x52525252), actual(k * rows);
+        float* device = nullptr;
+        int* selected = nullptr;
+        void* ws = nullptr;
+        if (cudaMalloc(&device, scores.size() * sizeof(float)) != cudaSuccess ||
+            cudaMalloc(&selected, actual.size() * sizeof(int)) != cudaSuccess ||
+            cudaMalloc(&ws, indexer_topk_workspace_bytes()) != cudaSuccess) return 1;
+        TopkBatch batch{};
+        for (int i = 0; i < rows; ++i) {
+            const int n = count[i];
+            if (n == 0) continue;
+            const size_t start = (rows - 1 - i) * pitch;
+            batch.row[i] = {device + start, n};
+            float* sc = scores.data() + start;
+            for (int j = 0; j < n; ++j) {
+                sc[j] = j % 7 == 0 ? dist(rng) : (j & 1) ? -0.f : 0.f;
+                if (i == 5) sc[j] = j < k - 2 ? 1.f : j >= 65534 ? 0.f : -1.f;
+            }
+            std::vector<int> order(n);
+            std::iota(order.begin(), order.end(), 0);
+            std::stable_sort(order.begin(), order.end(), [sc](int a, int b) { return sc[a] > sc[b]; });
+            std::copy_n(order.begin(), std::min(n, k), expected.begin() + i * k);
+        }
+        check(cudaMemcpy(device, scores.data(), scores.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload independent scores");
+        for (bool large : {false, true}) {
+            check(cudaMemset(selected, 0x52, actual.size() * sizeof(int)) == cudaSuccess, "poison session selection");
+            indexer_topk_sessions(batch, rows, k, selected, large ? ws : nullptr, nullptr);
+            check(cudaMemcpy(actual.data(), selected, actual.size() * sizeof(int), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      actual == expected, "session top-k preserves bypassed rows, tails and position ties");
+        }
+        cudaFree(ws);
+        cudaFree(selected);
+        cudaFree(device);
+    }
     {
         void* topk_ws = nullptr;
         check(cudaMalloc(&topk_ws, indexer_topk_workspace_bytes()) == cudaSuccess, "topk workspace malloc");
         if (topk_ws == nullptr) return 1;
         constexpr int k = 2048;
-        for (int n : {1, 2, 17, 2047, 2048, 2049, 4096, 6143, 6144, 6145, 8191, 8192, 8193}) {
+        for (int n : {1, 2, 17, 2047, 2048, 2049, 4096, 6143, 6144, 6145, 8191, 8192, 8193, 16383, 16384, 16385}) {
             std::vector<float> s((size_t) n);
             for (int i = 0; i < n; ++i) s[(size_t) i] = 1.0f + (float) (i % 1000) * 0.0005f;
             char label[96];
             std::snprintf(label, sizeof label, "topk ws host parity n=%d", n);
-            check_topk_ws_host_case(label, s, 1, n, n, 0, k, topk_ws, false);
+            check_topk_ws_host_case(label, s, 1, n, n, 0, k, topk_ws, true);
         }
         {
             const int n = 5000;
@@ -251,14 +289,21 @@ int main() {
             const int n = 100000;
             std::vector<float> s((size_t) n);
             for (int i = 0; i < n; ++i) s[(size_t) i] = 1.0f + (float) (i % 1000) * 0.0005f;
-            check_topk_ws_host_case("topk ws host compact multi-chunk n=100000", s, 1, n, n, 0, k, topk_ws, false);
+            check_topk_ws_host_case("topk ws host repeated scores n=100000", s, 1, n, n, 0, k, topk_ws, true);
         }
         {
             constexpr int high = 2047, selected = 6144, n = high + selected;
             std::vector<float> s((size_t) n);
             for (int i = 0; i < high; ++i) s[(size_t) i] = 2.0f + (float) i * 0.0001f;
             for (int i = high; i < n; ++i) s[(size_t) i] = 1.0f + (float) (i % 1000) * 0.0005f;
-            check_topk_ws_host_case("topk ws host compact candidate 8191", s, 1, n, n, 0, k, topk_ws, false);
+            check_topk_ws_host_case("topk ws isolated boundary n=8191", s, 1, n, n, 0, k, topk_ws, true);
+        }
+        {
+            constexpr int n = 131077;
+            std::vector<float> s(n, -1.f);
+            for (int i = 0; i < k - 2; ++i) s[i] = 1.f;
+            for (int i : {65535, 131072, n - 1}) s[i] = i & 1 ? 0.f : -0.f;
+            check_topk_ws_host_case("topk ws late cutoff tie across blocks", s, 1, n, n, 0, k, topk_ws, true);
         }
         {
             constexpr int rows = 8, stride = 2700, n_base = 500, n_inc = 300;
@@ -275,7 +320,7 @@ int main() {
                     s[(size_t) r * stride + c] = v;
                 }
             }
-            check_topk_ws_host_case("topk ws host multi-row batch", s, rows, stride, n_base, n_inc, k, topk_ws, false);
+            check_topk_ws_host_case("topk ws mixed causal widths", s, rows, stride, n_base, n_inc, k, topk_ws, true);
         }
         {
             constexpr int rows = 128, stride = 5000, n_base = 4000, n_inc = 2;

@@ -711,6 +711,62 @@ struct DeviceRows {
     }
 };
 
+int independent_rows_parity() {
+    using namespace halo::kernels;
+    constexpr int nv = 262144, rows = 8;
+    std::vector<float> logits((size_t) nv * rows, -100.f);
+    for (int r = 0; r < rows; ++r) {
+        float* row = logits.data() + (size_t) r * nv;
+        for (int i = 0; i < 520 + r; ++i) row[(i * 3571 + r) % nv] = (i % 3) * -0.25f;
+        row[nv - 2] = std::log(0.005f);
+        row[nv - 1] = std::nextafter(row[nv - 2], -100.f);
+    }
+    DeviceRows d(logits, rows, {}, 0);
+    SamplerParams p[rows];
+    const SamplerParams* params[rows];
+    cudaStream_t stream;
+    check(cudaStreamCreate(&stream), "independent stream");
+    int wrong = 0;
+    for (int n : {2, 4, 8}) {
+        for (int r = 0; r < n; ++r) {
+            p[r].top_k = 0;
+            p[r].seed = 0x1300000001ull * (r + 1);
+            p[r].counter = 0x500000003ull * (n - r);
+            p[r].min_p = 0.005f;
+            params[r] = &p[(r * 3 + 1) % n];
+        }
+        for (int mode = 0; mode < 3; ++mode) {
+            for (int r = 0; r < n; ++r) {
+                p[r].greedy = mode == 2;
+                p[r].top_p = mode == 1 ? 0.91f : 1.f;
+            }
+            std::vector<int> ref(n), got(n);
+            for (int r = 0; r < n; ++r)
+                sample_tokens(d.l + (size_t) r * nv, 1, nv, nullptr, 0, *params[r], d.o + r, stream);
+            check(cudaStreamSynchronize(stream), "independent rows reference");
+            check(cudaMemcpy(ref.data(), d.o, n * sizeof(int), cudaMemcpyDeviceToHost), "independent reference");
+            check(cudaMemsetAsync(d.o, 0xff, n * sizeof(int), stream), "independent poison");
+            if (!sample_independent_rows(d.l, n, nv, params, d.o, stream)) ++wrong;
+            check(cudaStreamSynchronize(stream), "independent rows");
+            check(cudaMemcpy(got.data(), d.o, n * sizeof(int), cudaMemcpyDeviceToHost), "independent picks");
+            if (ref != got || std::find(got.begin(), got.end(), -1) != got.end()) ++wrong;
+        }
+    }
+    for (auto& row : p) row.greedy = false;
+    auto refuse = [&](const SamplerParams& different) {
+        params[2] = &different;
+        wrong += sample_independent_rows(d.l, 4, nv, params, d.o, stream);
+    };
+    auto other = p[0]; other.min_p = 0.f; refuse(other);
+    other = p[0]; other.penalty_last_n = 1; refuse(other);
+    other = p[0]; other.logit_bias = d.l; refuse(other);
+    other = p[0]; other.greedy = true; refuse(other);
+    other = p[0]; other.n_drawn = 1; refuse(other);
+    check(cudaStreamDestroy(stream), "independent stream destroy");
+    std::printf("independent sampling: %d failures\n", wrong);
+    return wrong;
+}
+
 // The counted window of row t: the last min(penalty_last_n, hist_len) entries (none without penalties).
 std::vector<int> window_of(const std::vector<int>& hist, int hist_len, int t, int last_n) {
     if (hist_len <= 0 || last_n <= 0) return {};
@@ -1343,7 +1399,7 @@ int main(int argc, char** argv) {
         bench_sampled();
         return 0;
     }
-    int bad = 0;
+    int bad = independent_rows_parity();
     const int NV = 512, NT = 4;
 
     // ---- logit_bias: added to every row before penalties and filters, on the greedy and the sampled path.  Each

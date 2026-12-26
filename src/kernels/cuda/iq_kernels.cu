@@ -3409,21 +3409,14 @@ void launch_down(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, c
 
 // ---------------------------------------------------------------- grouped single-W1 clamped-ReLU^2 native IQ experts
 // W1 is 4096 rows of 768 inputs, W2 768 rows of 4096 inputs; both total 24 (W1) / 128 (W2) q8_1 blocks per row, so
-// every call in Split::apply reads exactly one 36-byte activation block.  Blocks stage their token rows' q8_1 blocks
-// in shared memory (conflict-free for the 9-word block stride), stage the IQ codebook table once per block, and
-// decode each weight part once for up to eight token rows (duplicate expert entries of the device plan, or
-// contiguous equal-blob runs of the prompt path).  Every column keeps the row_dot / row_dot_multi addition order.
+// each call consumes one 36-byte activation block. The device plan stages the IQ grid once per block.
+// Each weight part serves up to eight tokens, preserving the row_dot / row_dot_multi addition order.
 constexpr int kNativeSingleLatent = 768, kNativeSingleHidden = 4096;
 constexpr int kNativeSingleRowsPerBlock = 8;
 constexpr int kNativeW1RowBlocks = kNativeSingleHidden / kNativeSingleRowsPerBlock;
 constexpr int kNativeW2RowBlocks = kNativeSingleLatent / kNativeSingleRowsPerBlock;
 constexpr int kNativeGroupedMaxCols = 8;
 constexpr int kNativeDevTargetBlocks = 1024;
-
-template<int TY>
-__host__ __device__ constexpr int native_grid_words() {
-    return kStageIqGrid<TY> ? IqGridWords<TY, kStageIqGrid<TY>>::value : 0;
-}
 
 __device__ __forceinline__ float iq_bf_round(float x) {
     return f32_from_bf16(native_bf16_from_f32(x));
@@ -3435,103 +3428,35 @@ __device__ __forceinline__ float iq_clamped_relu2_value(float v) {
     return iq_bf_round(r * r);
 }
 
-// Single token row (no duplicate entry): decode the weight part once per call through row_dot.
-template<int TY>
-__device__ __forceinline__ void native_w1_single_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
-                                                      int rb1, int warp, int lane, const block_q8_1* __restrict__ x,
-                                                      float* __restrict__ h, int pos0) {
-    using F = Fmt<TY>;
-    constexpr int nb = kNativeSingleLatent / F::qk;
-    for (int rb = rb0; rb < rb1; ++rb) {
-        const int row = rb * kNativeSingleRowsPerBlock + warp;
-        const float s = row_dot<TY>(base + (size_t) row * row_bytes, x, nb, lane);
-        if (lane == 0) h[(size_t) pos0 * kNativeSingleHidden + row] = s;
-    }
-}
-
-// W1 row blocks against global token activation rows: the weight part is shared across columns.
-template<int TY, int NC, bool STAGE_GRID>
-__device__ __forceinline__ void native_w1_global_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
-                                                      int rb1, int warp, int lane,
-                                                      const block_q8_1* __restrict__ xq,
-                                                      const int32_t* __restrict__ token_rows, int pos0,
-                                                      float* __restrict__ h,
-                                                      const uint32_t* __restrict__ s_grid) {
-    using F = Fmt<TY>;
-    using S = Split<TY>;
-    constexpr int xb = kNativeSingleLatent / 32;
-    constexpr int nb = kNativeSingleLatent / F::qk;
-    constexpr int calls = nb * F::ipb;
+template<int TY, int NC, bool W1>
+__device__ __forceinline__ void native_expert_rows(const uint8_t* __restrict__ base, size_t row_bytes,
+                                                   int rb0, int rb1, const block_q8_1* __restrict__ xq,
+                                                   const int32_t* __restrict__ token_rows, int pos0,
+                                                   float* __restrict__ dst, const uint32_t* grid) {
+    using F = gu2::Fmt2<TY>;
+    constexpr int calls = (W1 ? kNativeSingleLatent : kNativeSingleHidden) / 32;
+    constexpr int width = W1 ? kNativeSingleHidden : kNativeSingleLatent;
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const block_q8_1* x[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) x[c] = xq + (size_t) (W1 ? token_rows[pos0 + c] : pos0 + c) * calls;
     for (int rb = rb0; rb < rb1; ++rb) {
         const int row = rb * kNativeSingleRowsPerBlock + warp;
         const uint8_t* wr = base + (size_t) row * row_bytes;
-        float s[NC];
-#pragma unroll
-        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
-        if (lane < calls) {
-            const int kbx = lane / F::ipb;
-            const int iqs = F::step * (lane % F::ipb);
-            const typename S::W w = S::template load<STAGE_GRID>(wr, kbx, iqs, s_grid);
-#pragma unroll
-            for (int c = 0; c < NC; ++c)
-                s[c] += S::apply(w, xq + (size_t) token_rows[pos0 + c] * xb + kbx * (F::qk / 32), iqs);
-        }
-#pragma unroll
-        for (int c = 0; c < NC; ++c) s[c] = warp_sum(s[c]);
-        if (lane == 0) {
-#pragma unroll
-            for (int c = 0; c < NC; ++c) h[(size_t) (pos0 + c) * kNativeSingleHidden + row] = s[c];
-        }
-    }
-}
-
-template<int TY>
-__device__ __forceinline__ void native_w2_single_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
-                                                      int rb1, int warp, int lane, const block_q8_1* __restrict__ hq,
-                                                      float* __restrict__ partials, int pos0) {
-    using F = Fmt<TY>;
-    constexpr int xb = kNativeSingleHidden / 32;
-    constexpr int nb = kNativeSingleHidden / F::qk;
-    const block_q8_1* x = hq + (size_t) pos0 * xb;
-    for (int rb = rb0; rb < rb1; ++rb) {
-        const int row = rb * kNativeSingleRowsPerBlock + warp;
-        const float s = row_dot<TY>(base + (size_t) row * row_bytes, x, nb, lane);
-        if (lane == 0) partials[(size_t) pos0 * kNativeSingleLatent + row] = s;
-    }
-}
-
-// W2 row blocks against global activation rows: the weight part is shared across columns.
-template<int TY, int NC, bool STAGE_GRID>
-__device__ __forceinline__ void native_w2_global_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
-                                                      int rb1, int warp, int lane,
-                                                      const block_q8_1* __restrict__ hq, int pos0,
-                                                      float* __restrict__ partials,
-                                                      const uint32_t* __restrict__ s_grid) {
-    using F = Fmt<TY>;
-    using S = Split<TY>;
-    constexpr int xb = kNativeSingleHidden / 32;
-    constexpr int nb = kNativeSingleHidden / F::qk;
-    constexpr int calls = nb * F::ipb;
-    for (int rb = rb0; rb < rb1; ++rb) {
-        const int row = rb * kNativeSingleRowsPerBlock + warp;
-        const uint8_t* wr = base + (size_t) row * row_bytes;
-        float s[NC];
-#pragma unroll
-        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+        float s[NC] = {};
         for (int k = lane; k < calls; k += 32) {
-            const int kbx = k / F::ipb;
-            const int iqs = F::step * (k % F::ipb);
-            const typename S::W w = S::template load<STAGE_GRID>(wr, kbx, iqs, s_grid);
+            const auto w = F::load(wr, k, grid);
 #pragma unroll
-            for (int c = 0; c < NC; ++c)
-                s[c] += S::apply(w, hq + (size_t) (pos0 + c) * xb + kbx * (F::qk / 32), iqs);
+            for (int c = 0; c < NC; ++c) {
+                float d, f;
+                F::apply(w, x[c] + k, d, f);
+                s[c] = __fmaf_rn(d, f, s[c]);
+            }
         }
 #pragma unroll
-        for (int c = 0; c < NC; ++c) s[c] = warp_sum(s[c]);
-        if (lane == 0) {
-#pragma unroll
-            for (int c = 0; c < NC; ++c)
-                partials[(size_t) (pos0 + c) * kNativeSingleLatent + row] = s[c];
+        for (int c = 0; c < NC; ++c) {
+            const float v = warp_sum(s[c]);
+            if (lane == 0) dst[(size_t) (pos0 + c) * width + row] = v;
         }
     }
 }
@@ -3549,7 +3474,7 @@ __device__ __forceinline__ void native_w2_global_rows(const uint8_t* __restrict_
     }
 
 // Prompt/small grouped single-W1: one block row per output row block; a run of contiguous equal-blob entries is
-// decoded together (up to eight token rows per weight pass).  Single entries take row_dot.
+// decoded together (up to eight token rows per weight pass).
 template<int TY>
 __global__ void __launch_bounds__(256) iq_native_single_w1_grouped_kernel(
     const uint64_t* __restrict__ blob_ptrs, const int32_t* __restrict__ rows, int entries,
@@ -3561,17 +3486,11 @@ __global__ void __launch_bounds__(256) iq_native_single_w1_grouped_kernel(
     int j = e + 1;
     while (j < entries && blob_ptrs[j] == bp) ++j;
     const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(bp));
-    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
-    const int rb = (int) blockIdx.x, rb1 = rb + 1;
+    const int rb = (int) blockIdx.x;
     for (int c0 = e; c0 < j; c0 += kNativeGroupedMaxCols) {
         const int m = min(kNativeGroupedMaxCols, j - c0);
-        if (m == 1) {
-            native_w1_single_rows<TY>(base, row_bytes, rb, rb1, warp, lane,
-                                      xq + (size_t) rows[c0] * (kNativeSingleLatent / 32), h, c0);
-            continue;
-        }
 #define W1_ND_CASE(N)                                                                                                  \
-    native_w1_global_rows<TY, N, false>(base, row_bytes, rb, rb1, warp, lane, xq, rows, c0, h, nullptr)
+    native_expert_rows<TY, N, true>(base, row_bytes, rb, rb + 1, xq, rows, c0, h, gu2::table_grid<TY>())
         NATIVE_GROUPED_COL_CASES(W1_ND_CASE);
 #undef W1_ND_CASE
     }
@@ -3589,16 +3508,11 @@ __global__ void __launch_bounds__(256) iq_native_single_w2_grouped_kernel(
     int j = e + 1;
     while (j < entries && blob_ptrs[j] == bp) ++j;
     const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(bp)) + w1_bytes;
-    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
-    const int rb = (int) blockIdx.x, rb1 = rb + 1;
+    const int rb = (int) blockIdx.x;
     for (int c0 = e; c0 < j; c0 += kNativeGroupedMaxCols) {
         const int m = min(kNativeGroupedMaxCols, j - c0);
-        if (m == 1) {
-            native_w2_single_rows<TY>(base, row_bytes, rb, rb1, warp, lane, hq, partials, c0);
-            continue;
-        }
 #define W2_ND_CASE(N)                                                                                                  \
-    native_w2_global_rows<TY, N, false>(base, row_bytes, rb, rb1, warp, lane, hq, c0, partials, nullptr)
+    native_expert_rows<TY, N, false>(base, row_bytes, rb, rb + 1, hq, nullptr, c0, partials, gu2::table_grid<TY>())
         NATIVE_GROUPED_COL_CASES(W2_ND_CASE);
 #undef W2_ND_CASE
     }
@@ -3895,83 +3809,37 @@ bool native_single_supported(int t) noexcept {
     return t == 16 || t == 17 || t == 18 || t == 21 || t == 22;
 }
 
-template<int TY>
-__global__ void __launch_bounds__(256) iq_native_single_w1_grouped_dev_kernel(
+template<int TY, bool W1>
+__global__ void __launch_bounds__(256) native_expert_dev_kernel(
     const uint64_t* __restrict__ task_blob, const int32_t* __restrict__ task_start,
     const int32_t* __restrict__ task_rows, const int32_t* __restrict__ token_rows,
     const int32_t* __restrict__ count_dev, int max_tasks, int max_entries,
-    const block_q8_1* __restrict__ xq, float* __restrict__ h, size_t row_bytes) {
+    const block_q8_1* __restrict__ xq, float* __restrict__ dst, size_t row_bytes, size_t matrix_offset) {
+    constexpr int blocks = W1 ? kNativeW1RowBlocks : kNativeW2RowBlocks;
     const int active = min(*count_dev, max_tasks);
     if (active <= 0) return;
-    const long long total = (long long) active * kNativeW1RowBlocks;
-    const long long w0 = (long long) blockIdx.x * total / gridDim.x;
-    const long long w1 = (long long) (blockIdx.x + 1) * total / gridDim.x;
-    if (w0 >= w1) return;
+    const uint64_t total = (uint64_t) active * blocks;
+    uint64_t begin = blockIdx.x * total / kNativeDevTargetBlocks;
+    const uint64_t end = (blockIdx.x + 1) * total / kNativeDevTargetBlocks;
+    if (begin == end) return;
     extern __shared__ __align__(16) uint32_t s_buf[];
-    const uint32_t* s_grid = stage_iq_grid<TY, kStageIqGrid<TY>>(s_buf, (int) threadIdx.x, 256);
-    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
-    for (long long w = w0; w < w1;) {
-        const int task = (int) (w / kNativeW1RowBlocks);
-        const int rb0 = (int) (w - (long long) task * kNativeW1RowBlocks);
-        long long end = (long long) rb0 + (w1 - w);
-        if (end > kNativeW1RowBlocks) end = kNativeW1RowBlocks;
-        const int rb1 = (int) end;
+    const uint32_t* s_grid = gu2::stage_grid<TY>(s_buf, threadIdx.x);
+    while (begin < end) {
+        const int task = (int) (begin / blocks);
+        const int rb0 = (int) (begin % blocks);
+        const int rb1 = min(blocks, rb0 + (int) (end - begin));
         const int start = task_start[task];
-        int n = task_rows[task];
-        if (start >= 0 && start < max_entries && n > 0) {
-            if (n > max_entries - start) n = max_entries - start;
-            const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(task_blob[task]));
-            for (int off = 0; off < n; off += kNativeGroupedMaxCols) {
-                const int m = min(kNativeGroupedMaxCols, n - off);
-                const int pos0 = start + off;
-#define W1_DEV_CASE(N)                                                                                                 \
-    native_w1_global_rows<TY, N, kStageIqGrid<TY>>(base, row_bytes, rb0, rb1, warp, lane, xq, token_rows, pos0, h,    \
-                                                   s_grid)
-                NATIVE_GROUPED_COL_CASES(W1_DEV_CASE);
-#undef W1_DEV_CASE
-            }
+        begin += rb1 - rb0;
+        if (start < 0 || start >= max_entries) continue;
+        const int n = min(task_rows[task], max_entries - start);
+        if (n <= 0) continue;
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(task_blob[task]) + matrix_offset;
+        for (int off = 0; off < n; off += kNativeGroupedMaxCols) {
+            const int m = min(kNativeGroupedMaxCols, n - off);
+#define DEV_CASE(N) native_expert_rows<TY, N, W1>(base, row_bytes, rb0, rb1, xq, token_rows, start + off, dst, s_grid)
+            NATIVE_GROUPED_COL_CASES(DEV_CASE);
+#undef DEV_CASE
         }
-        w += (rb1 - rb0);
-    }
-}
-
-template<int TY>
-__global__ void __launch_bounds__(256) iq_native_single_w2_grouped_dev_kernel(
-    const uint64_t* __restrict__ task_blob, const int32_t* __restrict__ task_start,
-    const int32_t* __restrict__ task_rows, const int32_t* __restrict__ count_dev, int max_tasks,
-    int max_entries, const block_q8_1* __restrict__ hq, float* __restrict__ partials,
-    size_t row_bytes, size_t w1_bytes) {
-    const int active = min(*count_dev, max_tasks);
-    if (active <= 0) return;
-    const long long total = (long long) active * kNativeW2RowBlocks;
-    const long long w0 = (long long) blockIdx.x * total / gridDim.x;
-    const long long w1 = (long long) (blockIdx.x + 1) * total / gridDim.x;
-    if (w0 >= w1) return;
-    extern __shared__ __align__(16) uint32_t s_buf[];
-    const uint32_t* s_grid = stage_iq_grid<TY, kStageIqGrid<TY>>(s_buf, (int) threadIdx.x, 256);
-    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
-    for (long long w = w0; w < w1;) {
-        const int task = (int) (w / kNativeW2RowBlocks);
-        const int rb0 = (int) (w - (long long) task * kNativeW2RowBlocks);
-        long long end = (long long) rb0 + (w1 - w);
-        if (end > kNativeW2RowBlocks) end = kNativeW2RowBlocks;
-        const int rb1 = (int) end;
-        const int start = task_start[task];
-        int n = task_rows[task];
-        if (start >= 0 && start < max_entries && n > 0) {
-            if (n > max_entries - start) n = max_entries - start;
-            const uint8_t* base =
-                reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(task_blob[task])) + w1_bytes;
-            for (int off = 0; off < n; off += kNativeGroupedMaxCols) {
-                const int m = min(kNativeGroupedMaxCols, n - off);
-                const int pos0 = start + off;
-#define W2_DEV_CASE(N)                                                                                                 \
-    native_w2_global_rows<TY, N, kStageIqGrid<TY>>(base, row_bytes, rb0, rb1, warp, lane, hq, pos0, partials, s_grid)
-                NATIVE_GROUPED_COL_CASES(W2_DEV_CASE);
-#undef W2_DEV_CASE
-            }
-        }
-        w += (rb1 - rb0);
     }
 }
 
@@ -3989,30 +3857,29 @@ __global__ void __launch_bounds__(256) iq_native_act_quant_grouped_dev_kernel(
     }
 }
 
-template<int TY>
-void launch_native_single_w1_grouped_dev(const uint64_t* task_blob, const int32_t* task_start,
-                                         const int32_t* task_rows, const int32_t* token_rows,
-                                         const int32_t* count_dev, int max_tasks, int max_entries,
-                                         const void* xq, float* h, size_t row_bytes, cudaStream_t s) {
-    const long long work = (long long) max_tasks * kNativeW1RowBlocks;
-    const unsigned grid = (unsigned) std::min<long long>(work, kNativeDevTargetBlocks);
-    const size_t smem = (size_t) native_grid_words<TY>() * sizeof(uint32_t);
-    iq_native_single_w1_grouped_dev_kernel<TY><<<grid, 256, smem, s>>>(
-        task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, max_entries,
-        (const block_q8_1*) xq, h, row_bytes);
-}
-
-template<int TY>
-void launch_native_single_w2_grouped_dev(const uint64_t* task_blob, const int32_t* task_start,
-                                         const int32_t* task_rows, const int32_t* count_dev, int max_tasks,
-                                         int max_entries, const void* hq, float* partials, size_t row_bytes,
-                                         size_t w1_bytes, cudaStream_t s) {
-    const long long work = (long long) max_tasks * kNativeW2RowBlocks;
-    const unsigned grid = (unsigned) std::min<long long>(work, kNativeDevTargetBlocks);
-    const size_t smem = (size_t) native_grid_words<TY>() * sizeof(uint32_t);
-    iq_native_single_w2_grouped_dev_kernel<TY><<<grid, 256, smem, s>>>(
-        task_blob, task_start, task_rows, count_dev, max_tasks, max_entries, (const block_q8_1*) hq, partials,
-        row_bytes, w1_bytes);
+template<bool W1>
+bool launch_native_expert_dev(int type, size_t row_bytes, size_t offset, const uint64_t* task_blob,
+                              const int32_t* task_start, const int32_t* task_rows, const int32_t* token_rows,
+                              const int32_t* count_dev, int max_tasks, int max_entries, const void* xq,
+                              float* dst, void* stream) {
+    if (max_tasks <= 0 || max_entries <= 0) return native_single_supported(type);
+    if (row_bytes == 0 || count_dev == nullptr) return false;
+    auto launch = [&]<int TY>() {
+        constexpr size_t smem = gu2::Fmt2<TY>::kGridWords * sizeof(uint32_t);
+        native_expert_dev_kernel<TY, W1><<<kNativeDevTargetBlocks, 256, smem, (cudaStream_t) stream>>>(
+            task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, max_entries,
+            (const block_q8_1*) xq, dst, row_bytes, offset);
+    };
+    switch (type) {
+        case 16: launch.template operator()<16>(); break;
+        case 17: launch.template operator()<17>(); break;
+        case 18: launch.template operator()<18>(); break;
+        case 21: launch.template operator()<21>(); break;
+        case 22: launch.template operator()<22>(); break;
+        default: return false;
+    }
+    check(W1 ? "iq_native_single_w1_grouped_dev" : "iq_native_single_w2_grouped_dev");
+    return true;
 }
 
 }  // namespace
@@ -4025,26 +3892,8 @@ bool iq_native_single_w1_grouped_dev(int w1_type, size_t w1_row_bytes, const uin
                                      const int32_t* task_start, const int32_t* task_rows, const int32_t* token_rows,
                                      const int32_t* count_dev, int max_tasks, const void* xq_scratch, float* h_scratch,
                                      int max_entries, void* stream) {
-    if (!native_single_supported(w1_type)) return false;
-    if (max_tasks <= 0 || max_entries <= 0) return true;
-    if (w1_row_bytes == 0 || count_dev == nullptr) return false;
-    cudaStream_t s = (cudaStream_t) stream;
-    switch (w1_type) {
-#define DEV_W1_CASE(T)                                                                                                 \
-    case T:                                                                                                           \
-        launch_native_single_w1_grouped_dev<T>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks,     \
-                                               max_entries, xq_scratch, h_scratch, w1_row_bytes, s);                   \
-        break;
-        DEV_W1_CASE(16)
-        DEV_W1_CASE(17)
-        DEV_W1_CASE(18)
-        DEV_W1_CASE(21)
-        DEV_W1_CASE(22)
-#undef DEV_W1_CASE
-        default: return false;
-    }
-    check("iq_native_single_w1_grouped_dev");
-    return true;
+    return launch_native_expert_dev<true>(w1_type, w1_row_bytes, 0, task_blob, task_start, task_rows, token_rows,
+                                          count_dev, max_tasks, max_entries, xq_scratch, h_scratch, stream);
 }
 
 bool iq_native_act_quant_grouped_dev(const float* h_scratch, const int32_t* count_dev, int max_entries,
@@ -4063,26 +3912,8 @@ bool iq_native_single_w2_grouped_dev(int w2_type, size_t w2_row_bytes, size_t w1
                                      const int32_t* task_start, const int32_t* task_rows, const int32_t* count_dev,
                                      int max_tasks, const void* hq_scratch, float* partials, int max_entries,
                                      void* stream) {
-    if (!native_single_supported(w2_type)) return false;
-    if (max_tasks <= 0 || max_entries <= 0) return true;
-    if (w2_row_bytes == 0 || count_dev == nullptr) return false;
-    cudaStream_t s = (cudaStream_t) stream;
-    switch (w2_type) {
-#define DEV_W2_CASE(T)                                                                                                 \
-    case T:                                                                                                           \
-        launch_native_single_w2_grouped_dev<T>(task_blob, task_start, task_rows, count_dev, max_tasks, max_entries,   \
-                                               hq_scratch, partials, w2_row_bytes, w1_bytes, s);                       \
-        break;
-        DEV_W2_CASE(16)
-        DEV_W2_CASE(17)
-        DEV_W2_CASE(18)
-        DEV_W2_CASE(21)
-        DEV_W2_CASE(22)
-#undef DEV_W2_CASE
-        default: return false;
-    }
-    check("iq_native_single_w2_grouped_dev");
-    return true;
+    return launch_native_expert_dev<false>(w2_type, w2_row_bytes, w1_bytes, task_blob, task_start, task_rows, nullptr,
+                                           count_dev, max_tasks, max_entries, hq_scratch, partials, stream);
 }
 
 void iq_dequant_f16(int t, const void* src, int64_t n, uint16_t* dst, void* stream, const float* scale) {

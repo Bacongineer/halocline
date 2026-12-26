@@ -1,0 +1,44 @@
+RTX 4090, 450 W, sm_89 Release. Ryzen 9 7950X3D, CPUs 2-7,10-15. One GPU lease per window.
+Pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+Profile SHA-256: baeef8c19d0332a6e0561a981796b9bc00b5af64df28ac0f077289b2dce40474
+BASE: 496ace0d with only Session::map_prefill_scratch from the candidate. Original sampler and CUDA kernels.
+BASE SHA-256: 62fa5da8bce9097745ad8219371695c7a60402aec783ce3ebb81add055fdd36c
+CANDIDATE SHA-256: 861e35db31676b9fb2107c34b234a9be4b911cfa0297feb359d9545d19c0a223
+SASS: gates/mistral5-iq3s-sass.txt
+
+Native command in the calibration worker, per image and KV type:
+IMAGE --serve --model PACK --trunk bf16 --vision-weights on-demand --resident-experts --kv KV --prefill 2048 --kv-resident 5120 --max-context 65536 --spec 3 --suffix-draft 0 --mtp-window 32768 --expert-profile PROFILE --expert-cache 7200 --adapt-swaps 0 --batch 4 --gpu 0 --grammar on
+Startup: 7200 slots, profile slot verified, 11 CPU workers. No adaptive swaps. No timing profiler.
+Run trace.run(child, binary_log, extended) from trace.py. See engine.txt for times and token trace hashes.
+First window: BF16 candidate/base then FP8 base/candidate. Second window: reverse each pair and add batches a and b.
+Each image loads once per KV type per window. Native timing excludes startup.
+Solo: 128 tokens over the two DONE decode intervals per image per KV type. Draft hits: BF16 42/42 and FP8 42/44 per reply.
+Four active: total emitted BT tokens divided by elapsed time from final admission to first completion in a and b.
+All slots emitted tokens in each interval. The intervals exclude prompt admission and the remaining slots' tails.
+
+KV     solo tok/s base -> candidate    four active tok/s base -> candidate    long prompt ms base -> candidate
+bf16   189.24 -> 238.94                236.31 -> 280.53                       2053.35 -> 2027.60
+fp8    224.96 -> 234.95                291.29 -> 292.64                       1939.60 -> 1919.30
+Four active by range: BF16 236.82 -> 280.78 and 235.79 -> 280.28. FP8 291.01 -> 286.39 and 291.57 -> 299.24.
+Counting is unusually draft-friendly. No general chat throughput claim. Compare within one KV type only.
+
+Growth regression: the previous live image and bee93adb emitted T 0 then ERR mistral5: draft row out of range on the long BF16 prompt.
+A diagnostic build found the first nonfinite result in layer 3 attention at pos=4096, T=2048. Q, K and V were finite.
+Growing the arena without recalculating offsets left the BF16 values inside the expanded key range.
+The reference and candidate both returned 9372,2. A comparison that reused warmed expert placement failed for both builds.
+With separate loads, 4096 slots and swaps off, mistral5_sparse_bypass_gpu_test PACK failed only the growth check on bee93adb.
+The candidate passed the same test, including all 262144 logits, and mistral5_draft_restore_test PACK.
+
+Sampler only, separate ABBA run. Synthetic Gaussian logits. Use the same sm_89 sampler.cu.o as each image.
+c++ -O3 -std=c++20 -Wall -Wextra -Werror -Iinclude -isystem /opt/cuda/targets/x86_64-linux/include [candidate: -DCANDIDATE] sample.cpp OBJECT /opt/cuda/targets/x86_64-linux/lib/libcudart.so -o SAMPLE
+CUDA event microseconds per call over 512 iterations. Mean of both process medians, excluding three warm-up rounds each.
+SHA-256 of both ids lines including LF: a1e7252d32d2d549f655da15068d130e1b8be4cea916d72942c87c45ba5fd994
+One row 77.17390 -> 64.24655. Four independent rows 306.82830 -> 88.54800. Identical 2560 picks.
+A1 1 79.3457 77.1660 77.1731 77.1755 77.1680 77.1720 77.1732 77.1677
+A1 4 306.8157 306.7920 307.1000 306.8333 306.8420 306.8213 306.8197 306.8315
+B1 1 66.5560 64.2454 64.2480 64.2460 64.2440 64.2340 64.2439 64.2431
+B1 4 88.5620 88.5257 88.5377 88.5320 88.5132 88.4580 88.5860 88.5940
+B2 1 66.5280 64.2600 64.2459 64.2492 64.2496 64.2600 64.2480 64.2480
+B2 4 88.5294 88.4996 88.5698 88.6277 88.5191 88.5640 88.5017 88.5880
+A2 1 79.7578 77.1712 77.1775 77.1577 77.1680 77.1775 77.1856 77.1758
+A2 4 306.8397 306.8140 306.8320 306.8197 306.8251 306.8100 306.8480 306.8480

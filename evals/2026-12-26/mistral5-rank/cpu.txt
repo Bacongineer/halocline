@@ -1,0 +1,21 @@
+Ryzen 9 7950X3D. CPU 8. Microseconds per operation. ABBA x 3. A=6deae107, B=candidate.
+Build control iq_avx512.cpp with the Release flags and -Dcpu=control. Link both objects with rows.cpp.
+taskset -c 8 rows PACK 5666504704. Layer 1, 144 experts. Byte comparisons for 1..8 tokens.
+Quantization: 8192 iterations. Compare 128 vectors of 4096 elements before timing.
+models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo 5666504704
+reference -o A_DIR/ref.o test -o A_DIR/rows
+quant/768 0.2012 0.1661 0.1665 0.2126 0.2005 0.1657 0.1661 0.1999 0.2005 0.1661 0.1661 0.2006
+activate/4096 3.9951 3.5301 3.5262 3.9978 3.9907 3.5496 3.5251 4.0006 3.9946 3.5278 3.5247 3.9921
+IQ2_S/1 214.7670 191.5153 191.4357 214.6539 214.6208 191.3537 191.3879 214.6290 214.7504 191.3613 191.5451 214.6105
+IQ2_S/3 263.0330 254.1514 254.6898 263.3704 263.1502 254.2711 253.9610 263.0414 263.0621 254.0067 253.9563 263.1653
+IQ2_S/8 459.4930 455.4687 455.0181 459.5073 459.3494 454.8653 454.6590 459.8257 459.3449 454.6794 454.5706 459.3330
+
+quant/768 0.20055 0.1661 -0.1717776115681875
+activate/4096 3.99485 3.527 -0.11711328335231608
+IQ2_S/1 214.64145 191.4118 -0.10822536839925367
+IQ2_S/3 263.10614999999996 254.07905 -0.03430972632148643
+IQ2_S/8 459.4212 454.77234999999996 -0.010118927903196573
+native_expert_parity --q8k-quant
+q8_K quantizer AVX-512: 0 of 200000 vectors differ from ggml's reference (bitwise)
+q8_K quantizer AVX-2: 0 of 200000 vectors differ from ggml's reference (bitwise)
+native_expert_parity: 0 failures

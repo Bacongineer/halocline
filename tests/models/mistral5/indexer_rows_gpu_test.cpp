@@ -41,6 +41,97 @@ constexpr int kBenchWarmup = 20;
 constexpr int kBenchRounds = 7;
 constexpr int kBenchReps = 100;
 
+float score_fp32(const float* q, const float* weights, const uint16_t* key, int heads) {
+    float total = 0.f;
+    for (int h = 0; h < heads; ++h) {
+        float dot = 0.f;
+        for (int base = 0; base < 128; base += 32) {
+            float lanes[32];
+            for (int i = 0; i < 32; ++i) {
+                // Round each product before the first shuffle add, even with FP contraction enabled.
+                const volatile float product = q[h * 128 + base + i] * halo::kernels::f32_from_bf16(key[base + i]);
+                lanes[i] = product;
+            }
+            for (int offset = 16; offset > 0; offset /= 2)
+                for (int i = 0; i < offset; ++i) lanes[i] += lanes[i + offset];
+            dot += lanes[0];
+        }
+        total = std::fma(std::max(dot, 0.f), weights[h], total);
+    }
+    return total * kIdxScale;
+}
+
+void check_score_bits(int heads) {
+    using namespace halo::models::mistral5::kernels;
+    constexpr int rows = 17, n_base = 32, n_inc = 2, cells = n_base + (rows - 1) * n_inc;
+    constexpr int q_stride = 520, w_stride = 8, stride = 71, add = 2, window = 35;
+    struct Fixture {
+        float q[rows * q_stride], w[rows * w_stride];
+        uint16_t keys[cells * 128];
+        int32_t cell, npos;
+        float single[rows * stride], tiled[rows * stride], ring[cells];
+    } data{};
+    std::mt19937 rng(7421);
+    std::uniform_real_distribution<float> dist(-2.f, 2.f);
+    for (float& v : data.q) v = dist(rng);
+    for (float& v : data.w) v = dist(rng);
+    for (uint16_t& v : data.keys) v = halo::kernels::bf16_from_f32(dist(rng));
+    data.cell = cells + 6;
+    std::fill_n(data.single, rows * stride, kSentinel);
+    std::fill_n(data.tiled, rows * stride, kSentinel);
+    std::fill_n(data.ring, cells, kSentinel);
+
+    Fixture* d = nullptr;
+    if (cudaMalloc((void**) &d, sizeof(data)) != cudaSuccess ||
+        cudaMemcpy(d, &data, sizeof(data), cudaMemcpyHostToDevice) != cudaSuccess) {
+        check(false, "FP32 oracle fixture upload");
+        cudaFree(d);
+        return;
+    }
+    float expected[rows * stride];
+    std::fill_n(expected, rows * stride, kSentinel);
+    for (int r = 0; r < rows; ++r) {
+        const int n = n_base + r * n_inc;
+        indexer_scores(d->q + r * q_stride, d->w + r * w_stride, kIdxScale, d->keys, n, heads, 128,
+                       d->single + r * stride, nullptr);
+        for (int s = 0; s < n; ++s)
+            expected[r * stride + s] = score_fp32(data.q + r * q_stride, data.w + r * w_stride,
+                                                  data.keys + s * 128, heads);
+    }
+    indexer_scores_rows(d->q, d->w, q_stride, w_stride, kIdxScale, d->keys, n_base, n_inc, rows, heads, 128,
+                        d->tiled, stride, nullptr);
+    auto compare = [heads](const char* name, const float* device, const float* ref, int count) {
+        std::vector<float> got(count);
+        if (cudaMemcpy(got.data(), device, count * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
+            check(false, name);
+            return;
+        }
+        for (int i = 0; i < count; ++i) {
+            if (same_bits(got[i], ref[i])) continue;
+            std::printf("FAIL %s heads=%d index=%d GPU=%a CPU=%a\n", name, heads, i, got[i], ref[i]);
+            ++failures;
+            break;
+        }
+    };
+    compare("indexer_scores", d->single, expected, rows * stride);
+    compare("indexer_scores_rows", d->tiled, expected, rows * stride);
+    if (heads == 4) {
+        // The last query covers every physical key. Read its CPU scores in wrapped chronological order.
+        constexpr int last = rows - 1;
+        mtp_indexer_scores_bf16_ring_dyn(d->q + last * q_stride, d->w + last * w_stride, kIdxScale, d->keys,
+                                         &d->cell, add, window, cells, d->ring, &d->npos, nullptr);
+        const int first = data.cell + add + 1 - window;
+        float ring[cells];
+        std::fill_n(ring, cells, kSentinel);
+        for (int s = 0; s < window; ++s) ring[s] = expected[last * stride + (first + s) % cells];
+        compare("mtp_indexer_scores_bf16_ring_dyn", d->ring, ring, cells);
+        int32_t last_index = -1;
+        check(cudaMemcpy(&last_index, &d->npos, sizeof(last_index), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                  last_index == window - 1, "MTP causal limit");
+    }
+    cudaFree(d);
+}
+
 // Median per-call time in microseconds over kBenchRounds event-timed rounds of kBenchReps calls each, after
 // kBenchWarmup untimed calls. A failed CUDA event call records a failure and yields 0.
 template <typename F>
@@ -75,6 +166,7 @@ double bench_us(F&& call) {
 
 int main() {
     using namespace halo::models::mistral5::kernels;
+    for (int heads : {4, 3}) check_score_bits(heads);
     std::mt19937 rng(4242);
     std::uniform_real_distribution<float> dist(-2.f, 2.f);
     double max_abs = 0.0, max_rel = 0.0, gpu_abs = 0.0, gpu_rel = 0.0;

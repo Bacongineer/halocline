@@ -1110,48 +1110,37 @@ struct SparseSpan {
 };
 
 template <class Layout>
-__global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const __grid_constant__ Layout layout,
-                                        float scale, float* __restrict__ out) {
-    extern __shared__ float dyn[];
+__device__ __forceinline__ SparseBatch::Row sparse_source(const Layout& layout) {
     const int row = (int) blockIdx.y;
-    SparseBatch::Row src;
     if constexpr (std::is_same_v<Layout, SparseBatch>) {
-        src = layout.row[row];
+        return layout.row[row];
     } else {
         const size_t cache_offset = (size_t) row * layout.stride;
-        src = {layout.keys + cache_offset, layout.values + cache_offset,
-               layout.indices ? layout.indices + (size_t) row * 2048 : nullptr,
-               min((layout.pos ? *layout.pos + 1 : layout.count) + row, 2048)};
+        return {layout.keys + cache_offset, layout.values + cache_offset,
+                layout.indices ? layout.indices + (size_t) row * 2048 : nullptr,
+                min((layout.pos ? *layout.pos + 1 : layout.count) + row, 2048)};
     }
+}
+
+template <bool Split>
+__device__ __forceinline__ void sparse_scores(const float* q, SparseBatch::Row src, float scale, float* s_, float* q_) {
     const auto* kc = src.keys;
-    const auto* vc = src.values;
     const auto* idx = src.indices;
     const int kk = src.count;
-    const size_t offset = (size_t) row * gridDim.x * kSparseTileG * 256;
-    q += offset;
-    out += offset;
-    float* s_ = dyn;                                       // [G][2048] scores, then probabilities
-    float* q_ = s_ + kSparseTileG * 2048;                  // [G][kSparseQStride] query rows
+    const int start = Split ? (int) blockIdx.z * kSparseTileC : 0;
+    if (start >= kk) return;
     uint32_t* tile = reinterpret_cast<uint32_t*>(q_ + kSparseTileG * kSparseQStride);  // [C][129 words] K tile
-    __shared__ float red_m[8][kSparseTileG], red_s[8][kSparseTileG];
-    __shared__ float mx_s[kSparseTileG], inv_s[kSparseTileG];
-    static_assert(kSparseTileG * 2048 * 4 + kSparseTileG * kSparseQStride * 4 + kSparseTileC * 516 == 84488,
-                  "tile layout changed");
     static_assert(kSparseTileC == 256 / kSparseTileG, "one dot per thread needs C = 256 / G");
     const int tid = (int) threadIdx.x;
     const int warp = tid >> 5, lane = tid & 31;
-    const int h_base = (int) blockIdx.x * kSparseTileG;
-    float acc[kSparseTileG];
-    #pragma unroll
-    for (int g = 0; g < kSparseTileG; ++g) acc[g] = 0.f;
     for (int i = tid; i < kSparseTileG * 256; i += 256) {
         const int gg = i / 256, d = i % 256;
-        q_[gg * kSparseQStride + d] = q[(h_base + gg) * 256 + d];
+        q_[gg * kSparseQStride + d] = q[i];
     }
-    __syncthreads();
 
-    for (int base = 0; base < kk; base += kSparseTileC) {
+    for (int base = start; base < kk; base += kSparseTileC) {
         const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;
+#pragma unroll 4
         for (int r = warp; r < nt; r += 8) {
             const int pos = idx != nullptr ? idx[base + r] : base + r;
             const uint32_t* srow = reinterpret_cast<const uint32_t*>(kc + (size_t) pos * 256);
@@ -1175,10 +1164,16 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const __gri
                 s_[g * 2048 + base + j] = dot * scale;
             }
         }
+        if constexpr (Split) return;
         __syncthreads();
     }
+}
 
-    // Softmax phase for both heads: identical map, tree and rounding to the single-head kernel.
+__device__ __forceinline__ void sparse_values(SparseBatch::Row src, float* s_, float* out) {
+    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+    const int kk = src.count;
+    __shared__ float red_m[8][kSparseTileG], red_s[8][kSparseTileG];
+    __shared__ float mx_s[kSparseTileG], inv_s[kSparseTileG];
     float m[kSparseTileG];
 #pragma unroll
     for (int g = 0; g < kSparseTileG; ++g) m[g] = -3.402823466e+38f;
@@ -1229,33 +1224,77 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const __gri
     }
     __syncthreads();
 
-    for (int base = 0; base < kk; base += kSparseTileC) {
-        const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;
-        #pragma unroll 4
-        for (int j = 0; j < nt; ++j) {
-            const int pos = idx != nullptr ? idx[base + j] : base + j;
-            const float v = bf_to_f(vc[(size_t) pos * 256 + tid]);
-            #pragma unroll
-            for (int g = 0; g < kSparseTileG; ++g) acc[g] += s_[g * 2048 + base + j] * v;
-        }
+    float acc[kSparseTileG] = {};
+#pragma unroll 32
+    for (int j = 0; j < kk; ++j) {
+        const int pos = src.indices ? src.indices[j] : j;
+        const float v = bf_to_f(src.values[(size_t) pos * 256 + tid]);
+#pragma unroll
+        for (int g = 0; g < kSparseTileG; ++g) acc[g] += s_[g * 2048 + j] * v;
     }
-    #pragma unroll
-    for (int g = 0; g < kSparseTileG; ++g) out[(h_base + g) * 256 + tid] = acc[g];
+#pragma unroll
+    for (int g = 0; g < kSparseTileG; ++g) out[g * 256 + tid] = acc[g];
+}
+
+template <class Layout, bool Split>
+__global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const __grid_constant__ Layout layout,
+                                        float scale, float* __restrict__ dst) {
+    extern __shared__ float dyn[];
+    const int h = (blockIdx.y * gridDim.x + blockIdx.x) * kSparseTileG;
+    const auto src = sparse_source(layout);
+    if constexpr (Split) {
+        sparse_scores<true>(q + h * 256, src, scale, dst + h * 2048, dyn);
+    } else {
+        sparse_scores<false>(q + h * 256, src, scale, dyn, dyn + kSparseTileG * 2048);
+        sparse_values(src, dyn, dst + h * 256);
+    }
 }
 
 template <class Layout>
+__global__ void sparse_attn_values_kernel(const float* __restrict__ scores, const __grid_constant__ Layout layout,
+                                          float* __restrict__ out) {
+    __shared__ float tile[kSparseTileG * 2048];
+    __shared__ int32_t indices[2048];
+    auto src = sparse_source(layout);
+    const int h = (blockIdx.y * gridDim.x + blockIdx.x) * kSparseTileG;
+    for (int j = threadIdx.x; j < src.count; j += 256) {
+        indices[j] = src.indices ? src.indices[j] : j;
+#pragma unroll
+        for (int g = 0; g < kSparseTileG; ++g) tile[g * 2048 + j] = scores[(h + g) * 2048 + j];
+    }
+    // The softmax barriers publish the index map before the value pass.
+    src.indices = indices;
+    sparse_values(src, tile, out + h * 256);
+}
+
+template <bool Split, class Layout>
 void launch_sparse_tile(const float* q, const Layout& layout, int rows, int heads, float scale, float* out,
-                        void* stream) {
-    constexpr int bytes = (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC);
-    static const auto status = cudaFuncSetAttribute(sparse_attn_tile_kernel<Layout>,
+                        void* stream, int tiles, float* scratch) {
+    constexpr int bytes = (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC) - (Split ? kSparseTileG * 2048 * 4 : 0);
+    static const auto status = cudaFuncSetAttribute(sparse_attn_tile_kernel<Layout, Split>,
                                                     cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
     if (status != cudaSuccess) {
         halo::log::error("halo mistral5", "sparse attention tile: shared memory request failed");
         std::abort();
     }
-    sparse_attn_tile_kernel<Layout><<<dim3(heads / kSparseTileG, rows), 256, bytes, (cudaStream_t) stream>>>(
-        q, layout, scale, out);
+    sparse_attn_tile_kernel<Layout, Split><<<dim3(heads / kSparseTileG, rows, tiles), 256, bytes, (cudaStream_t) stream>>>(
+        q, layout, scale, Split ? scratch : out);
     check("sparse_attn_tile");
+    if constexpr (Split) {
+        sparse_attn_values_kernel<<<dim3(heads / kSparseTileG, rows), 256, 0, (cudaStream_t) stream>>>(scratch, layout, out);
+        check("sparse_attn_values");
+    }
+}
+
+template <class Layout>
+void sparse_tiles(const float* q, const Layout& layout, int rows, int heads, int max_k, float scale, float* out,
+                  void* stream, float* scratch) {
+    if (scratch && rows <= 8 && heads <= 16 && max_k > kSparseTileC) {
+        const int tiles = (max_k + kSparseTileC - 1) / kSparseTileC;
+        launch_sparse_tile<true>(q, layout, rows, heads, scale, out, stream, tiles, scratch);
+    } else {
+        launch_sparse_tile<false>(q, layout, rows, heads, scale, out, stream, 1, nullptr);
+    }
 }
 
 constexpr int kOnlineG = 8;
@@ -2478,7 +2517,7 @@ void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_di
 }
 
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int rows,
-                 int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride) {
+                 int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride, float* score_scratch) {
     if (head_dim != 256 || k <= 0 || k > 2048 || rows <= 0 || heads % kSparseTileG != 0 || cache_row_stride < 0) {
         halo::log::error("halo mistral5", "sparse_attn: bad geometry k=%d rows=%d heads=%d head_dim=%d",
                          k, rows, heads, head_dim);
@@ -2496,37 +2535,39 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
                                                              cache_row_stride);
         check("sparse_attn_online");
     } else {
-        launch_sparse_tile(q, SparseSpan{k_cache, v_cache, idx, k, nullptr, cache_row_stride}, rows, heads, scale, out,
-                           stream);
+        sparse_tiles(q, SparseSpan{k_cache, v_cache, idx, k, nullptr, cache_row_stride}, rows, heads,
+                     std::min(2048, k + rows - 1), scale, out, stream, score_scratch);
     }
 }
 
 void sparse_attn_batch(const float* q, const SparseBatch& batch, int rows, int heads, float scale, float* out,
-                       void* stream) {
+                       void* stream, float* score_scratch) {
     if (rows < 1 || rows > (int) std::size(batch.row) || heads <= 0 || heads % kSparseTileG != 0) {
         halo::log::error("halo mistral5", "sparse_attn_batch: bad geometry rows=%d heads=%d", rows, heads);
         std::abort();
     }
+    int max_k = 0;
     for (int i = 0; i < rows; ++i) {
         const auto& r = batch.row[i];
+        max_k = std::max(r.count, max_k);
         if (!r.keys || !r.values || r.count < 1 || r.count > 2048) {
             halo::log::error("halo mistral5", "sparse_attn_batch: invalid cache row %d", i);
             std::abort();
         }
     }
-    launch_sparse_tile(q, batch, rows, heads, scale, out, stream);
+    sparse_tiles(q, batch, rows, heads, max_k, scale, out, stream, score_scratch);
 }
 
 void sparse_attn_dyn_k(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
                        const int32_t* k_dev, int rows, int heads, int head_dim, float scale, float* out, void* stream,
-                       int64_t cache_row_stride) {
+                       int64_t cache_row_stride, float* score_scratch) {
     if (head_dim != 256 || rows <= 0 || heads % kSparseTileG != 0 || cache_row_stride < 0 || k_dev == nullptr) {
         halo::log::error("halo mistral5", "sparse_attn_dyn_k: bad geometry rows=%d heads=%d head_dim=%d", rows, heads,
                          head_dim);
         std::abort();
     }
-    launch_sparse_tile(q, SparseSpan{k_cache, v_cache, idx, 2048, k_dev, cache_row_stride}, rows, heads, scale, out,
-                       stream);
+    sparse_tiles(q, SparseSpan{k_cache, v_cache, idx, 2048, k_dev, cache_row_stride}, rows, heads, 2048, scale, out,
+                 stream, score_scratch);
 }
 
 // Test-only entry for the frozen per-head kernel: the gpu parity test's bitwise reference (SHARED-KV-TILES.md
