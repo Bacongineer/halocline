@@ -6,6 +6,7 @@
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
 
+#include <cuda_fp8.h>
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -288,6 +289,24 @@ __global__ void store_indexer_k_norm_bf16_cell_mod_kernel(const float* __restric
     const float rstd = red[0];
     for (int i = tid; i < 128; i += nt)
         out[i] = f_to_bf16((raw[i] - mean) * rstd * f32_from_bf16(w[i]) + f32_from_bf16(b[i]));
+}
+
+__global__ void fp8_sessions_kernel(const uint8_t* q, const float* weights, const __grid_constant__ Fp8ScoreBatch batch,
+                                    float* scores, int64_t pitch) {
+    const int r = blockIdx.y, first = blockIdx.x * kScorePositions;
+    const auto& row = batch.row[r];
+    if (first >= row.length) return;
+    __shared__ float query[512];
+    auto decode = [](uint8_t x) { return __half2float(__nv_cvt_fp8_to_halfraw(x, __NV_E4M3)); };
+    for (int i = threadIdx.x; i < 512; i += kScoreThreads) query[i] = decode(q[r * 512 + i]);
+    __syncthreads();
+    for (int s = first + threadIdx.x / kScoreLanes; s < row.length; s += gridDim.x * kScorePositions) {
+        const uint8_t* key = row.cache + (size_t) s * 132;
+        const ScoreKey values(key, decode);
+        const float scale = *reinterpret_cast<const float*>(key + 128);
+        const float score = values.score(query, weights + r * 4, 4, scale);
+        if (threadIdx.x % kScoreLanes == 0) scores[r * pitch + s] = score;
+    }
 }
 
 __global__ void mtp_indexer_scores_bf16_ring_dyn_kernel(
@@ -609,6 +628,17 @@ void topk_ws_launch(const Layout& input, int n_rows, int k, int32_t* out_idx, vo
 }
 
 }  // namespace
+
+void indexer_scores_fp8_sessions(const uint8_t* q, const float* weights, const Fp8ScoreBatch& batch, int rows,
+                                 float* scores, int64_t pitch, void* stream) {
+    if (rows < 1 || rows > (int) std::size(batch.row) || pitch < 1) {
+        halo::log::error("halo mistral5", "indexer_scores_fp8_sessions: bad geometry");
+        std::abort();
+    }
+    const int blocks = std::min<int64_t>(1024, (pitch + kScorePositions - 1) / kScorePositions);
+    fp8_sessions_kernel<<<dim3(blocks, rows), kScoreThreads, 0, (cudaStream_t) stream>>>(q, weights, batch, scores, pitch);
+    check("indexer_scores_fp8_sessions");
+}
 
 size_t indexer_topk_workspace_bytes() { return sizeof(TopkRow) * kTopkWsRows; }
 

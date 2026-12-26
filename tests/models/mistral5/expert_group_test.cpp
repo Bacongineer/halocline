@@ -25,6 +25,24 @@ void check(bool ok, const char* what) {
 int main() {
     using namespace halo::models::mistral5;
     {
+        std::vector<AdaptCandidate> candidates;
+        for (int l = 0; l <= kMoeLayers; ++l)
+            for (int e = 0; e < 61; ++e) candidates.push_back({1.5f + (float) ((e + 7 * l) % 11), l, e});
+        auto ref = candidates;
+        std::sort(ref.begin(), ref.end(), [](const auto& a, const auto& b) {
+            if (a.usage != b.usage) return a.usage > b.usage;
+            if (a.layer != b.layer) return a.layer < b.layer;
+            return a.expert < b.expert;
+        });
+        std::make_heap(candidates.begin(), candidates.end());
+        for (const auto& c : ref) {
+            const auto& top = candidates.front();
+            check(top.layer == c.layer && top.expert == c.expert, "candidate heap preserves usage and tie order");
+            std::pop_heap(candidates.begin(), candidates.end());
+            candidates.pop_back();
+        }
+    }
+    {
         std::mt19937 rng(208);
         std::vector<int32_t> layers(7629), owners(layers.size());
         std::vector<AdaptVictim> victims;

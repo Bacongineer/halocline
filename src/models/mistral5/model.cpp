@@ -834,22 +834,15 @@ struct Model {
     std::vector<int32_t> slot_layer;
     std::vector<uint64_t> slot_stamp, expert_heat;
     std::vector<float> expert_usage;
-    struct AdaptCand {
-        float usage;
-        int32_t layer;
-        int32_t expert;
-    };
     struct AdaptSwapPlan {
-        AdaptCand c;
+        AdaptCandidate c;
         AdaptVictim v;
         uint8_t* dst;
         const uint8_t* src;
         uint64_t old_off = 0;
         bool save_old = false;
-        bool old_landed = false;
-        bool valid = true;
     };
-    std::vector<AdaptCand> adapt_cand_buf;
+    std::vector<AdaptCandidate> adapt_cand_buf;
     std::vector<AdaptVictim> adapt_victim_buf;
     std::vector<AdaptSwapPlan> adapt_plan_buf;
     int adapt_every = 4;
@@ -921,7 +914,6 @@ struct Model {
         int32_t old_expert = -1;
         uint64_t old_off = 0;
         bool save_old = false;
-        bool old_landed = false;
         bool release_new = false;
     };
     struct PlacementSlot {
@@ -1783,7 +1775,7 @@ bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill, bool 
 void Model::queue_proactive_swaps() {
     if (adapt_stream_ == nullptr || adapt_done_ == nullptr || expert_usage.empty() || adapt_swaps_left_ <= 0) return;
     const int cache_layers = std::min(planned_cache_layers, (int) (expert_usage.size() / kExperts));
-    using Cand = AdaptCand;
+    using Cand = AdaptCandidate;
     using Victim = AdaptVictim;
     using SwapPlan = AdaptSwapPlan;
     std::vector<Cand>& cand = adapt_cand_buf;
@@ -1820,38 +1812,32 @@ void Model::queue_proactive_swaps() {
         vict.push_back({u, slot_stamp[s], (int32_t) s, l, e});
     }
     if (vict.empty()) return;
-    std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) {
-        if (a.usage != b.usage) return a.usage > b.usage;
-        if (a.layer != b.layer) return a.layer < b.layer;
-        return a.expert < b.expert;
-    });
-    // A round usually consumes only a few of the thousands of eligible victims.
+    // A round normally consumes only the heads of both queues.
+    std::make_heap(cand.begin(), cand.end());
     std::make_heap(vict.begin(), vict.end());
     const int draft_victim_budget = std::max(0, draft_slots - 32);
     std::vector<SwapPlan>& plans = adapt_plan_buf;
     plans.clear();
     if (plans.capacity() < (size_t) adapt_swaps) plans.reserve((size_t) adapt_swaps);
-    size_t ci = 0;
     int draft_evictions = 0;
     auto next_victim = [&] {
         std::pop_heap(vict.begin(), vict.end());
         vict.pop_back();
     };
-    while (ci < cand.size() && !vict.empty() && adapt_swaps_left_ > 0) {
-        const Cand& c = cand[ci];
+    while (!cand.empty() && !vict.empty() && adapt_swaps_left_ > 0) {
+        const Cand c = cand.front();
         const Victim& v = vict.front();
-        if (c.usage < kAdaptCandidateMin || c.usage < v.usage + margin) break;
+        if (c.usage < v.usage + margin) break;
         if ((v.layer == kMtpLayer && draft_evictions >= draft_victim_budget) ||
             expert_cache.slot_capacity(v.slot) < expert_blob_bytes(c.layer)) {
             next_victim();
             continue;
         }
+        std::pop_heap(cand.begin(), cand.end());
+        cand.pop_back();
         const uint8_t* src = expert_source.blob(c.layer, c.expert);
         uint8_t* dst = expert_cache.device_slot(v.slot);
-        if (src == nullptr || dst == nullptr) {
-            ++ci;
-            continue;
-        }
+        if (src == nullptr || dst == nullptr) continue;
         const bool old_resident = expert_source.has_resident(v.layer, v.expert);
         SwapPlan p{c, v, dst, src};
         if (!old_resident) {
@@ -1862,7 +1848,6 @@ void Model::queue_proactive_swaps() {
                 cudaSuccess) {
                 (void) cudaGetLastError();
                 expert_source.spare_return(v.layer, p.old_off);
-                ++ci;
                 continue;
             }
             p.save_old = true;
@@ -1871,28 +1856,24 @@ void Model::queue_proactive_swaps() {
         if (v.layer == kMtpLayer) ++draft_evictions;
         --adapt_swaps_left_;
         ++adapt_swaps_total_;
-        ++ci;
         next_victim();
     }
     if (plans.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
     for (const SwapPlan& p : plans) {
-        if (!p.valid) continue;
         if (cudaMemcpyAsync(p.dst, p.src, (size_t) expert_blob_bytes(p.c.layer), cudaMemcpyHostToDevice,
                             adapt_stream_) != cudaSuccess ||
             cudaEventRecord(adapt_done_, adapt_stream_) != cudaSuccess) {
             (void) cudaStreamSynchronize(adapt_stream_);
             (void) cudaGetLastError();
-            if (p.old_landed) expert_source.spare_release(p.v.layer, p.v.expert);
-            else if (p.save_old) expert_source.spare_return(p.v.layer, p.old_off);
+            if (p.save_old) expert_source.spare_return(p.v.layer, p.old_off);
             continue;
         }
         const bool release_new = expert_source.has_resident(p.c.layer, p.c.expert);
         expert_cache.evict(p.v.layer, p.v.expert);
         slot_expert[(size_t) p.v.slot] = kPendingExpertSlot;
         slot_layer[(size_t) p.v.slot] = p.c.layer;
-        adapt_jobs_.push_back({p.c.layer, p.c.expert, p.v.slot, p.v.layer, p.v.expert, p.old_off, p.save_old,
-                               p.old_landed, release_new});
+        adapt_jobs_.push_back({p.c.layer, p.c.expert, p.v.slot, p.v.layer, p.v.expert, p.old_off, p.save_old, release_new});
     }
     adapt_host_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1909,7 +1890,7 @@ bool Model::finish_adapt_swaps(std::string& err) {
     const cudaError_t synced = cudaStreamSynchronize(adapt_stream_);
     if (synced != cudaSuccess) {
         for (const AdaptJob& job : adapt_jobs_) {
-            if (job.save_old && !job.old_landed) expert_source.spare_return(job.old_layer, job.old_off);
+            if (job.save_old) expert_source.spare_return(job.old_layer, job.old_off);
             if (job.slot >= 0 && (size_t) job.slot < slot_expert.size() &&
                 slot_expert[(size_t) job.slot] == kPendingExpertSlot) {
                 slot_expert[(size_t) job.slot] = -1;
@@ -1924,7 +1905,7 @@ bool Model::finish_adapt_swaps(std::string& err) {
     bool ok = true;
     std::string detail;
     for (const AdaptJob& job : adapt_jobs_) {
-        if (job.save_old && !job.old_landed && job.old_layer >= 0 && job.old_expert >= 0 &&
+        if (job.save_old && job.old_layer >= 0 && job.old_expert >= 0 &&
             !expert_source.spare_land(job.old_layer, job.old_expert, job.old_off)) {
             detail = "cannot keep an evicted expert in RAM";
             ok = false;
@@ -3410,7 +3391,8 @@ public:
         bool save_rows = false;
     };
 
-    void sparse_score_slice(const LayerW& b, const BatchSeg& seg, float* scores, int64_t pitch) {
+    void sparse_score_slice(const LayerW& b, const BatchSeg& seg, float* scores, int64_t pitch,
+                            kernels::Fp8ScoreBatch* batch) {
         using namespace kernels;
         Session& own = *seg.s;
         const int row0 = seg.row0, rows = seg.rows;
@@ -3435,7 +3417,9 @@ public:
         if (own.kv_fp8_) {
             const auto* q = idx_q8_ + (size_t) row0 * 512;
             const auto* w = idx_w8_ + (size_t) row0 * 4;
-            if (rows == 1)
+            if (batch)
+                batch->row[row0] = {own.ik_base8(si), n};
+            else if (rows == 1)
                 indexer_scores_fp8(q, w, own.ik_base8(si), n, kIdxHeads, kIdxDim, scores, stream_);
             else
                 indexer_scores_fp8_rows(q, w, 512, 4, own.ik_base8(si), n, 1, rows, kIdxHeads, kIdxDim, scores, pitch,
@@ -3451,7 +3435,8 @@ public:
         }
     }
 
-    bool sparse_mixer_slice(int si, const BatchSeg& seg, kernels::SparseBatch& batch, kernels::SparseFp8Batch* fp8_batch) {
+    bool sparse_mixer_slice(int si, const BatchSeg& seg, kernels::SparseBatch& batch, kernels::SparseFp8Batch* fp8_batch,
+                            kernels::Fp8GatherBatch& gathers, int& count) {
         using namespace kernels;
         Session& own = *seg.s;
         const int row0 = seg.row0, rows = seg.rows;
@@ -3493,10 +3478,14 @@ public:
                         return false;
                     selected = remap;
                 } else {
-                    pitch = (int64_t) kSparseTopK * f8::kKvRowBytes;
-                    gather_kv_rows_fp8_split_batch_ring(cache, own.kv_host_fp8_[(size_t) si], (int) own.kv_resident_,
-                                                        (int) own.target_ring_cells(), own.target_tags(si), ids,
-                                                        nk_base, rows, scratch, pitch, stream_);
+                    if (fp8_batch) {
+                        gathers.row[count++] = {cache, own.kv_host_fp8_[(size_t) si], own.target_tags(si), ids, scratch,
+                                                nk_base};
+                    } else {
+                        gather_kv_rows_fp8_split_batch_ring(cache, own.kv_host_fp8_[(size_t) si], (int) own.kv_resident_,
+                                                            (int) own.target_ring_cells(), own.target_tags(si), ids,
+                                                            nk_base, 1, scratch, kSparseTopK * f8::kKvRowBytes, stream_);
+                    }
                     selected = gather_ids_;
                 }
                 cache = scratch;
@@ -3656,11 +3645,7 @@ public:
                             stream_);
                 if (dev_tail) {
                     if (!publish_dev_moe_layer(b.moe_index, total, b.moe_index + 1, moe_latent_in_)) return false;
-                } else if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_,
-                                          (size_t) total * kTopK * sizeof(int32_t), cudaMemcpyDeviceToHost,
-                                          stream_) != cudaSuccess ||
-                           cudaEventRecord(router_event_, stream_) != cudaSuccess)
-                    return false;
+                } else if (!publish_host_router(b.moe_index, total)) return false;
                 pend();
             }
             if (b.mixer_kind == 0) {
@@ -3744,16 +3729,26 @@ public:
                 }
                 pend();
                 pbegin(kProfSparseAttn, kProfBucketSparse);
+                Fp8ScoreBatch fp8_scores{};
+                const bool singletons = kv_fp8_ && total == nseg;
                 for (int i = 0; i < nseg; ++i)
-                    sparse_score_slice(b, segs[i], scores_ + segs[i].row0 * pitch, pitch);
+                    sparse_score_slice(b, segs[i], scores_ + segs[i].row0 * pitch, pitch,
+                                       singletons ? &fp8_scores : nullptr);
+                if (singletons)
+                    indexer_scores_fp8_sessions(idx_q8_, idx_w8_, fp8_scores, total, scores_, pitch, stream_);
                 if (any_select)
                     indexer_topk_sessions(selection, total, kSparseTopK, idx_dev_,
                                           use_topk_workspace(total, pitch) ? topk_ws_ : nullptr, stream_);
                 SparseBatch batch{};
                 SparseFp8Batch batch8{};
+                Fp8GatherBatch gathers{};
+                int gather_count = 0;
                 for (int i = 0; i < nseg; ++i)
-                    if (!sparse_mixer_slice(b.sparse_index, segs[i], batch, fp8_splits > 1 ? &batch8 : nullptr))
+                    if (!sparse_mixer_slice(b.sparse_index, segs[i], batch, fp8_splits > 1 ? &batch8 : nullptr,
+                                            gathers, gather_count))
                         return false;
+                if (gather_count)
+                    gather_kv_fp8_sessions(gathers, gather_count, (int) kv_resident_, (int) target_ring_cells(), stream_);
                 if (fp8_splits > 1)
                     sparse_attn_fp8_sessions(sa_q_, batch8, total, kSparseHeads, 1.0f / 16.0f, attn_split_out_,
                                              attn_split_m_, attn_split_l_, fp8_splits, sa_attn_, stream_);
@@ -7287,6 +7282,21 @@ private:
         return true;
     }
 
+    bool copy_with_router(int layer, int rows) const {
+        return cpu_assist_ && rows <= kMaxWindow && layer < kMoeLayers && m_->native_layer(layer);
+    }
+
+    bool publish_host_router(int layer, int rows) {
+        // The shortcut is ready with the router. One event covers both copies before the mixer runs.
+        if (copy_with_router(layer, rows) &&
+            cudaMemcpyAsync(cpu_x_host_, moe_latent_in_, (size_t) rows * kMoeLatent * sizeof(float),
+                            cudaMemcpyDeviceToHost, stream_) != cudaSuccess)
+            return false;
+        return cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) rows * kTopK * sizeof(int32_t),
+                               cudaMemcpyDeviceToHost, stream_) == cudaSuccess &&
+               cudaEventRecord(router_event_, stream_) == cudaSuccess;
+    }
+
     bool publish_dev_moe_layer(int layer, int T, int seq, const float* x_in) {
         if (dev_slot_ptrs_dev_ == nullptr || dev_slot_ptrs_count_ <= 0) return false;
         DeviceMoeLayerPlan* plan = dev_plans_ + layer;
@@ -7827,13 +7837,21 @@ private:
             for (size_t g = 0; g < plan.group_expert.size(); ++g) {
                 const int e = plan.group_expert[g];
                 const int count = plan.group_count[g];
+                if (resident[(size_t) e] || pcie_expert[e]) continue;
                 if (native && !m_->expert_source.has_resident(layer, e)) continue;
-                const bool pending =
-                    m_->pending_expert(layer, e) &&
-                    !(m_->pending_adapt_expert(layer, e) && m_->expert_source.has_resident(layer, e));
-                if (!resident[(size_t) e] && !pending && !pcie_expert[e] && count > 0) ++n_stream;
-                if (!resident[(size_t) e] && !pending && !pcie_expert[e] && count > 0 && count <= kCpuMaxRows)
-                    cand.push_back({e, count});
+                if (m_->pending_expert(layer, e) &&
+                    !(m_->pending_adapt_expert(layer, e) && (native || m_->expert_source.has_resident(layer, e))))
+                    continue;
+                if (!pipeline) {
+                    // Even 80 singleton misses cost only 63.2 units. Every decode miss fits.
+                    static_assert(kMaxWindow * kTopK <= kCpuHostEntries && kMaxWindow * kTopK <= kCpuMaxRows &&
+                                  kMaxWindow * kTopK * (0.48 + 0.31) <= 64.0);
+                    cpu_expert[e] = 1;
+                    cpu_entries += count;
+                    continue;
+                }
+                ++n_stream;
+                if (count <= kCpuMaxRows) cand.push_back({e, count});
             }
             std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) {
                 return a.count != b.count ? a.count < b.count : a.e < b.e;
@@ -7841,16 +7859,11 @@ private:
             double share = m_->prefill_cpu_share;
             if (!m_->prefill_cpu_share_given)
                 share = T <= 128 ? 1.0 : (T < 256 ? 0.6 : share);
-            const int share_take = T > kMaxWindow
-                                       ? (int) std::lround((double) n_stream * share)
-                                       : std::numeric_limits<int>::max();
-            const double budget = T <= kMaxWindow ? 64.0
-                                                  : std::clamp(600.0 + 0.0933 * ((double) T - 384.0),
-                                                               600.0, 1950.0);
+            const int share_take = (int) std::lround((double) n_stream * share);
+            const double budget = std::clamp(600.0 + 0.0933 * ((double) T - 384.0), 600.0, 1950.0);
             double used = 0.0;
             int cpu_experts = 0;
             for (const Cand& c : cand) {
-                if (budget <= 0.0) break;
                 if (cpu_experts >= share_take) break;
                 if (cpu_entries + c.count > kCpuHostEntries) break;
                 const double cost = 0.48 + 0.31 * (double) c.count;
@@ -7935,7 +7948,8 @@ private:
                 std::copy(shuffled.begin(), shuffled.end(), plan.uses.begin() + c0);
             }
         }
-        if (!cpu_specs.empty() &&
+        const bool early_input = copy_with_router(layer, T);
+        if (!cpu_specs.empty() && !early_input &&
             cudaMemcpyAsync(cpu_x_host_, moe_latent_in_, (size_t) T * kMoeLatent * sizeof(float),
                             cudaMemcpyDeviceToHost, cpu_stream_) != cudaSuccess)
             return false;
@@ -7947,9 +7961,11 @@ private:
 
         CpuWaitGuard cpu_guard;
         if (!cpu_specs.empty()) {
-            if (cudaStreamSynchronize(cpu_stream_) != cudaSuccess ||
+            if ((!early_input && cudaStreamSynchronize(cpu_stream_) != cudaSuccess) ||
                 !prepare_cpu_groups(native_fmt, cpu_x_host_, T, cpu_entries)) return false;
-            const CpuTiles tiles{256, (pipeline || !native) && cpu_specs.size() >= 8 ? 256 : 64};
+            const bool native_decode = native && !pipeline;
+            const CpuTiles tiles{native_decode && cpu_specs.size() >= 16 ? 512 : 256,
+                                 !native_decode && cpu_specs.size() >= 8 ? 256 : 64};
             cpu_groups_.clear();
             cpu_groups_.reserve(cpu_specs.size());
             for (const CpuSpec& s : cpu_specs)
@@ -9024,12 +9040,7 @@ private:
                 if (dev_tail) {
                     const int layer = b.moe_index;
                     if (!publish_dev_moe_layer(layer, T, layer + 1, moe_latent_in_)) return false;
-                } else {
-                    if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) T * kTopK * sizeof(int32_t),
-                                        cudaMemcpyDeviceToHost, stream_) != cudaSuccess ||
-                        cudaEventRecord(router_event_, stream_) != cudaSuccess)
-                        return false;
-                }
+                } else if (!publish_host_router(b.moe_index, T)) return false;
                 pend();
             }
             if (b.mixer_kind == 0) {
@@ -9067,8 +9078,7 @@ private:
                     (int64_t) T * std::min<int64_t>(kSparseTopK, stage_prefix);
                 const bool stage_kv = kv_streamed() && T > kMaxRows && stage_prefix < stage_gather &&
                                       stage_prefix > kv_resident_;
-                const int64_t recent_start = stage_kv && !kv_fp8_
-                    ? std::min(pos, std::max(kv_resident_, stage_prefix - target_ring_cells())) : pos;
+                const int64_t recent_start = stage_kv ? std::max(kv_resident_, stage_prefix - target_ring_cells()) : pos;
                 uint8_t* attn_kv8 = kv8;
                 uint16_t* attn_kc = kc;
                 uint16_t* attn_vc = vc;
@@ -9131,7 +9141,7 @@ private:
                     if (kv_stage_free_recorded_ &&
                         cudaStreamWaitEvent(kv_stage_stream_, kv_stage_free_, 0) != cudaSuccess)
                         return false;
-                    if (!stage_copy(0, recent_start)) return false;
+                    if (!stage_copy(0, std::min(pos, recent_start))) return false;
                     if (kv_fp8_)
                         attn_kv8 = kv_stage_fp8_;
                     else {
@@ -9165,7 +9175,11 @@ private:
                         cudaStreamWaitEvent(kv_stage_stream_, kv_store_done_, 0) != cudaSuccess)
                         return false;
                     if (kv_fp8_) {
-                        if (!stage_copy(pos, stage_prefix)) return false;
+                        if (!stage_copy(pos, recent_start)) return false;
+                        if (recent_start < stage_prefix)
+                            stage_kv_fp8_recent(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                (int) target_ring_cells(), target_tags(si), (int) recent_start,
+                                                (int) stage_prefix, kv_stage_fp8_, kv_stage_stream_);
                     } else {
                         if (recent_start < pos)
                             stage_kv_bf16_recent(kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],

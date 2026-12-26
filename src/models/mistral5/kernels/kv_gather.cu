@@ -210,6 +210,36 @@ __global__ void __launch_bounds__(kThreads) gather_bf16_split_batch_ring_kernel(
     copy_bf16_cell(dev_k, dev_v, host_k, host_v, prefix, ring_cells, ring_tags, cell, k_out + dst, v_out + dst);
 }
 
+__device__ __forceinline__ void copy_fp8_cell(const uint8_t* dev, const uint8_t* host, int prefix, int ring_cells,
+                                               const int32_t* tags, int cell, uint8_t* out) {
+    const int lane = threadIdx.x & 31;
+    const int slot = cell & (ring_cells - 1);
+    const uint8_t* src;
+    if (cell < prefix) src = dev + (size_t) cell * kFp8RowBytes;
+    else if (ring_cells && __ldg(tags + slot) == cell) src = dev + (size_t) (prefix + slot) * kFp8RowBytes;
+    else src = host + (size_t) (cell - prefix) * kFp8RowBytes;
+    const uint4* sp = reinterpret_cast<const uint4*>(src);
+    uint4* dst = reinterpret_cast<uint4*>(out);
+    dst[lane] = sp[lane];
+    if (!lane) dst[32] = sp[32];
+}
+
+__global__ void __launch_bounds__(kThreads) stage_fp8_recent_kernel(
+    const uint8_t* dev, const uint8_t* host, int prefix, int ring_cells, const int32_t* tags,
+    int first, int end, uint8_t* stage) {
+    const int cell = first + blockIdx.x * kRowsPerBlock + (threadIdx.x >> 5);
+    if (cell < end) copy_fp8_cell(dev, host, prefix, ring_cells, tags, cell, stage + (size_t) cell * kFp8RowBytes);
+}
+
+__global__ void __launch_bounds__(kThreads) gather_fp8_sessions_kernel(
+    const __grid_constant__ Fp8GatherBatch batch, int prefix, int ring_cells) {
+    const auto& row = batch.row[blockIdx.y];
+    const int s = blockIdx.x * kRowsPerBlock + (threadIdx.x >> 5);
+    if (s < row.count)
+        copy_fp8_cell(row.dev, row.host, prefix, ring_cells, row.tags, __ldg(row.ids + s),
+                      row.dst + (size_t) s * kFp8RowBytes);
+}
+
 __global__ void __launch_bounds__(kThreads) gather_fp8_split_batch_ring_kernel(
     const uint8_t* __restrict__ dev_rows, const uint8_t* __restrict__ host_rows, int prefix, int ring_cells,
     const int32_t* __restrict__ ring_tags, const int32_t* __restrict__ ids, int nk_base, int n_rows,
@@ -218,21 +248,9 @@ __global__ void __launch_bounds__(kThreads) gather_fp8_split_batch_ring_kernel(
     const int s = (int) blockIdx.x * kRowsPerBlock + (int) (threadIdx.x >> 5);
     const int nk = gather_row_width(nk_base, row_id, k_dev);
     if (row_id >= n_rows || s >= nk) return;
-    const int lane = (int) threadIdx.x & 31;
-    const int src_cell = ids ? __ldg(ids + (size_t) row_id * 2048 + (size_t) s) : s;
-    const uint8_t* src;
-    if (src_cell < prefix) {
-        src = dev_rows + (size_t) src_cell * kFp8RowBytes;
-    } else if (ring_cells > 0 && __ldg(ring_tags + (src_cell & (ring_cells - 1))) == src_cell) {
-        src = dev_rows + (size_t) (prefix + (src_cell & (ring_cells - 1))) * kFp8RowBytes;
-    } else {
-        src = host_rows + (size_t) (src_cell - prefix) * kFp8RowBytes;
-    }
-    const uint4* sp = reinterpret_cast<const uint4*>(src);
-    uint4* dst = reinterpret_cast<uint4*>(out + (size_t) row_id * (size_t) row_stride +
-                                          (size_t) s * kFp8RowBytes);
-    dst[lane] = sp[lane];
-    if (lane == 0) dst[32] = sp[32];
+    const int cell = ids ? __ldg(ids + (size_t) row_id * 2048 + (size_t) s) : s;
+    copy_fp8_cell(dev_rows, host_rows, prefix, ring_cells, ring_tags, cell,
+                  out + (size_t) row_id * row_stride + (size_t) s * kFp8RowBytes);
 }
 
 __global__ void kv_ring_tag_rows_kernel(int32_t* __restrict__ tags, int ring_mask, int64_t pos, int rows) {
@@ -359,24 +377,11 @@ __global__ void __launch_bounds__(kThreads) union_gather_fp8_kernel(
     const uint8_t* __restrict__ dev_rows, const uint8_t* __restrict__ host_rows, int prefix, int ring_cells,
     const int32_t* __restrict__ ring_tags, const int32_t* __restrict__ union_cells,
     const int32_t* __restrict__ count_dev, uint8_t* __restrict__ out) {
-    const int lane = (int) threadIdx.x & 31;
     const int warp = (int) threadIdx.x >> 5;
     const int count = __ldg(count_dev);
-    for (int u = (int) blockIdx.x * kRowsPerBlock + warp; u < count; u += (int) gridDim.x * kRowsPerBlock) {
-        const int32_t cell = __ldg(union_cells + u);
-        const uint8_t* src;
-        if (cell < prefix) {
-            src = dev_rows + (size_t) cell * kFp8RowBytes;
-        } else if (ring_cells > 0 && __ldg(ring_tags + (cell & (ring_cells - 1))) == cell) {
-            src = dev_rows + (size_t) (prefix + (cell & (ring_cells - 1))) * kFp8RowBytes;
-        } else {
-            src = host_rows + (size_t) (cell - prefix) * kFp8RowBytes;
-        }
-        const uint4* sp = reinterpret_cast<const uint4*>(src);
-        uint4* dst = reinterpret_cast<uint4*>(out + (size_t) u * kFp8RowBytes);
-        dst[lane] = sp[lane];
-        if (lane == 0) dst[32] = sp[32];
-    }
+    for (int u = (int) blockIdx.x * kRowsPerBlock + warp; u < count; u += (int) gridDim.x * kRowsPerBlock)
+        copy_fp8_cell(dev_rows, host_rows, prefix, ring_cells, ring_tags, __ldg(union_cells + u),
+                      out + (size_t) u * kFp8RowBytes);
 }
 
 __global__ void __launch_bounds__(kThreads) union_gather_bf16_kernel(
@@ -540,6 +545,24 @@ void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host
     gather_fp8_split_batch_kernel<<<dim3(blocks, (unsigned) n_rows), kThreads, 0, (cudaStream_t) stream>>>(
         dev_rows, host_rows, prefix, ids, nk_base, n_rows, scratch, row_stride);
     check("gather_kv_rows_fp8_split_batch");
+}
+
+void stage_kv_fp8_recent(const uint8_t* dev, const uint8_t* host, int prefix, int ring_cells, const int32_t* tags,
+                         int first, int end, uint8_t* stage, void* stream) {
+    const int blocks = (end - first + kRowsPerBlock - 1) / kRowsPerBlock;
+    stage_fp8_recent_kernel<<<blocks, kThreads, 0, (cudaStream_t) stream>>>(
+        dev, host, prefix, ring_cells, tags, first, end, stage);
+    check("stage_kv_fp8_recent");
+}
+
+void gather_kv_fp8_sessions(const Fp8GatherBatch& batch, int rows, int prefix, int ring_cells, void* stream) {
+    if (rows < 1 || rows > (int) std::size(batch.row) || prefix < 0 || ring_cells < 0 || (ring_cells & (ring_cells - 1))) {
+        halo::log::error("halo mistral5", "gather_kv_fp8_sessions: bad geometry");
+        std::abort();
+    }
+    gather_fp8_sessions_kernel<<<dim3(kGatherMax / kRowsPerBlock, rows), kThreads, 0, (cudaStream_t) stream>>>(
+        batch, prefix, ring_cells);
+    check("gather_kv_fp8_sessions");
 }
 
 void stage_kv_bf16_recent(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,

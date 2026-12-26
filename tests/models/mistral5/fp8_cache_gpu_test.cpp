@@ -50,6 +50,128 @@ bool same_device_bytes(const void* a, const void* b, size_t bytes) {
     return std::memcmp(ha.data(), hb.data(), bytes) == 0;
 }
 
+constexpr int kSessions = 8, kMaxSelected = 2048;
+constexpr int kSessionCounts[kSessions] = {1, 128, 17, 32, 2047, 256, 513, kMaxSelected};
+
+void run_session_score_tests() {
+    constexpr int kPitch = kMaxSelected + 16;
+    constexpr size_t kBytes = kSessions * kPitch * sizeof(float);
+    uint8_t q[kSessions * 512];
+    float weights[kSessions * 4];
+    for (int i = 0; i < kSessions * 512; ++i) q[i] = (uint8_t) ((i * 37 + 11) % 0x7e);
+    for (int i = 0; i < kSessions * 4; ++i) weights[i] = std::sin((float) i * 0.17f);
+    std::vector<uint8_t> cache((size_t) kSessions * kMaxSelected * kIndexerRowBytes);
+    for (int i = 0; i < kSessions * kMaxSelected; ++i) {
+        uint8_t* key = cache.data() + (size_t) i * kIndexerRowBytes;
+        for (int d = 0; d < kIndexerDim; ++d)
+            key[d] = (uint8_t) ((i * 13 + d * 7 + 3) % 0x7e | ((i + d) & 1) << 7);
+        const float scale = 0.5f + 0.0001f * i;
+        std::memcpy(key + kIndexerDim, &scale, sizeof(scale));
+    }
+    uint8_t *q_d = nullptr, *cache_d = nullptr;
+    float *w_d = nullptr, *ref_d = nullptr, *scores_d = nullptr;
+    const bool ready = cudaMalloc(&q_d, sizeof(q)) == cudaSuccess &&
+                       cudaMalloc(&w_d, sizeof(weights)) == cudaSuccess &&
+                       cudaMalloc(&cache_d, cache.size()) == cudaSuccess &&
+                       cudaMalloc(&ref_d, kBytes) == cudaSuccess && cudaMalloc(&scores_d, kBytes) == cudaSuccess &&
+                       cudaMemcpy(q_d, q, sizeof(q), cudaMemcpyHostToDevice) == cudaSuccess &&
+                       cudaMemcpy(w_d, weights, sizeof(weights), cudaMemcpyHostToDevice) == cudaSuccess &&
+                       cudaMemcpy(cache_d, cache.data(), cache.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                       cudaMemset(ref_d, 0x5a, kBytes) == cudaSuccess && cudaMemset(scores_d, 0x5a, kBytes) == cudaSuccess;
+    check(ready, "prepare FP8 session score buffers");
+    if (ready) {
+        kernels::Fp8ScoreBatch batch{};
+        for (int r = 0; r < kSessions; ++r) {
+            const uint8_t* keys = cache_d + (size_t) r * kMaxSelected * kIndexerRowBytes;
+            batch.row[r] = {keys, kSessionCounts[r]};
+            kernels::indexer_scores_fp8(q_d + r * 512, w_d + r * 4, keys, kSessionCounts[r], 4, 128,
+                                        ref_d + r * kPitch, nullptr);
+        }
+        kernels::indexer_scores_fp8_sessions(q_d, w_d, batch, kSessions, scores_d, kPitch, nullptr);
+        check(same_device_bytes(ref_d, scores_d, kBytes),
+              "FP8 session scores match independent rows bitwise and preserve pitch padding");
+    }
+    cudaFree(q_d); cudaFree(w_d); cudaFree(cache_d); cudaFree(ref_d); cudaFree(scores_d);
+}
+
+void run_session_kv_tests() {
+    constexpr int kPrefix = 8, kRing = 64, kCells = kPrefix + kMaxSelected + kSessions;
+    constexpr size_t kStride = (size_t) kCells * kKvRowBytes;
+    constexpr size_t kDevStride = (size_t) (kPrefix + kRing) * kKvRowBytes;
+    void *host_h = nullptr, *host_d = nullptr;
+    if (!mapped_alloc(kSessions * kStride, &host_h, &host_d)) {
+        check(false, "allocate mapped FP8 session tails");
+        return;
+    }
+    std::vector<uint8_t> dev(kSessions * kDevStride), got(kSessions * kStride);
+    std::vector<uint8_t> gathered(got.size(), 0x5a), staged(got.size(), 0x5a);
+    std::vector<int32_t> tags(kSessions * kRing), ids(kSessions * kMaxSelected);
+    for (int r = 0; r < kSessions; ++r) {
+        const int end = kCells - 1 - r, first = end - kSessionCounts[r];
+        uint8_t* rows = static_cast<uint8_t*>(host_h) + r * kStride;
+        for (int c = 0; c < end; ++c) {
+            const int cell = r * kCells + c;
+            for (int d = 0; d < kKvRowBytes; ++d)
+                rows[c * kKvRowBytes + d] = (uint8_t) (d * 37 + (d >> 8) + (d % 2 ? cell >> 8 : cell));
+        }
+        int32_t* selected = ids.data() + r * kMaxSelected;
+        for (int j = 0; j < kMaxSelected; ++j) selected[j] = (j * 37 + r * 13) % end;
+        selected[0] = r;
+        selected[1] = end - 1;
+        selected[2] = end - 1 - kRing;
+        selected[3] = selected[1];
+        for (int j = 0; j < kSessionCounts[r]; ++j)
+            std::memcpy(gathered.data() + r * kStride + j * kKvRowBytes, rows + selected[j] * kKvRowBytes,
+                        kKvRowBytes);
+        std::memcpy(staged.data() + r * kStride + first * kKvRowBytes, rows + first * kKvRowBytes,
+                    kSessionCounts[r] * kKvRowBytes);
+
+        uint8_t* gpu = dev.data() + r * kDevStride;
+        std::memcpy(gpu, rows, kPrefix * kKvRowBytes);
+        std::memset(rows, 0xa5, kPrefix * kKvRowBytes);
+        // Leave one stale slot inside the recent window and poison mapped copies of all hits.
+        for (int c = end - kRing; c < end; ++c) {
+            const int slot = c & (kRing - 1), tag = c == end - 2 ? c - kRing : c;
+            tags[r * kRing + slot] = tag;
+            std::memcpy(gpu + (kPrefix + slot) * kKvRowBytes, rows + tag * kKvRowBytes, kKvRowBytes);
+            std::memset(rows + tag * kKvRowBytes, 0xa5, kKvRowBytes);
+        }
+    }
+    uint8_t *dev_d = nullptr, *dst_d = nullptr;
+    int32_t *tags_d = nullptr, *ids_d = nullptr;
+    const size_t tag_bytes = tags.size() * sizeof(int32_t), id_bytes = ids.size() * sizeof(int32_t);
+    const bool ready = cudaMalloc(&dev_d, dev.size()) == cudaSuccess && cudaMalloc(&dst_d, got.size()) == cudaSuccess &&
+                       cudaMalloc(&tags_d, tag_bytes) == cudaSuccess && cudaMalloc(&ids_d, id_bytes) == cudaSuccess &&
+                       cudaMemcpy(dev_d, dev.data(), dev.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                       cudaMemcpy(tags_d, tags.data(), tag_bytes, cudaMemcpyHostToDevice) == cudaSuccess &&
+                       cudaMemcpy(ids_d, ids.data(), id_bytes, cudaMemcpyHostToDevice) == cudaSuccess;
+    check(ready, "prepare FP8 session ring buffers");
+    if (ready) {
+        kernels::Fp8GatherBatch batch{};
+        const auto* tail = static_cast<const uint8_t*>(host_d) + kPrefix * kKvRowBytes;
+        for (int r = 0; r < kSessions; ++r)
+            batch.row[r] = {dev_d + r * kDevStride, tail + r * kStride, tags_d + r * kRing,
+                            ids_d + r * kMaxSelected, dst_d + r * kStride, kSessionCounts[r]};
+        check(cudaMemset(dst_d, 0x5a, got.size()) == cudaSuccess, "initialize FP8 session gather padding");
+        kernels::gather_kv_fp8_sessions(batch, kSessions, kPrefix, kRing, nullptr);
+        check(cudaMemcpy(got.data(), dst_d, got.size(), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                  std::memcmp(got.data(), gathered.data(), got.size()) == 0,
+              "FP8 session gather preserves ordered prefix, ring and host rows and padding");
+        check(cudaMemset(dst_d, 0x5a, got.size()) == cudaSuccess, "initialize FP8 recent stage padding");
+        for (int r = 0; r < kSessions; ++r) {
+            const auto& row = batch.row[r];
+            const int end = kCells - 1 - r;
+            kernels::stage_kv_fp8_recent(row.dev, row.host, kPrefix, kRing, row.tags, end - row.count, end,
+                                         row.dst, nullptr);
+        }
+        check(cudaMemcpy(got.data(), dst_d, got.size(), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                  std::memcmp(got.data(), staged.data(), got.size()) == 0,
+              "FP8 recent stage writes only absolute [first,end) across ring hits and stale tags");
+    }
+    cudaFree(dev_d); cudaFree(dst_d); cudaFree(tags_d); cudaFree(ids_d);
+    cudaFreeHost(host_h);
+}
+
 void run_dynamic_fp8_tests() {
     constexpr int kPrefix = 8, kTail = 256, kCache = kPrefix + kTail, kRing = 64;
     constexpr int kHeads = 16, kDim = 256, kMaxRows = 8, kIdxStride = 2048;
@@ -2589,6 +2711,8 @@ int main(int argc, char** argv) {
         }
         cudaFree(pos_dev);
     }
+    run_session_score_tests();
+    run_session_kv_tests();
     run_dynamic_fp8_tests();
     run_split_cache_online_tests();
     run_union_fp8_tests();

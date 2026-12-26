@@ -195,15 +195,21 @@ bool test_native_pool() {
     if (!cpu_expert_usable()) return true;
     std::mt19937 rng(909);
     std::uniform_real_distribution<float> dist(-2.f, 2.f);
-    for (int type : {18, 21}) {
-        if (!cpu_native_iq_supported(type, type)) continue;
-        const size_t bs = type == 18 ? 98 : 110;
-        const size_t w1_rb = 3 * bs, w2_rb = 16 * bs;
+    struct Pair {
+        int up, down;
+        size_t up_block, down_block;
+    };
+    constexpr Pair pairs[] = {{18, 18, 98, 98}, {21, 21, 110, 110}, {21, 18, 110, 98}, {16, 22, 66, 82},
+                              {18, 22, 98, 82}, {18, 21, 98, 110}, {21, 22, 110, 82}};
+    for (const auto& [up, down, up_block, down_block] : pairs) {
+        if (!cpu_native_iq_supported(up, down)) continue;
+        const size_t w1_rb = 3 * up_block, w2_rb = 16 * down_block;
         const size_t w1_bytes = w1_rb * kHidden, w2_bytes = w2_rb * kLatent;
         std::vector<uint8_t> blob(w1_bytes + w2_bytes);
         for (uint8_t& v : blob) v = (uint8_t) rng();
         for (size_t off : {(size_t) 0, w1_bytes}) {
             const size_t len = off == 0 ? w1_bytes : w2_bytes;
+            const size_t bs = off == 0 ? up_block : down_block;
             for (size_t p = off; p + bs <= off + len; p += bs) {
                 const uint16_t d = 0x3800;
                 std::memcpy(blob.data() + p, &d, 2);
@@ -227,7 +233,7 @@ bool test_native_pool() {
                 ap[t] = xq.data() + (size_t) t * kCpuNativeXqBytes;
                 wp[t] = wrow.data() + (size_t) t * kHidden;
             }
-            halo::kernels::cpu::iq512_rows(type, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
+            halo::kernels::cpu::iq512_rows(up, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
             for (int t = 0; t < nt; ++t) {
                 for (int r = 0; r < kHidden; r += 256) {
                     float* blk = wrow.data() + (size_t) t * kHidden + r;
@@ -243,14 +249,14 @@ bool test_native_pool() {
                 hq_ptr[t] = hq_ref.data() + (size_t) t * kCpuNativeHqBytes;
                 op[t] = out_ref.data() + (size_t) t * kLatent;
             }
-            halo::kernels::cpu::iq512_rows(type, blob.data() + w1_bytes, w2_rb, kHidden, hq_ptr, nt, op, 0,
+            halo::kernels::cpu::iq512_rows(down, blob.data() + w1_bytes, w2_rb, kHidden, hq_ptr, nt, op, 0,
                                            kLatent);
 
             std::vector<uint8_t> hq((size_t) nt * kCpuNativeHqBytes);
             std::vector<float> out((size_t) nt * kLatent);
             const CpuGroup job{blob.data(), rows.data(), nt, out.data(), nullptr, hq.data()};
-            const CpuNativeFmt fmt{type, type, w1_rb, w2_rb, w1_bytes, xq.data()};
-            if (nt == 1) {
+            const CpuNativeFmt fmt{up, down, w1_rb, w2_rb, w1_bytes, xq.data()};
+            if (nt == 1 && up == down) {
                 for (CpuTiles shape : {CpuTiles{128, 64}, {768, 64}, {256, 55}, {256, 0}})
                     if (pool.start_native({&job, 1}, shape, fmt)) return fail("invalid native tile accepted");
                 std::vector<CpuGroup> jobs;

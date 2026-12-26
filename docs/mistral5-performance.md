@@ -81,10 +81,12 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 
 - The pack name does not specify each matrix type. Read `experts.layout` for the W1 and W2 types and byte offsets.
 - The AVX-512 CPU pool uses VBMI byte permutes for all 64 IQ3 indices per block. VNNI accumulates scaled products.
-  IQ3_S uses two packed nibble planes. IQ3_XXS uses four byte planes.
-  IQ3_S expands all eight scale codes with one BMI2 deposit. IQ3_XXS decodes 32 sign indices and eight scales per block.
+  IQ3_S interleaves two packed planes before splitting the nibbles. IQ3_XXS uses four byte planes.
+  IQ3_S expands all eight scale codes with one BMI2 deposit. IQ2_XXS and IQ3_XXS share a decoder for 32 sign indices and eight scales per block.
   Each format preserves the Q8_K arithmetic and FP32 reduction order.
-- IQ2_S and IQ2_XS use BMI2 to expand four packed scale codes at once.
+- IQ2_S processes two weight rows together for one to four tokens per expert.
+  Two masks select magnitudes 25 and 43 instead of 8. A single row uses BMI2 to expand the upper index bits before the gather.
+  IQ2_S and IQ2_XS use BMI2 to expand four packed scale codes at once.
   The CPU forms Q8_K sums from packed bytes. Squared ReLU outputs need no second scan for the peak sign.
 - For prompt groups above eight rows, MMQ takes device pointers and row boundaries as launch arguments.
   W1 and W2 read the cache or upload slots in place. No second weight buffer is necessary.
@@ -103,6 +105,48 @@ Single-token W1 and W2 improved. W2 took slightly longer at three and eight toke
 | 1 | 128.25 → 119.28 | 115.32 → 104.46 |
 | 3 | 193.41 → 188.19 | 168.80 → 169.53 |
 | 8 | 413.88 → 411.82 | 359.17 → 361.77 |
+
+### CPU-resident expert misses
+
+[Paired measurements](../evals/2026-12-26/mistral5-misses/results.txt) compare the `2f5f9cf4` CPU kernels with the revised decoders.
+The [fixture](../evals/2026-12-26/mistral5-misses/misses.cpp) alternates both kernels in one process. Pool comparisons reuse the same 11 workers and caller.
+The [build script](../evals/2026-12-26/mistral5-misses/run.py) reads all seven matrix pairs from `experts.layout`.
+One thread processes 144 experts per matrix pass. The table shows median microseconds across the sampled layers of each type.
+
+| Matrix | Target layers | One token | Two tokens | Eight tokens |
+|---|---:|---:|---:|---:|
+| IQ3_S W1 | 21 | 119.30 → 115.42 | 148.61 → 147.10 | 411.75 → 407.18 |
+| IQ2_XXS W1 | 1 | 158.91 → 108.61 | 171.98 → 138.08 | 367.12 → 387.79 |
+| IQ2_S W2 | 6 | 191.31 → 144.12 | 220.36 → 174.19 | 456.41 → 422.16 |
+| IQ3_S W2 | 4 | 112.38 → 108.83 | 141.65 → 139.43 | 377.33 → 376.23 |
+
+The token count is per expert, not the number of active sessions. Eight tokens sharing one IQ2_XXS expert increased W1 time by 5.63%.
+The pool test rotates 144 experts. In mixed batches, every fourth group receives two or three tokens. The other groups receive one.
+With 16 mixed groups, pool time fell 13.3–30.3% for pairs with IQ2_S W2. All four comparisons favored the candidate for each pair.
+The common IQ3_S and IQ3_XXS pair changed by less than 1% at 16 groups. IQ3_XXS on both matrices took 4.72% longer with mixed groups.
+Do not extrapolate these timings to a traffic mix without its expert counts.
+
+| 16 mixed groups, W1 / W2 | Median batch, µs | Median of pass p95, µs |
+|---|---:|---:|
+| IQ3_S / IQ3_XXS | 744.75 → 743.53 | 815.49 → 817.55 |
+| IQ3_S / IQ2_S | 962.58 → 834.52 | 1016.93 → 887.83 |
+| IQ3_XXS / IQ2_S | 934.23 → 790.65 | 982.13 → 882.29 |
+| IQ2_XXS / IQ2_S | 1021.42 → 711.95 | 1072.55 → 775.77 |
+
+[Decode workload](../evals/2026-12-26/mistral5-eight/workload.py): two starts per build in opposite orders, with a common profile per pair.
+The fixed runs use 6,000 expert slots and no drafts. Adaptive FP8 uses 7,000 slots, 16 swaps per round and solo drafts.
+All six pairs matched token IDs, solo expert hits, draft counts and concurrent token counts within each pair.
+Rates divide total output tokens by total decode seconds. Batch rates count only the interval with all streams active.
+
+| KV and placement | Short solo, tokens/s | Short four | Short eight | Prose eight | Cached 16K–17K eight |
+|---|---:|---:|---:|---:|---:|
+| FP8 fixed | 157.44 → 157.18 | 348.14 → 336.21 | 469.34 → 460.24 | 289.81 → 283.06 | 441.69 → 450.75 |
+| BF16 fixed | 150.58 → 152.05 | 329.17 → 328.63 | 485.84 → 487.99 | 277.44 → 284.79 | 417.48 → 427.64 |
+| FP8 adaptive | 259.86 → 267.11 | 350.77 → 353.82 | 524.88 → 527.48 | 334.44 → 334.04 | Not measured |
+
+Adaptive mixed throughput rose from 502.56 to 511.20 tokens/s with one 17,023-token prompt and seven short prompts.
+The adaptive mixed and short batches improved in both orders. Solo and prose changed direction.
+Fixed FP8 results also changed direction. The startup RAM probe ranged from 67.3 to 73.9 GB/s in those runs.
 
 ### Decode projections and routing
 
@@ -216,6 +260,99 @@ These tests do not establish adaptive throughput, full-context performance or re
 [Isolated GDP latency](../evals/2026-12-26/mistral5-workers/gdp.txt) fell 33.5% for one row and 39.6% for four independent rows.
 FP32 outputs, Q8_1 blocks, live state and snapshots matched byte for byte.
 
+### IQ3_S decode with eight slots
+
+[Matched samples](../evals/2026-12-26/mistral5-eight/results.txt) and [workload](../evals/2026-12-26/mistral5-eight/workload.py) compare the `3e800271` engine with batched FP8 scoring and cache reads.
+Each pair uses one RTX 4090, the same expert profile and a 65,536-token limit per slot.
+Rates pool two starts per build in opposite orders. Batch rates count only tokens between the last admission and first completion.
+
+| KV and placement | Short solo, tokens/s | Short four | Short eight | Prose eight | Cached 16K–17K eight |
+|---|---:|---:|---:|---:|---:|
+| FP8 fixed | 160.15 → 160.27 | 333.81 → 334.47 | 485.47 → 484.71 | 312.56 → 311.33 | 458.27 → 471.18 |
+| BF16 fixed | 152.05 → 141.98 | 325.47 → 336.09 | 483.16 → 472.52 | 309.74 → 303.55 | 420.49 → 421.60 |
+| FP8 adaptive | 262.04 → 267.96 | 360.62 → 362.41 | 535.83 → 538.61 | 355.47 → 348.87 | Not measured |
+
+**Fixed placement.** Both modes reproduced all token IDs, draft counts and solo expert hits at 6,000 expert slots.
+Use `--mtp-max-t 1 --suffix-draft 0` to hold the width even after other slots finish.
+Reject placement comparisons if scratch or indexer growth evicts experts. Disabling adaptive swaps alone does not prevent eviction.
+At 7,000 slots, the control changed its own output spacing across starts.
+Cached FP8 throughput rose 2.82% with both orders faster. Fixed BF16 short solo fell 6.62%, with opposite directions across starts.
+
+**Adaptive placement.** The adaptive comparison uses 7,000 expert slots, up to 16 swaps per round and solo drafts.
+Prose matched during the timed interval but diverged after seven slots finished. Throughput fell 1.86%.
+The mixed test adds a 17,023-token request with 16,384 reused tokens to seven decoders.
+Time to admit all eight fell from 1,296 to 1,223 ms and from 1,278 to 1,240 ms.
+The longest gap between token records fell from 148 to 111 ms and from 133 to 128 ms.
+Both pairs produced the requested integers. One pair differed in spacing and the number of interleaved decode windows.
+
+**Isolated costs.** The [GPU fixture](../evals/2026-12-26/mistral5-eight/kv.cpp) compares eight separate launches with one grid per operation.
+Each session keeps its own key array, causal length, ordered indices and destination. Multirow verification retains per-session grouping.
+Scores and gathered rows matched byte for byte. These are kernel times, not full-context request rates.
+
+| Operation | Input | Before, µs | After, µs |
+|---|---|---:|---:|
+| FP8 scoring | 16,384 positions | 45.17 | 28.67 |
+| FP8 scoring | 128,000 positions | 242.81 | 208.43 |
+| FP8 scoring | 500,000 positions | 853.57 | 802.64 |
+| Gather | 25% host reads | 115.61 | 90.03 |
+| Gather | All host reads | 373.52 | 349.40 |
+| Prompt staging | 4,096 recent rows, all ring hits | 81.95 | 2.70 |
+
+FP8 prompt staging reads tagged recent rows from VRAM after the store event. Misses use the mapped host copy.
+The [host fixture](../evals/2026-12-26/mistral5-eight/host.cpp) measures priority selection and W1 tile sizes with one or two tokens per group.
+Selecting 16 promotions from 512 candidates fell from 8.32 to 2.55 µs. With 32 candidates it rose from 0.20 to 0.37 µs.
+Larger W1 tiles reduced pool time by 0.77–2.08% at 16, 24 and 32 groups. Smaller batches retained the original host tiles.
+
+### IQ3_S cache quality through 500K tokens
+
+[Paired results and run logs](../evals/2026-12-26/mistral5-kv-quality/results.txt) compare FP8 with BF16 KV on the same NemoChonk IQ3_S pack.
+Both modes use one greedy decode row, no drafts, a BF16 trunk and the same 5,400 fixed expert slots.
+FP8 changes K/V storage, the indexer and attention arithmetic. This comparison measures the complete mode, not rounding alone.
+
+| Prefix tokens | Correct BF16 | Correct FP8 | Perplexity BF16 → FP8 | Change | Mean KL, nats | Top-1 agreement | Selection overlap |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 32,000 | 27/36 | 26/36 | 7.6762 → 7.7072 | +0.405% | 0.003020 | 97.72% | 94.27% |
+| 128,000 | 26/36 | 26/36 | 8.4167 → 8.3984 | −0.217% | 0.003222 | 97.41% | 92.41% |
+| 300,000 | 21/36 | 23/36 | 5.7982 → 5.8137 | +0.268% | 0.003550 | 97.56% | 91.92% |
+| 500,000 | 22/36 | 22/36 | 3.0496 → 3.0556 | +0.197% | 0.003164 | 98.19% | 91.46% |
+
+**Exact answers.** Each depth tests 12 single lookups. Ordered triples, two-hop lookup, code navigation and instruction retention have six cases each.
+All 288 [answers](../evals/2026-12-26/mistral5-kv-quality/answers.jsonl) stopped naturally. Scoring ignores outer whitespace and spaces around commas.
+Across 300K and 500K, FP8 solved all 43 cases that BF16 solved. FP8 also solved one single lookup and one code question.
+Both missed 27 cases, including all 12 two-hop lookups. Both followed all 12 ticket instructions.
+These 72 cases use 64 distinct questions on one archive. They do not establish FP8 superiority or general equivalence.
+
+**Assistant continuations.** Each depth uses 13 documentation excerpts and 12 source excerpts. Each has 64 seed tokens and 128 fixed targets.
+[Per-token metrics](../evals/2026-12-26/mistral5-kv-quality/metrics.csv) cover all 262,144 logits and the 2,048 selected positions in each of eight sparse layers.
+The numerical columns exclude first-answer rows. KL runs from BF16 to FP8. Overlap counts common positions regardless of rank.
+Different depths use different excerpts. Compare perplexities within a row, not across depths.
+At 300K and 500K, FP8 raised perplexity by 0.232% across 6,400 targets. Lower perplexity is better.
+The 95% paired bootstrap interval was −0.013% to +0.482%. It resamples the 50 excerpts, not independent archives.
+
+**Reproduction.** Use `evals/2026-12-26/mistral5-kv-quality/` and the matching Ninja build from `3e800271`.
+Use the [expert profile](../evals/2026-12-26/mistral5-dispatch/results.txt) identified by SHA-256, not a newly trained profile.
+
+```text
+GPU RTX 4090, 450 W. CPU 2-7,10-15. 11 workers. Resident experts in pinned RAM.
+libmodel_mistral5.a SHA-256 f8a2b3ae81d412a9c0542971ef6ccf7282ba0e64d823560978b5ef06946a9ec1
+Driver SHA-256 85c7323bf7c1d4637ea409e8609d213b71b7fe0838e98029cf4c0210309ba84c
+python3 fixture.py RAW/input
+python3 build.py /absolute/path/libmodel_mistral5.a /absolute/path/quality
+quality PACK PROFILE RAW/input RAW/KV KV INDEX POSITION CASE 215
+python3 score.py RAW RESULTS
+```
+
+Run the driver under an exclusive calibration lease for each `KV` value: `bf16` and `fp8`.
+Start with an empty directory per mode and `0 0 0`. Save stdout as consecutive `00.out`, `01.out` and `02.out` files.
+Resume from the three integers after `pause`. Both modes used checkpoints at 259,072 and 447,456 tokens.
+Each mode used 32 prefill blocks of at most 16,384 tokens and 5,120 resident KV cells per sparse layer.
+The test limit was 501,024 tokens to leave room after the 500,000-token prefix.
+Check the logits and selected positions after each checkpoint restore and when repeating the first question. Require byte equality.
+
+Close the user turn before scoring assistant text. For example, BF16 perplexity at 300K was 173.4102 inside the instruction versus 5.7982 for replies.
+The control used identical excerpts without the eight tokens that request continuation and open the assistant turn.
+The 288 greedy answers, their first logits and selected positions matched the control byte for byte.
+
 ### Expert dispatch
 
 [Planner and pool samples](../evals/2026-12-26/mistral5-dispatch/isolated.txt) and [runner](../evals/2026-12-26/mistral5-dispatch/run.py): medians in microseconds versus `9ee7e057`.
@@ -252,8 +389,11 @@ coldest resident slots when the candidate has usage at least 1.5 and beats the v
 `adapt-every` decode window (1 in server mode, 4 outside `--serve`) with `adapt-decay` (0.85 server
 default, 0.7 otherwise). Slot ownership can move between layers or be replaced inside one layer.
 
-A min-heap selects victims by usage, then age stamp and slot ID. The host counts available slots for
-all 28 target layers in one pass after swap preparation. Owned empty slots count toward capacity.
+A max-heap selects candidates by descending usage, then ascending layer and expert ID.
+A min-heap selects victims by usage, then age stamp and slot ID.
+An incompatible slot removes only the victim. A missing source removes only the candidate.
+The host counts available slots for all 28 target layers in one pass after swap preparation.
+Owned empty slots count toward capacity.
 Pending slots do not. Device-planned windows skip this scan. The loader checks native kernel support once.
 Host planning excludes pending replacements directly from the refill and swap lists.
 
@@ -634,10 +774,12 @@ misses fell back to the mapped file. In a fresh four-slot 80-token test that BF1
 (12.65 GiB expert RAM). With FP8 KV the four tails pinned 4.10 GiB each, 16.40 GiB total, `resident-experts` kept the full
 33.87 GiB expert copy, and the same test measured 109.5 to 115.7 aggregate tok/s. That deployment used `kv fp8`,
 `--trunk bf16x` and 1,000,000 cells per slot. Near-lossless BF16X measured KLD mean 0.00115, top-1 agreement
-99.80% across four natural wikitext test chunks (1,020 scored rows) against lossless BF16X under the same compressed kernels and fixed placement. FP8 KV quality: the earlier 20-chunk gate measured KLD mean 0.00140 (SE 0.00022), top-1 agreement
-98.65% and PPL 6.9281 against the 6.9246 BF16 control; a 16-token prompt diagnostic measured first-row KL 0.00205 with the
-same top-1, and a 64-token greedy continuation shared its first 18 tokens before diverging. BF16 KV remains the lossless
-choice when 262,144 cells per slot are enough.
+99.80% across four natural wikitext test chunks (1,020 scored rows) against lossless BF16X under the same compressed kernels and fixed placement.
+
+The 20-chunk FP8 KV test used MXFP4 experts, not IQ3_S. It measured mean KLD 0.00140 (SE 0.00022) and 98.65% top-1 agreement.
+PPL was 6.9281 against the 6.9246 BF16 control. A 16-token prompt measured first-row KL 0.00205 with the same top prediction.
+The 64-token greedy continuations matched for 18 tokens before diverging.
+BF16 KV remains the lossless choice when 262,144 cells per slot are enough.
 
 `--resident-experts` was set in that deployment. It copies every expert the VRAM cache does not hold into page-locked RAM;
 experts already in the VRAM cache stay in VRAM. `resident-cpu-experts` is the pageable variant and can swap under memory pressure.
@@ -1085,7 +1227,9 @@ These changes remove redundant work; no new end-to-end wall-time claim is record
 On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 sizes its CPU pool with the shared `auto_pool_workers`
 layout. Native IQ decode and verification can process GPU cache misses from resident RAM for `T <= 8`.
 The pool runs W1, clamped ReLU² and W2 with Q8_K activations. W1 tasks cover 256 rows by default.
-Device plans with at least eight CPU groups use 512-row W1 tasks.
+Device plans use 512-row W1 tasks from eight CPU groups. Native host decode plans use them from 16 groups.
+Native decode uses 64-row W2 tasks. Host plans copy native target activations with router IDs before attention.
+All eligible decode misses fit the CPU budget, even with 80 distinct experts. Only prompt blocks need budget ranking.
 The GPU uses Q8_1, so activation rounding differs by roughly `1e-3` relative.
 `--no-pool` disables both native and MXFP4 host experts.
 The embedded MXFP4 MTP layer also uses the pool for its decode misses. Grouped-MoE MXFP4 experts

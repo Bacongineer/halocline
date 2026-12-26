@@ -1,0 +1,272 @@
+Mistral 5 IQ3_S NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo source 3e80027197f9a1faf6a5aebf0c7915a5172b7e9b
+Prefix SHA-256 bf1cf6ac1798fc99a68f8257322e1e902d772e32671e6e939f93364ca7882e26
+One reused technical archive. Fixed placement, no MTP, one decode row. BF16 is the reference.
+Each assistant continuation uses 64 seed tokens and 128 teacher-forced targets. KL in nats: BF16 || FP8.
+Percentile intervals resample paired excerpts, not tokens or independent long prefixes.
+Selection overlap is the fraction of 2048 positions also selected by the other arm, averaged over eight layers.
+Exact answers ignore outer whitespace and whitespace around commas. Length finishes count as failures.
+The numbers check requires exactly the expected sequence of six-digit numbers, regardless of surrounding text.
+
+Prefix 32000
+Task n BF16 FP8 both BF16-only FP8-only neither
+single 12 12 12 12 0 0 0
+multi 6 6 5 5 1 0 0
+hop 6 1 1 1 0 0 5
+code 6 2 2 2 0 0 4
+rule 6 6 6 6 0 0 0
+all 36 27 26 26 1 0 9
+bf16 length finishes 0, numbers 27/36
+fp8 length finishes 0, numbers 26/36
+First answer row: KL 0.067114, top-1 88.89%, overlap 93.30%
+docs 1664 rows PPL 21.7551 -> 21.8736 (+0.545%) 95% [-0.088%, +1.209%] KL mean 0.004060 p99 0.018375 top-1 96.45% overlap 94.56%
+source 1536 rows PPL 2.4833 -> 2.4896 (+0.253%) 95% [-0.161%, +0.683%] KL mean 0.001893 p99 0.019996 top-1 99.09% overlap 93.97%
+combined 3200 rows PPL 7.6762 -> 7.7072 (+0.405%) 95% [+0.014%, +0.803%] KL mean 0.003020 p99 0.018695 top-1 97.72% overlap 94.27%
+Overlap by sparse layer: 96.92% 96.96% 97.13% 95.59% 93.63% 92.43% 91.70% 89.83%
+
+Prefix 128000
+Task n BF16 FP8 both BF16-only FP8-only neither
+single 12 12 12 12 0 0 0
+multi 6 6 6 6 0 0 0
+hop 6 0 0 0 0 0 6
+code 6 2 2 2 0 0 4
+rule 6 6 6 6 0 0 0
+all 36 26 26 26 0 0 10
+bf16 length finishes 0, numbers 26/36
+fp8 length finishes 0, numbers 26/36
+First answer row: KL 0.052235, top-1 100.00%, overlap 90.33%
+docs 1664 rows PPL 23.1686 -> 23.0594 (-0.471%) 95% [-0.871%, -0.047%] KL mean 0.004192 p99 0.022366 top-1 96.63% overlap 92.06%
+source 1536 rows PPL 2.8102 -> 2.8118 (+0.058%) 95% [-0.324%, +0.364%] KL mean 0.002171 p99 0.021771 top-1 98.24% overlap 92.79%
+combined 3200 rows PPL 8.4167 -> 8.3984 (-0.217%) 95% [-0.517%, +0.070%] KL mean 0.003222 p99 0.021886 top-1 97.41% overlap 92.41%
+Overlap by sparse layer: 95.92% 96.26% 96.43% 94.48% 91.70% 89.45% 88.78% 86.25%
+
+Prefix 300000
+Task n BF16 FP8 both BF16-only FP8-only neither
+single 12 10 11 10 0 1 1
+multi 6 3 3 3 0 0 3
+hop 6 0 0 0 0 0 6
+code 6 2 3 2 0 1 3
+rule 6 6 6 6 0 0 0
+all 36 21 23 21 0 2 13
+bf16 length finishes 0, numbers 21/36
+fp8 length finishes 0, numbers 24/36
+First answer row: KL 0.071799, top-1 86.11%, overlap 88.93%
+docs 1664 rows PPL 12.0261 -> 12.0935 (+0.560%) 95% [+0.015%, +1.153%] KL mean 0.004839 p99 0.029049 top-1 96.51% overlap 91.83%
+source 1536 rows PPL 2.6306 -> 2.6293 (-0.048%) 95% [-0.296%, +0.286%] KL mean 0.002155 p99 0.024575 top-1 98.70% overlap 92.03%
+combined 3200 rows PPL 5.7982 -> 5.8137 (+0.268%) 95% [-0.061%, +0.638%] KL mean 0.003550 p99 0.027145 top-1 97.56% overlap 91.92%
+Overlap by sparse layer: 94.87% 95.72% 95.68% 94.06% 91.41% 89.27% 88.41% 85.96%
+
+Prefix 500000
+Task n BF16 FP8 both BF16-only FP8-only neither
+single 12 11 11 11 0 0 1
+multi 6 3 3 3 0 0 3
+hop 6 0 0 0 0 0 6
+code 6 2 2 2 0 0 4
+rule 6 6 6 6 0 0 0
+all 36 22 22 22 0 0 14
+bf16 length finishes 0, numbers 22/36
+fp8 length finishes 0, numbers 22/36
+First answer row: KL 0.046643, top-1 94.44%, overlap 89.92%
+docs 1664 rows PPL 3.5545 -> 3.5607 (+0.175%) 95% [-0.321%, +0.653%] KL mean 0.003999 p99 0.021903 top-1 97.72% overlap 91.85%
+source 1536 rows PPL 2.5832 -> 2.5889 (+0.220%) 95% [-0.276%, +0.717%] KL mean 0.002259 p99 0.021113 top-1 98.70% overlap 91.03%
+combined 3200 rows PPL 3.0496 -> 3.0556 (+0.197%) 95% [-0.154%, +0.548%] KL mean 0.003164 p99 0.021538 top-1 98.19% overlap 91.46%
+Overlap by sparse layer: 94.09% 95.23% 95.43% 93.71% 90.61% 88.80% 88.11% 85.68%
+
+Prefix 300000+500000
+Task n BF16 FP8 both BF16-only FP8-only neither
+single 24 21 22 21 0 1 2
+multi 12 6 6 6 0 0 6
+hop 12 0 0 0 0 0 12
+code 12 4 5 4 0 1 7
+rule 12 12 12 12 0 0 0
+all 72 43 45 43 0 2 27
+bf16 length finishes 0, numbers 43/72
+fp8 length finishes 0, numbers 46/72
+First answer row: KL 0.059221, top-1 90.28%, overlap 89.43%
+docs 3328 rows PPL 6.5381 -> 6.5621 (+0.367%) 95% [-0.012%, +0.756%] KL mean 0.004419 p99 0.027330 top-1 97.12% overlap 91.84%
+source 3072 rows PPL 2.6068 -> 2.6090 (+0.086%) 95% [-0.195%, +0.380%] KL mean 0.002207 p99 0.022192 top-1 98.70% overlap 91.53%
+combined 6400 rows PPL 4.2050 -> 4.2148 (+0.232%) 95% [-0.013%, +0.482%] KL mean 0.003357 p99 0.025283 top-1 97.88% overlap 91.69%
+Overlap by sparse layer: 94.48% 95.48% 95.56% 93.89% 91.01% 89.04% 88.26% 85.82%
+
+bf16 SHA-256 of cases 0..60 in depth and case order: 1dbaac9703caceeeafea1282151d1c42dbd8554546b3c3a7907fe2e02806cdc4
+ready bf16 0 0 0 21.1064
+prefix 16384 16384 23.8736
+prefix 32000 15616 26.5971
+probe 32000 0 26.8596
+probe 32000 6 28.1939
+probe 32000 12 29.6906
+probe 32000 18 31.8943
+probe 32000 24 33.4626
+probe 32000 30 35.2078
+probe 32000 36 37.7938
+probe 32000 42 47.8862
+probe 32000 48 57.9148
+probe 32000 54 68.1443
+probe 32000 60 78.4814
+probe 32000 61 78.706
+depth 32000 78.706
+prefix 48384 16384 81.8802
+prefix 64768 16384 85.3865
+prefix 81152 16384 89.2927
+prefix 97536 16384 93.5898
+prefix 113920 16384 98.3251
+prefix 128000 14080 102.682
+probe 128000 0 102.93
+probe 128000 6 104.346
+probe 128000 12 105.932
+probe 128000 18 108.244
+probe 128000 24 109.903
+probe 128000 30 111.425
+probe 128000 36 114.175
+probe 128000 42 124.726
+probe 128000 48 135.432
+probe 128000 54 146.045
+probe 128000 60 156.583
+probe 128000 61 156.816
+depth 128000 156.816
+prefix 144384 16384 162.114
+prefix 160768 16384 167.894
+prefix 177152 16384 174.073
+prefix 193536 16384 180.705
+prefix 209920 16384 187.73
+prefix 226304 16384 195.243
+prefix 242688 16384 203.184
+prefix 259072 16384 211.58
+pause 2 259072 0 213.161
+ready bf16 2 259072 0 22.888
+prefix 275456 16384 31.8472
+prefix 291840 16384 41.1091
+prefix 300000 8160 46.3736
+probe 300000 0 46.6344
+probe 300000 6 48.0533
+probe 300000 12 49.6403
+probe 300000 18 52.0403
+probe 300000 24 53.7214
+probe 300000 30 55.2516
+probe 300000 36 58.0713
+probe 300000 42 68.6681
+probe 300000 48 79.323
+probe 300000 54 89.9532
+probe 300000 60 100.485
+probe 300000 61 100.721
+depth 300000 100.721
+prefix 316384 16384 110.621
+prefix 332768 16384 121.49
+prefix 349152 16384 132.41
+prefix 365536 16384 143.822
+prefix 381920 16384 155.768
+prefix 398304 16384 168.022
+prefix 414688 16384 180.865
+prefix 431072 16384 194.242
+prefix 447456 16384 208.223
+pause 3 447456 0 211.071
+ready bf16 3 447456 0 25.3989
+prefix 463840 16384 39.854
+prefix 480224 16384 53.9347
+prefix 496608 16384 68.4235
+prefix 500000 3392 72.0637
+probe 500000 0 72.3378
+probe 500000 6 73.859
+probe 500000 12 75.5742
+probe 500000 18 78.1054
+probe 500000 24 79.9116
+probe 500000 30 81.5645
+probe 500000 36 84.4653
+probe 500000 42 95.7602
+probe 500000 48 107.077
+probe 500000 54 118.415
+probe 500000 60 129.836
+probe 500000 61 130.09
+depth 500000 130.09
+complete 4 500000 0 130.09
+
+fp8 SHA-256 of cases 0..60 in depth and case order: 1cb8dd63c32be4829e8f1ed73768ecfd690a3ced87474b3157ca88196da79abe
+ready fp8 0 0 0 20.2124
+prefix 16384 16384 22.7975
+prefix 32000 15616 24.9785
+probe 32000 0 25.2204
+probe 32000 6 26.478
+probe 32000 12 27.8751
+probe 32000 18 29.9374
+probe 32000 24 31.3933
+probe 32000 30 32.7363
+probe 32000 36 35.1256
+probe 32000 42 44.5448
+probe 32000 48 53.8
+probe 32000 54 63.3013
+probe 32000 60 72.8114
+probe 32000 61 73.0182
+depth 32000 73.0183
+prefix 48384 16384 75.3165
+prefix 64768 16384 77.7251
+prefix 81152 16384 80.2161
+prefix 97536 16384 82.7011
+prefix 113920 16384 85.2676
+prefix 128000 14080 87.5653
+probe 128000 0 87.7973
+probe 128000 6 89.0924
+probe 128000 12 90.5401
+probe 128000 18 92.6324
+probe 128000 24 94.1363
+probe 128000 30 95.515
+probe 128000 36 98.0123
+probe 128000 42 107.594
+probe 128000 48 117.401
+probe 128000 54 127.067
+probe 128000 60 136.705
+probe 128000 61 136.918
+depth 128000 136.918
+prefix 144384 16384 139.496
+prefix 160768 16384 142.183
+prefix 177152 16384 144.927
+prefix 193536 16384 147.748
+prefix 209920 16384 150.635
+prefix 226304 16384 153.538
+prefix 242688 16384 156.496
+prefix 259072 16384 159.425
+pause 2 259072 0 160.14
+ready fp8 2 259072 0 21.968
+prefix 275456 16384 25.2785
+prefix 291840 16384 28.2917
+prefix 300000 8160 30.1938
+probe 300000 0 30.5075
+probe 300000 6 31.7789
+probe 300000 12 33.1942
+probe 300000 18 35.3074
+probe 300000 24 37.0015
+probe 300000 30 38.3579
+probe 300000 36 40.8361
+probe 300000 42 50.2648
+probe 300000 48 59.7446
+probe 300000 54 69.2159
+probe 300000 60 78.5933
+probe 300000 61 78.8027
+depth 300000 78.8027
+prefix 316384 16384 81.8237
+prefix 332768 16384 84.9733
+prefix 349152 16384 88.1976
+prefix 365536 16384 91.4702
+prefix 381920 16384 94.8016
+prefix 398304 16384 98.1801
+prefix 414688 16384 101.661
+prefix 431072 16384 105.192
+prefix 447456 16384 108.796
+pause 3 447456 0 110.036
+ready fp8 3 447456 0 23.4759
+prefix 463840 16384 27.2472
+prefix 480224 16384 30.8183
+prefix 496608 16384 34.4674
+prefix 500000 3392 35.7569
+probe 500000 0 35.9993
+probe 500000 6 37.325
+probe 500000 12 38.8099
+probe 500000 18 41.0116
+probe 500000 24 42.5749
+probe 500000 30 43.9929
+probe 500000 36 46.5215
+probe 500000 42 56.4837
+probe 500000 48 66.3351
+probe 500000 54 76.2567
+probe 500000 60 86.1932
+probe 500000 61 86.4136
+depth 500000 86.4137
+complete 4 500000 0 86.4137

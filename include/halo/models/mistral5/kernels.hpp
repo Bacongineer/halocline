@@ -182,6 +182,14 @@ struct TopkBatch {
         int length;
     } row[8];
 };
+struct Fp8ScoreBatch {
+    struct Row {
+        const uint8_t* cache;
+        int length;
+    } row[8];
+};
+void indexer_scores_fp8_sessions(const uint8_t* q, const float* weights, const Fp8ScoreBatch& batch, int rows,
+                                 float* scores, int64_t pitch, void* stream);
 // A zero length denotes a bypassed row. The workspace is only needed for long rows.
 void indexer_topk_sessions(const TopkBatch& batch, int rows, int k, int32_t* out_idx, void* workspace, void* stream);
 /// Map n selected local indices into a ring: idx[i] = (idx[i] + add) % mod.
@@ -377,7 +385,20 @@ void gather_kv_rows_fp8_split(const uint8_t* dev_rows, const uint8_t* host_rows,
                               int n, uint8_t* scratch, void* stream);
 void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix, const int32_t* ids,
                                     int nk_base, int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
+struct Fp8GatherBatch {
+    struct Row {
+        const uint8_t* dev;
+        const uint8_t* host;
+        const int32_t* tags;
+        const int32_t* ids;
+        uint8_t* dst;
+        int count;
+    } row[8];
+};
+void gather_kv_fp8_sessions(const Fp8GatherBatch& batch, int rows, int prefix, int ring_cells, void* stream);
 // Beyond the prefix, read VRAM only when the direct-mapped slot holds the requested logical cell.
+void stage_kv_fp8_recent(const uint8_t* dev, const uint8_t* host, int prefix, int ring_cells, const int32_t* tags,
+                         int first, int end, uint8_t* stage, void* stream);
 void stage_kv_bf16_recent(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
                           const uint16_t* host_v, int prefix, int ring_cells, const int32_t* ring_tags,
                           int first, int end, uint16_t* k_stage, uint16_t* v_stage, void* stream);

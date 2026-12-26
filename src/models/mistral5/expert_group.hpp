@@ -36,6 +36,18 @@ inline TargetCapacity target_capacity(const std::vector<int32_t>& layers, const 
     return counts;
 }
 
+struct AdaptCandidate {
+    float usage;
+    int32_t layer;
+    int32_t expert;
+
+    bool operator<(const AdaptCandidate& other) const {
+        if (usage != other.usage) return usage < other.usage;
+        if (layer != other.layer) return layer > other.layer;
+        return expert > other.expert;
+    }
+};
+
 struct AdaptVictim {
     float usage;
     uint64_t stamp;
