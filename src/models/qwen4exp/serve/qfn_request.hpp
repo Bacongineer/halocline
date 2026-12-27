@@ -10,6 +10,7 @@ namespace halo::models::qwen4exp::serve {
 class QfnRequest final : public Request {
 public:
     explicit QfnRequest(QfnRuntime& runtime) : Request(runtime), runtime_(runtime) {}
+    bool read_prompts(std::span<const Runtime::PromptSlice> parts);
 
     static constexpr bool kSpeculates = true;
     // ---- the window loop's calls; defined in the one file that instantiates it
@@ -170,6 +171,7 @@ private:
     float default_relax() const override;
     Flow prepare_image() override;
     bool prompt_begin() override;
+    bool inline_read() const override { return n - 1 - read_from <= runtime_.o.short_read; }
     Flow set_sampling() override;
     void limit_parts() override;
     Flow read_to(int64_t to) override;

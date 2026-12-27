@@ -19,6 +19,27 @@ void check(bool ok, const char* what) {
 
 struct Cpu final : Runtime {
     using Runtime::Runtime;
+    int prompt_batch_rows() const override { return 6; }
+    std::vector<Ids> consumed{2};
+    int passes = 0;
+    bool read_prompts(std::span<const PromptSlice> parts) override {
+        ++passes;
+        int rows = 0;
+        for (const auto& part : parts) {
+            const auto& slot = bs[(size_t) part.slot];
+            auto& dst = consumed[(size_t) part.slot];
+            check((int64_t) dst.size() == slot.read_at && part.rows > 0, "advance each slot exactly once");
+            const auto from = slot.ids.begin() + slot.read_at;
+            dst.insert(dst.end(), from, from + part.rows);
+            rows += part.rows;
+        }
+        check(rows <= prompt_batch_rows(), "bound the combined prompt rows");
+        return true;
+    }
+    bool save_prompt(int slot, ConvCheckpoint& ck) override {
+        check(ck.ids == consumed[(size_t) slot], "checkpoint contains only the consumed prefix");
+        return true;
+    }
     bool slot0_solo() const override { return true; }
     int64_t slot_context(int) const override { return o.max_context; }
     bool park_current(size_t, int64_t) override { return true; }
@@ -86,6 +107,17 @@ struct BoundaryRead final : Request {
     bool release_room() override { return true; }
     bool checkpoint_mount(const ConvCheckpoint&) override { return true; }
     bool turn_checkpoint_at_last_token() const override { return last_token; }
+    void enqueue(int b, const Ids& text) {
+        runtime_.admit_slot = slot_b = b;
+        runtime_.admit_max_new = 1;
+        in_slot = b != 0;
+        n = (int64_t) text.size();
+        ids.assign(text.begin(), text.end());
+        ids32 = text;
+        r0 = Clock::now();
+        const Flow result = read_prompt();
+        check(result == Flow::next && stops.empty(), "admission must not read the prompt inline");
+    }
     Flow boundaries() {
         stops.clear();
         ids = {0, 0, 9, 2, 5, 9, 3, 5};
@@ -139,6 +171,32 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        BoundaryRead(r).enqueue(0, prompt);
+        BoundaryRead(r).enqueue(1, longer);
+        check(r.bs[0].active && r.bs[1].active, "two live slots before the first forward pass");
+        check(r.bs[0].p == 7 && r.bs[1].p == 5 && r.bs[1].x == 4, "reserve the final token for decode");
+        r.bs[0].read_root = 2;
+        check(r.prompt_step() && r.passes == 1 && r.bs[0].read_at == 2 && r.bs[1].read_at == 4,
+              "share one pass and redistribute rows at the root checkpoint");
+        check(r.prompt_step() && r.passes == 2 && r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
+        check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) &&
+              r.consumed[1] == Ids(longer.begin(), longer.end() - 1), "preserve both prompts in order");
+        r.bs[0].read_at = 0;
+        r.bs[0].stop = true;
+        check(r.prompt_step() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2,
+              "cancel only the reading slot without publishing unprocessed tokens");
+    }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
     replay(2, longer, 6, "the longest prefix wins when both fit");

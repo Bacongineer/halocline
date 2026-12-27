@@ -145,6 +145,11 @@ public:
     virtual ~ModelSession() = default;
     virtual Result decode_window(const DecodeRequest& r) = 0;
     virtual Result prefill_chunk(const PrefillRequest& r) = 0;
+    /// Aggregate row budget for distinct sessions, or zero for inline reads.
+    virtual int prefill_batch_rows() const { return 0; }
+    virtual Result prefill_batch(ModelSession* const*, const PrefillRequest*, int) {
+        return {Status::NotImplemented, "this model does not batch prompt reads"};
+    }
     /// The rows a decode_batch call holds in all; 0: this model's sessions do not batch their windows.
     virtual int batch_rows() const { return 0; }
     /// The windows reqs[0..n) of the distinct sessions[0..n) (sessions of one model, this one among them) as one batch, the

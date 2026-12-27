@@ -147,6 +147,10 @@ public:
     void print_info() override;
     void at_exit() override;
     bool next_batch_window() override;
+    int prompt_batch_rows() const override;
+    bool read_prompts(std::span<const PromptSlice> parts) override;
+    bool save_prompt(int b, ConvCheckpoint& ck) override;
+    int64_t prompt_stride() const override { return o.prompt_cache_every; }
     void script_command(const std::string& line) override;
     void probe_command(const std::string& line, std::string& e) override;
     void sleep_command(bool down, std::string& e) override;

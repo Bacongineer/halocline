@@ -15,9 +15,14 @@ each slot holds `max-context / N` tokens (`--parallel 4 --max-context 262144` gi
 under 256). A request longer than its slot is refused with a 400 that names the length. `--slot-full-context` gives every
 slot the whole `--max-context`, at N times the KV cache.
 
-A prompt is read on its own thread beside the decoding slots. A waiting request whose prompt is under half the running
-read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
-reserved slot.
+Check `engine.batch_prefill` in `/metrics`. A value of `1` permits concurrent text prompts to share a forward pass.
+Each slot keeps its own positions, recurrent state, attention cache and draft history.
+Check `prefill_done` in `/slots` for prompt progress and `generated` for decode progress.
+The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
+
+Each prompt receives part of the row budget. This can delay the first reply in a burst.
+The engine runs decode windows between prompt batches. Prompt boundaries can change rounding and the choice between nearly equal tokens.
+Media and scoring requests keep their inline paths. Sparse short reads and control-vector runs also stay inline.
 
 ### Session affinity
 

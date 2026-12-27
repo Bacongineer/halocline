@@ -68,6 +68,9 @@ Flow Request::read_prompt() {
         // at a picture's edge
         if (end > std::max(resume, root_at) && end < last) media_at = end;
     }
+    if (runtime_.admit_slot >= 0 && runtime_.o.batch > 1 && runtime_.slot0_solo() &&
+        !geni && !req_score && !ppl && !resumed_chunk && n - 1 > read_from && !inline_read() &&
+        runtime_.prompt_batch_rows() >= runtime_.o.batch && !runtime_.halted()) return queue_prompt();
     limit_parts();
     at = read_from;
     // the last window of the last windowed part carries the last prompt token too: the first generated

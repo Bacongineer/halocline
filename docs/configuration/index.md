@@ -192,7 +192,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `parallel` | entry | 1..8 | 1 | Serve N requests at once. Sets the engine's `batch`. Each slot holds `max-context / N`; with `kv-resident`, each slot keeps only those cells in VRAM. |
+| `parallel` | entry | 1..8 | 1 | Serve up to N requests in prompt and decode batches. Sharing prompt rows can delay the first reply. Each slot holds `max-context / N` unless `slot-full-context` is on. With `kv-resident`, each slot keeps only the specified cells in VRAM. |
 | `slot-full-context` | entry | switch | off | Give every slot the whole `max-context`, at N times the KV. |
 
 ## Conversation cache

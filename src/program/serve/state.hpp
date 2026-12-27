@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <random>
 #include <sstream>
 #include <string>
@@ -225,6 +226,8 @@ public:
     // ---- --batch: the slots of the batch windows
     struct BSlot {
         bool active = false, stop = false;
+        int64_t read_at = -1, read_root = -1, read_turn = -1, read_check = 0;
+        bool decoding() const { return active && read_at < 0; }
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
         int64_t p = 0;                 ///< its position
         int64_t produced = 0, max_new = 0;
@@ -274,6 +277,14 @@ public:
         int64_t drafts_accepted = 0, drafts_offered = 0;   ///< the request's draft tokens, for BDONE
     };
     std::vector<BSlot> bs{};
+    struct PromptSlice { int slot, rows; };
+    virtual int prompt_batch_rows() const = 0;
+    virtual bool read_prompts(std::span<const PromptSlice> parts) = 0;
+    virtual bool save_prompt(int slot, ConvCheckpoint& checkpoint) = 0;
+    virtual int64_t prompt_stride() const { return 0; }
+    bool prompt_step();
+    Clock::time_point read_after{};
+    std::vector<PromptSlice> reads;
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both

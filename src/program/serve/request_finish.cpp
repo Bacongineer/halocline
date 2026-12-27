@@ -18,6 +18,50 @@ void Request::report_expert_counts(const DoneCounts& dc) const {
                       100.0 * (double) dc.hits / (double) dc.lookups, (long long) dc.hits, (long long) dc.lookups, off);
 }
 
+void Request::start_slot(BSlot& sl) {
+    slot_set_sampling(runtime_.admit_slot);
+    sl = BSlot{};
+    sl.active = true;
+    sl.pen_n = req_sp.penalty_last_n;
+    sl.max_new = runtime_.admit_max_new;
+    slot_init(sl);
+    sl.x = x;
+    sl.p = p;
+    sl.produced = produced_n;
+    sl.t0 = Clock::now();
+    sl.cvec = runtime_.cvec_cached;
+    sl.lp_top = req_logprobs;
+    sl.guard = std::move(gguard);
+}
+
+Flow Request::queue_prompt() {
+    const int b = runtime_.admit_slot;
+    BSlot& sl = runtime_.bs[(size_t) b];
+    if (in_slot) slot_state_back(b);
+    runtime_.live.resize((size_t) read_from);
+    if (!slot_draft_keep(b)) {
+        std::printf("ERR %s\n", runtime_.err.c_str());
+        return Flow::error;
+    }
+    p = n - 1;
+    x = ids32.back();
+    ids32.pop_back();
+    runtime_.live = std::move(ids32);
+    runtime_.live_ok = false;
+    start_slot(sl);
+    sl.ids = std::move(runtime_.live);
+    sl.checks = std::move(runtime_.checks);
+    sl.read_at = read_from;
+    sl.read_root = root_at;
+    sl.read_turn = turn_at;
+    sl.read_check = runtime_.o.prompt_cache > 0 && runtime_.prompt_stride() > 0 ? read_from + runtime_.prompt_stride() : 0;
+    if (!leave_view()) return Flow::error;
+    runtime_.admit_slot = -1;
+    std::printf("BADM %d 2 %lld %lld\n", b, (long long) n, (long long) resume);
+    std::fflush(stdout);
+    return Flow::next;
+}
+
 Flow Request::complete() {
     decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
     if (const Flow flow = complete_begin(); flow != Flow::proceed) return flow;
@@ -119,22 +163,10 @@ Flow Request::complete() {
         }
         if (cont) {
             if (runtime_.slot0_solo() && runtime_.admit_slot == 0) runtime_.live_ok = false;   // the batch windows move the state on
-            slot_set_sampling(runtime_.admit_slot);   // the request's own sampling, row by row
             BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
-            sl = BSlot{};
-            sl.active = true;
-            sl.pen_n = req_sp.penalty_last_n;
-            slot_init(sl);
-            sl.x = x;
-            sl.p = p;
-            sl.produced = in_slot ? 0 : 1;
-            sl.max_new = runtime_.admit_max_new;
-            sl.t0 = Clock::now();
+            start_slot(sl);
             sl.ids = runtime_.live;
-            sl.cvec = runtime_.cvec_cached;
             sl.imgs = runtime_.live_imgs;
-            sl.lp_top = req_logprobs;
-                            sl.guard = std::move(gguard);   // the request's grammar, already past the tokens the request decoded here
             // the slot keeps its conversation's longest checkpoint (its next turn) and its shortest (the
             // system prompt, which other requests may share)
             const ConvCheckpoint *best = nullptr, *root = nullptr;
@@ -171,27 +203,7 @@ Flow Request::complete() {
             }
         }
     }
-    if (in_slot) {   // the solo session and its bookkeeping again
-        if (!slot_leave()) {
-            std::printf("ERR %s\n", runtime_.err.c_str());
-            return Flow::error;
-        }
-        runtime_.solo_out = nullptr;
-        runtime_.live = std::move(solo_book.live);
-        runtime_.live_imgs = std::move(solo_book.live_imgs);
-        runtime_.live_ok = solo_book.live_ok;
-        runtime_.cvec_cached = solo_book.cvec;
-        runtime_.checks = std::move(solo_book.checks);
-        if (solo_moved) {   // its cells went to this request (hold_slot)
-            runtime_.live.clear();
-            runtime_.live_imgs.clear();
-            runtime_.live_ok = false;
-            runtime_.checks.clear();
-        }
-        runtime_.solo_draft_back(!solo_moved);
-    } else {
-        runtime_.solo_idle_busy = runtime_.busy_now();
-    }
+    if (!leave_view()) return Flow::error;
     if (cancelled)
         std::snprintf(read_txt, sizeof(read_txt), "%lld of %lld", (long long) read_n, (long long) fresh);
     else
@@ -205,6 +217,31 @@ Flow Request::complete() {
     report_request(dc);
 
     return Flow::next;
+}
+
+bool Request::leave_view() {
+    if (!in_slot) {
+        runtime_.solo_idle_busy = runtime_.busy_now();
+        return true;
+    }
+    if (!slot_leave()) {
+        std::printf("ERR %s\n", runtime_.err.c_str());
+        return false;
+    }
+    runtime_.solo_out = nullptr;
+    runtime_.live = std::move(solo_book.live);
+    runtime_.live_imgs = std::move(solo_book.live_imgs);
+    runtime_.live_ok = solo_book.live_ok;
+    runtime_.cvec_cached = solo_book.cvec;
+    runtime_.checks = std::move(solo_book.checks);
+    if (solo_moved) {
+        runtime_.live.clear();
+        runtime_.live_imgs.clear();
+        runtime_.live_ok = false;
+        runtime_.checks.clear();
+    }
+    runtime_.solo_draft_back(!solo_moved);
+    return true;
 }
 
 }  // namespace halo::program::serve

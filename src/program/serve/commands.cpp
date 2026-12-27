@@ -1,5 +1,6 @@
 // src/program/serve/commands.cpp - scheduling and protocol command dispatch.
 #include "state.hpp"
+#include "halo/protocol.hpp"
 #include "../cli/tokens.hpp"
 
 namespace halo::program::serve {
@@ -35,10 +36,74 @@ std::vector<ImgKey> Runtime::imgs_below(const std::vector<ImgKey>& all, int64_t 
 
 bool Runtime::batch_on() { for (const BSlot& b : bs) if (b.active) return true; return false; }
 
+bool Runtime::prompt_step() {
+    const auto start = Clock::now();
+    const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
+    bool decoding = false;
+    reads.clear();
+    for (int b = 0; b < (int) bs.size(); ++b) {
+        BSlot& sl = bs[(size_t) b];
+        if (!sl.active) continue;
+        if (sl.decoding()) {
+            decoding = true;
+        } else if (sl.stop || critical || stdin_lost.load()) {
+            sl = BSlot{};
+            halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
+        } else {
+            int64_t end = sl.p;
+            for (const int64_t mark : {sl.read_root, sl.read_turn, sl.read_check})
+                if (mark > sl.read_at) end = std::min(end, mark);
+            reads.push_back({b, (int) (end - sl.read_at)});
+        }
+    }
+    if (reads.empty() || (decoding && start < read_after)) return true;
+    // Short parts give their unused rows to longer ones. Every prompt advances before the next round.
+    std::sort(reads.begin(), reads.end(), [](const auto& a, const auto& b) { return a.rows < b.rows; });
+    int left = (int) reads.size(), budget = prompt_batch_rows();
+    if (budget < left) { err = "insufficient prompt rows for the active slots"; return false; }
+    int total = 0;
+    for (auto& part : reads) {
+        part.rows = std::min(part.rows, (budget - total) / left--);
+        total += part.rows;
+    }
+    if (!read_prompts(reads)) return false;
+    const auto end = Clock::now();
+    for (const auto& part : reads) {
+        BSlot& sl = bs[(size_t) part.slot];
+        sl.read_at += part.rows;
+        const bool root = sl.read_at == sl.read_root, turn = sl.read_at == sl.read_turn;
+        const bool stride = sl.read_at == sl.read_check;
+        if (root || turn || (stride && sl.read_at < sl.p)) {
+            ConvCheckpoint ck;
+            ck.ids.assign(sl.ids.begin(), sl.ids.begin() + sl.read_at);
+            ck.source = root ? ConvCheckpoint::kRoot : turn ? ConvCheckpoint::kTurnEnd : ConvCheckpoint::kPeriodic;
+            if (!save_prompt(part.slot, ck)) return false;
+            checks.swap(sl.checks);
+            keep_check(std::move(ck));
+            checks.swap(sl.checks);
+        }
+        if (stride) sl.read_check += prompt_stride();
+        halo::protocol::emit("BR %d %lld %.1f\n", part.slot, (long long) sl.read_at,
+                             std::chrono::duration<double, std::milli>(end - sl.t0).count());
+        if (sl.read_at == sl.p) {
+            sl.read_at = -1;
+            sl.t0 = Clock::now();
+        }
+    }
+    if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
+    read_after = end + (end - start) / 2;
+    halo::core::progress_beat();
+    return true;
+}
+
 Flow Runtime::dispatch() {
     if (batch_on()) {
         if (!try_next_line(line)) {
             const BusyClock busy(busy_s, busy_on, busy_from);
+            if (std::any_of(bs.begin(), bs.end(), [](const BSlot& s) { return s.read_at >= 0; }) && !prompt_step()) {
+                std::printf("ERR prompt batch: %s\n", err.c_str());
+                return Flow::error;
+            }
             if (!next_batch_window()) return Flow::error;
             return Flow::next;
         }
@@ -61,11 +126,10 @@ Flow Runtime::dispatch() {
         }
         if (!got && !next_line(line)) return Flow::quit;
     }
-    // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
-    // request's prompt and first token as a GEN 1, then continues it in that slot
+    // BSTOP applies to the current owner only, during either prompt reads or decode.
     if (line.rfind("BSTOP ", 0) == 0) {
         const int b = std::atoi(line.c_str() + 6);
-        if (b >= 0 && b < (int) bs.size()) bs[(size_t) b].stop = true;
+        if (b >= 0 && b < (int) bs.size() && bs[(size_t) b].active) bs[(size_t) b].stop = true;
         return Flow::next;
     }
     if (line.rfind("BSCRIPT ", 0) == 0) {   // BSCRIPT <slot> <seed> <id,id,...>: before the slot's BGEN

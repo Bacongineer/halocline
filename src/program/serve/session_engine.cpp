@@ -124,6 +124,7 @@ public:
         // facts from. A counted prompt needs the room before anything is encoded, and these are the options the encode
         // sites build, so they hold whether or not the weights are in memory yet.
         std::string start_words = identity_words() + sessions_[0]->info_words();
+        if (o.batch > 1 && prompt_batch_rows() >= o.batch) start_words += " batch_prefill=1";
         if (o.vision_in_engine)
             start_words += " " + halo::vision::media_words(halo::vision::Geometry{}, halo::vision::VideoOptions{});
         std::printf("INFO %s\n", start_words.c_str());
@@ -139,6 +140,34 @@ public:
                     (long long) n_vocab, (long long) o.max_context, o.spec, slots.c_str());
     }
     bool next_batch_window() override;
+    int prompt_batch_rows() const override { return sessions_[0]->prefill_batch_rows(); }
+    bool read_prompts(std::span<const PromptSlice> parts) override {
+        std::vector<halo::model::ModelSession*> peers;
+        std::vector<halo::model::PrefillRequest> reqs(parts.size());
+        peers.reserve(parts.size());
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const size_t b = (size_t) parts[i].slot;
+            const BSlot& sl = bs[b];
+            auto& req = reqs[i];
+            peers.push_back(sessions_[b].get());
+            req.tokens = sl.ids.data() + sl.read_at;
+            req.pos = sl.read_at;
+            req.n_tokens = parts[i].rows;
+            req.total_tokens = (int) (sl.p - sl.read_at);
+            req.more = req.n_tokens < req.total_tokens;
+        }
+        const auto result = peers[0]->prefill_batch(peers.data(), reqs.data(), (int) parts.size());
+        if (!result.ok()) err = result.message;
+        return result.ok();
+    }
+    bool save_prompt(int b, ConvCheckpoint& ck) override {
+        const int prev = active_;
+        set_active(b);
+        const auto result = save_running_now(ck.state_a, (int64_t) ck.ids.size());
+        set_active(prev);
+        if (!result.ok()) err = result.message;
+        return result.ok();
+    }
     void slot_window_begin(int b, SlotWin& w, int limit);
     bool slot_window_finish(int b, SlotWin& w);
     bool slot_window_accept(int b, SlotWin& w);
@@ -801,7 +830,7 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
 bool SessionRuntime::next_batch_window() {
     std::vector<int> act;
     for (int b = 0; b < (int) bs.size(); ++b)
-        if (bs[(size_t) b].active) act.push_back(b);
+        if (bs[(size_t) b].decoding()) act.push_back(b);
     if (act.empty()) return true;
     const auto failed = [&](const std::string& m) {
         std::printf("ERR %s\n", m.c_str());
