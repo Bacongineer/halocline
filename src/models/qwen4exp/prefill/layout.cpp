@@ -103,7 +103,9 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
                        const halo::kernels::QsaShapes& s) {
     Alloc a; a.count_only = true; bool ok = true;
     a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * 2 * QD, ok); a.take<float>(T * QD, ok);
-    a.take<float>(T * 128, ok); a.take<float>(T * 512, ok); a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
+    a.take<float>(T * (size_t) s.idx_dim, ok);
+    a.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
+    a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
@@ -230,7 +232,8 @@ bool Prefill::carve(size_t T, void* alloc) {
         Alloc b;
         b.base = base; b.cap = region; b.owned = &m.owned;
         m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
-        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * 128, ok); m.q_idx = b.take<float>(T * 512, ok);
+        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
+        m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
         m.attn = b.take<float>(T * QD, ok); m.attn_h = b.take<uint16_t>(T * QD, ok);
         m.sel_ids = b.take<int32_t>(T * (size_t) m.cap, ok);
         m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
@@ -267,8 +270,10 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.stage_live[i] = false;                        // a new buffer: nothing of an earlier layout to wait for
         m.used_of[i] = i;
     }
-    m.ple_emb = o.take<float>(T * N, ok);
-    m.ple_norm = o.take<float>((size_t) halo::kernels::ple_hc_dim(), ok);
+    if (ss.ple.ready()) {
+        m.ple_emb = o.take<float>(T * N, ok);
+        m.ple_norm = o.take<float>((size_t) halo::kernels::ple_hc_dim(), ok);
+    }
     take_stage(o, ss, s, m.stage, ok);
     m.T = (int64_t) T;
     return ok;
@@ -310,8 +315,6 @@ void Prefill::set_ring_depth(int slots) { g_ring_depth = std::max(STAGE + 1, std
 int Prefill::ring_depth() const { return impl_->ring; }
 double Prefill::pinned_share() { return g_pinned_share; }
 
-namespace { constexpr uint64_t kSizingSlack = 8u << 20; }   // alignment slack of a borrowed region
-
 uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk) {
     set_dims(g);
     // the same allocation sequence as `init`, counted
@@ -331,6 +334,8 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     s.idx_dim = g.idx_key_dim;
     const int64_t cap = halo::kernels::qsa_selection_width(halo::kernels::kTopkMaxCells, s);
     const int64_t max_blocks = ss.qsa_states[ss.qsa_primary()].max_cells / s.idx_block + 2;
+    // A fused pack always reaches Prefill with an ExpertSource: sources.cpp fails when no source opens and both
+    // callers pass the non-null srcp, so carve uses the streamed fused layout priced here.
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
                                        hc_set_bytes(T)}), ok);
@@ -340,11 +345,13 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
         o.take<int32_t>((size_t) (2 * (g.n_expert + g.n_expert / MMQ_GROUP + 2)), ok);
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
-    f(T * N);
-    f((size_t) halo::kernels::ple_hc_dim());
+    if (ss.ple.ready()) {
+        f(T * N);
+        f((size_t) halo::kernels::ple_hc_dim());
+    }
     halo::kernels::KvHostPools stage;
     take_stage(o, ss, s, stage, ok);
-    return o.used + kSizingSlack;
+    return o.used;   // Alloc::take includes each buffer's padding and alignment.
 }
 
 bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, int64_t chunk, bool with_source,
@@ -355,7 +362,7 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     m.g = &g;
     m.ss = &ss;
     m.src = with_source ? reinterpret_cast<core::ExpertSource*>(alignof(std::max_align_t)) : nullptr;   // only tested for null
-    const uint64_t cap = bytes_needed(g, ss, chunk) - kSizingSlack;   // the layout must fit the count itself
+    const uint64_t cap = bytes_needed(g, ss, chunk);
     bool ok = true;
     Alloc o;
     o.base = reinterpret_cast<uint8_t*>(uint64_t{1} << 20);   // never dereferenced
