@@ -21,7 +21,11 @@ Check `prefill_done` in `/slots` for prompt progress and `generated` for decode 
 The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
 
 Each prompt receives part of the row budget. This can delay the first reply in a burst.
-The engine runs decode windows between prompt batches. Prompt boundaries can change rounding and the choice between nearly equal tokens.
+The engine runs a decode window between prompt batches. A pass that starts without a decoder adds no further delay.
+During concurrent decode, each read pass reserves half its duration for decode until all streams reach 64 tokens.
+After that, the interval is half for one active read, one-third for two and one-eighth for three or more.
+Decode runs in whole windows. Shorter intervals can reduce prompt waits but slow active streams.
+Prompt boundaries can change rounding and the choice between nearly equal tokens.
 Media and scoring requests keep their inline paths. Sparse short reads and control-vector runs also stay inline.
 
 ### Session affinity

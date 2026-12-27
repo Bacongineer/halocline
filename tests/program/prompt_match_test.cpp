@@ -197,6 +197,33 @@ int main() {
         check(r.prompt_step() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2,
               "cancel only the reading slot without publishing unprocessed tokens");
     }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        BoundaryRead(r).enqueue(0, Ids(2, 1));
+        for (int b = 1; b < 4; ++b) BoundaryRead(r).enqueue(b, Ids(24, b));
+        check(r.prompt_step() && r.bs[0].decoding() && !r.bs[1].decoding(), "the short prompt reaches decode first");
+        check(r.bs[0].read_after == Clock::time_point{}, "do not charge a decode interval for a prefill-only pass");
+        r.bs[0].produced = 1;
+        check(r.prompt_step() && r.passes == 2 && r.bs[0].read_after != Clock::time_point{},
+              "resume prefill after the first window and protect the active stream");
+        r.bs[0].read_after = Clock::time_point::max();
+        check(r.prompt_step() && r.passes == 2, "yield during the decode interval");
+        r.bs[0] = Runtime::BSlot{};
+        r.bs[0].active = true;
+        check(r.prompt_step() && r.passes == 3, "a new decoder does not inherit its predecessor's interval");
+        check(r.decode_divisor(3, true) == 2 && r.decode_divisor(1, false) == 2 && r.decode_divisor(2, false) == 3 &&
+              r.decode_divisor(3, false) == 8 && r.decode_divisor(7, false) == 8,
+              "shorten the decode interval only when established streams compete with several prompts");
+    }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
     replay(2, longer, 6, "the longest prefix wins when both fit");

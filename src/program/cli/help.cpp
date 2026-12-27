@@ -120,6 +120,7 @@ void usage() {
                  "                       With --kv-resident and --kv fp16 or int8, each slot streams K/V from RAM.\n"
                  "                       FP16 uses roughly twice as much pinned RAM for K/V as INT8.\n"
                  "                       Sharing prompt rows can delay the first reply in a burst.\n"
+                 "                       Concurrent reads can shorten prompt waits but slow active streams.\n"
                  "  --prompt-cache-every N  --serve: also checkpoint every N fresh prompt tokens (default 16384, 0 = off)\n"
                  "  --turn-token ID      --serve: the token that opens a chat turn (default the pack's)\n"
                  "  --tail-role-token ID --serve: a turn of this role right before the last turn is left out of\n"

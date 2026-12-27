@@ -228,6 +228,7 @@ public:
         bool active = false, stop = false;
         int64_t read_at = -1, read_root = -1, read_turn = -1, read_check = 0;
         bool decoding() const { return active && read_at < 0; }
+        Clock::time_point read_after{};
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
         int64_t p = 0;                 ///< its position
         int64_t produced = 0, max_new = 0;
@@ -283,7 +284,10 @@ public:
     virtual bool save_prompt(int slot, ConvCheckpoint& checkpoint) = 0;
     virtual int64_t prompt_stride() const { return 0; }
     bool prompt_step();
-    Clock::time_point read_after{};
+    static constexpr int decode_divisor(size_t readers, bool starting) {
+        if (starting || readers == 1) return 2;
+        return readers == 2 ? 3 : 8;
+    }
     std::vector<PromptSlice> reads;
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the

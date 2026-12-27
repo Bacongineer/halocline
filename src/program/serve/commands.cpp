@@ -39,13 +39,15 @@ bool Runtime::batch_on() { for (const BSlot& b : bs) if (b.active) return true; 
 bool Runtime::prompt_step() {
     const auto start = Clock::now();
     const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
-    bool decoding = false;
+    bool decoding = false, starting = false, yield = false;
     reads.clear();
     for (int b = 0; b < (int) bs.size(); ++b) {
         BSlot& sl = bs[(size_t) b];
         if (!sl.active) continue;
         if (sl.decoding()) {
             decoding = true;
+            starting |= sl.produced < 64;
+            yield |= start < sl.read_after;
         } else if (sl.stop || critical || stdin_lost.load()) {
             sl = BSlot{};
             halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
@@ -56,7 +58,7 @@ bool Runtime::prompt_step() {
             reads.push_back({b, (int) (end - sl.read_at)});
         }
     }
-    if (reads.empty() || (decoding && start < read_after)) return true;
+    if (reads.empty() || yield) return true;
     // Short parts give their unused rows to longer ones. Every prompt advances before the next round.
     std::sort(reads.begin(), reads.end(), [](const auto& a, const auto& b) { return a.rows < b.rows; });
     int left = (int) reads.size(), budget = prompt_batch_rows();
@@ -68,6 +70,11 @@ bool Runtime::prompt_step() {
     }
     if (!read_prompts(reads)) return false;
     const auto end = Clock::now();
+    // Only streams that waited through this pass own its decode interval.
+    if (decoding) {
+        const auto after = end + (end - start) / decode_divisor(reads.size(), starting);
+        for (auto& sl : bs) if (sl.decoding()) sl.read_after = after;
+    }
     for (const auto& part : reads) {
         BSlot& sl = bs[(size_t) part.slot];
         sl.read_at += part.rows;
@@ -91,7 +98,6 @@ bool Runtime::prompt_step() {
         }
     }
     if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
-    read_after = end + (end - start) / 2;
     halo::core::progress_beat();
     return true;
 }
