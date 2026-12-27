@@ -4809,6 +4809,8 @@ public:
         return layer_major_ || m_->sessions > kMaxRows ? 0 : std::min(prefill_rows_, kMaxPrefillRows);
     }
 
+    int mixed_prefill_rows() const override { return m_->native_experts ? kNativeGroupedRows : 0; }
+
     bool prompt_history(const model::PrefillRequest& r, int64_t pos, int rows) {
         if (!draft_) return true;
         if (!mtp_enabled_) {

@@ -770,20 +770,19 @@ chances; tokenizer plain spans use an ordered cursor in C++.
 
 With scheduled text reads, the model limit and the next checkpoint always take precedence.
 Without concurrent decode, the slots share up to 2,048 prompt rows per pass.
-With concurrent decode, the initial budget is 512 rows. It stays there while any decoding slot has emitted fewer than 64 tokens.
+During decode, native IQ experts use at most 512 rows per pass to keep grouped execution and CPU assistance available.
+MXFP4 starts at 512 rows. Once all streams reach 64 output tokens, it uses the last full mixed pass to estimate rows per millisecond.
+The scheduler multiplies that rate by the MXFP4 target and rounds to 512, 768 or 1,024 rows.
 
-For established streams, the scheduler uses the last full mixed pass to estimate rows per millisecond.
-It multiplies that rate by the target below and rounds to 512, 768 or 1,024 rows.
-The decode interval is a fraction of the measured pass time, not of the target. Decode runs in whole windows.
+| Active reads during decode | Native IQ rows | IQ decode interval | MXFP4 target | MXFP4 decode interval |
+|---|---:|---:|---:|---:|
+| Any stream below 64 output tokens | 512 | 1/2 | 512 rows | 1/2 |
+| 1 prompt | 512 | 1/2 | 150 ms | 1/2 |
+| 2 prompts | 512 | 1/3 | 225 ms | 1/3 |
+| 3 or more prompts | 512 | 1/8 | 300 ms | 1/4 |
 
-| Mixed workload | Target per pass | Decode interval |
-|---|---:|---:|
-| Any stream below 64 output tokens | 512 rows | 1/2 |
-| 1 prompt | 150 ms | 1/2 |
-| 2 prompts | 225 ms | 1/3 |
-| 3 or more prompts | 300 ms | 1/4 |
-
-Larger passes can reduce prompt latency but increase the gap between output tokens. The targets are not latency limits.
+Each decode interval is a fraction of the preceding pass time. Decode runs in whole windows.
+A shorter interval can reduce prompt latency at the expense of output speed. The targets do not bound token gaps.
 The scheduler counts active reads, not requests waiting for a slot. It does not infer priority from a client's token limit.
 Inline reads retain their separate chunk and yield rules.
 

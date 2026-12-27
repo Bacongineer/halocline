@@ -168,6 +168,8 @@ public:
     virtual Result prefill_chunk(const PrefillRequest& r) = 0;
     /// Total row budget for one prefill across distinct sessions. Zero keeps prompt reads inline.
     virtual int prefill_batch_rows() const { return 0; }
+    /// Preferred rows per read during concurrent decode. Zero lets the scheduler adjust the size.
+    virtual int mixed_prefill_rows() const { return 0; }
     virtual Result prefill_batch(ModelSession* const*, const PrefillRequest*, int) {
         return {Status::NotImplemented, "this model does not batch prompt reads"};
     }

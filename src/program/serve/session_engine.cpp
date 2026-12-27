@@ -60,6 +60,7 @@ public:
             halo::log::error("halo serve", "%s", r.message.c_str());
             return 1;
         }
+        mixed_.fixed_rows = session().mixed_prefill_rows();
         // one policy for the solo windows and one per batch slot, whose rounds cost differently; each request starts
         // fresh acceptance statistics and keeps costs per greedy/sampled regime
         policy.emplace(session().max_window());

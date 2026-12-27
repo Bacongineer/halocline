@@ -1,0 +1,6 @@
+{"arm": "A1", "utc": "2026-12-27T21:34:16+00:00", "restart": 0, "load": [5.611328125, 6.90576171875, 5.48583984375], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 59940, "device_free_mib": 23335}
+{"arm": "B1", "utc": "2026-12-27T21:36:02+00:00", "restart": 1, "load": [3.91259765625, 6.0302734375, 5.32666015625], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 59874, "device_free_mib": 23335}
+{"arm": "C1", "utc": "2026-12-27T21:37:52+00:00", "restart": 2, "load": [3.90283203125, 5.44921875, 5.197265625], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 59962, "device_free_mib": 23335}
+{"arm": "C2", "utc": "2026-12-27T21:39:48+00:00", "restart": 3, "load": [3.060546875, 4.82958984375, 5.01318359375], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 60110, "device_free_mib": 23335}
+{"arm": "B2", "utc": "2026-12-27T21:41:48+00:00", "restart": 4, "load": [2.60546875, 4.0478515625, 4.70068359375], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 59764, "device_free_mib": 23335}
+{"arm": "A2", "utc": "2026-12-27T21:43:40+00:00", "restart": 5, "load": [2.39111328125, 3.650390625, 4.4853515625], "gpu": "NVIDIA GeForce RTX 4090", "watts": 450.0, "available_mib": 60016, "device_free_mib": 23335}

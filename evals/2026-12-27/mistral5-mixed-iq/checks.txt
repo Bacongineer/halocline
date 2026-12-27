@@ -1,0 +1,54 @@
+Control: de0d84c0f1d9229f5d422e8677f6a78a343f4497
+Base: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930
+B: the same engine source as C, with `share` instead of `pressure == 2 ? 0.125 : share` for fixed rows.
+C: the source in this change. The binary was built before commit.
+CUDA 13.5.79, GCC 16.2.1, Release, CUDA arch 89, BUILD_TESTING=ON, WERROR=ON
+Ryzen 9 7950X3D, CPUs 2-7,10-15. One RTX 4090 at 450 W.
+Pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+Pack bytes: 45021923566
+SHA-256:
+A engine 7ce6ff30ef7476ca9280ac7df9c6dce15334b6c1beb18d13f83469b1fc88498f
+B engine bdcf6c077e4841a7a835d119982a69c95aed7d4fec889c5f8920fe85b5fbad14
+C engine 0c14ab6368cbc4a0ef97ae59c285728531d7a366ae174e9a769ea572afd54fe4
+Expert profile ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4
+Fixture (json.dumps of fixtures(pack)) 7c984e77931f78184787ae864e19853aab7266a1804e9c140f6e5f9c106a4a21
+
+ninja -C build -j4 (incremental)
+[79/79] Linking CXX executable bin/halocline-bench
+executables 249
+No CUDA source changed. All 3,405 linked device instruction sections matched byte for byte across A, B and C.
+
+build/prompt_match_test
+Parent with the new row and share expectations on routed reads:
+FAIL: keep mixed reads within the grouped expert limit
+FAIL: bound the decode interval under sustained pressure
+FAIL: keep the grouped limit when streams become established
+B with the final test:
+FAIL: bound the decode interval under sustained pressure
+C: exit 0. Three readers while one stream reaches 63 then 64 tokens. Next: a smaller model cap, then no decoder.
+halo batch: prefill 3 slots, 512 rows
+halo batch: prefill 3 slots, 512 rows
+halo batch: prefill 3 slots, 384 rows
+halo batch: prefill 3 slots, 2048 rows
+
+tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+CPU: 124
+Ran 1203 tests in 463.389s OK (skipped=5)
+Ran 63 tests in 3.592s OK (skipped=2)
+Ran 204 tests in 4.845s OK (skipped=1)
+Ran 9 tests in 0.018s OK
+Ran 22 tests in 1.870s OK
+Ran 10 tests in 0.001s OK

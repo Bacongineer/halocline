@@ -11,6 +11,7 @@ constexpr double kMixedTargetMs = 75.0;
 
 struct MixedPrefill {
     bool routed;
+    int fixed_rows = 0;
     double rows_per_ms = 0;
 
     struct Plan { int rows; double decode_share; };
@@ -21,11 +22,13 @@ struct MixedPrefill {
             return {rows, kDecodeShare};
         }
         // Amortize expert reads, but keep the first tokens of a new stream responsive.
-        if (starting) return {512, kDecodeShare};
-        const int pressure = std::min(readers - 1, 2);
+        const int pressure = starting ? 0 : std::min(readers - 1, 2);
+        const double share = 1.0 / (2 + pressure);
+        if (fixed_rows) return {fixed_rows, pressure == 2 ? 0.125 : share};
+        if (starting) return {kDecodeChunk, kDecodeShare};
         const double target_ms = 150.0 + 75.0 * pressure;
         const double rows = std::clamp(rows_per_ms * target_ms, 512.0, 1024.0);
-        return {256 * (int) std::round(rows / 256), 1.0 / (2 + pressure)};
+        return {256 * (int) std::round(rows / 256), share};
     }
 };
 
@@ -110,7 +113,7 @@ struct PromptBatch {
         }
         if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
         const double ms = std::chrono::duration<double, std::milli>(now - start).count();
-        if (decoding && mixed && ms > 0.5 && (!mixed->routed || total == budget))
+        if (decoding && mixed && !mixed->fixed_rows && ms > 0.5 && (!mixed->routed || total == budget))
             mixed->rows_per_ms = total / ms;
         read_after = now + std::chrono::duration_cast<Clock::duration>((now - start) * decode_share);
         halo::core::progress_beat();

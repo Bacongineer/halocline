@@ -23,7 +23,8 @@ at the non-drafting rate and output is unchanged.
 
 On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
 Each slot keeps its own position, cache and checkpoints. Mistral5 shares up to 2,048 prompt rows per pass.
-On Mistral5, [larger mixed batches](mistral5-performance.md#mixed-prefill-and-decode) can shorten prompt waits but increase gaps between streamed tokens.
+On Mistral5, [mixed scheduling](mistral5-performance.md#mixed-prefill-and-decode) can shorten prompt waits but slow active streams.
+With native IQ experts, up to 512 prompt rows share each pass during decode.
 Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
 The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
 The engine interleaves decode windows with prompt batches. Each slot can start decoding as soon as its prompt is ready.
