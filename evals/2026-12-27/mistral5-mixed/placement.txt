@@ -1,0 +1,44 @@
+A1
+halo mistral5: expert cache: 6000 slots (13.82 GiB), first layer 333, last 179, draft 64, shared by 6 sessions
+halo mistral5: adaptive expert tier: off (placement stays as loaded)
+halo mistral5: profile: pre-filled 6000 slots in 11.1 s; slot verified
+halo mistral5: resident RAM mode: 21.14 GiB of experts in RAM (page-locked), 6000 in the GPU cache
+halo serve: 4278 MiB of VRAM free with everything loaded
+2 slots 2048 rows 3 passes
+2 slots 512 rows 3 passes
+4 slots 256 rows 46 passes
+4 slots 512 rows 1 passes
+B1
+halo mistral5: expert cache: 6000 slots (13.82 GiB), first layer 333, last 179, draft 64, shared by 6 sessions
+halo mistral5: adaptive expert tier: off (placement stays as loaded)
+halo mistral5: profile: pre-filled 6000 slots in 10.7 s; slot verified
+halo mistral5: resident RAM mode: 21.14 GiB of experts in RAM (page-locked), 6000 in the GPU cache
+halo serve: 4278 MiB of VRAM free with everything loaded
+2 slots 2048 rows 3 passes
+2 slots 512 rows 3 passes
+4 slots 1024 rows 5 passes
+4 slots 256 rows 1 passes
+4 slots 512 rows 6 passes
+4 slots 768 rows 5 passes
+B2
+halo mistral5: expert cache: 6000 slots (13.82 GiB), first layer 333, last 179, draft 64, shared by 6 sessions
+halo mistral5: adaptive expert tier: off (placement stays as loaded)
+halo mistral5: profile: pre-filled 6000 slots in 10.9 s; slot verified
+halo mistral5: resident RAM mode: 21.14 GiB of experts in RAM (page-locked), 6000 in the GPU cache
+halo serve: 4278 MiB of VRAM free with everything loaded
+2 slots 2048 rows 3 passes
+2 slots 512 rows 3 passes
+4 slots 1024 rows 5 passes
+4 slots 256 rows 1 passes
+4 slots 512 rows 6 passes
+4 slots 768 rows 5 passes
+A2
+halo mistral5: expert cache: 6000 slots (13.82 GiB), first layer 333, last 179, draft 64, shared by 6 sessions
+halo mistral5: adaptive expert tier: off (placement stays as loaded)
+halo mistral5: profile: pre-filled 6000 slots in 11.0 s; slot verified
+halo mistral5: resident RAM mode: 21.14 GiB of experts in RAM (page-locked), 6000 in the GPU cache
+halo serve: 4278 MiB of VRAM free with everything loaded
+2 slots 2048 rows 3 passes
+2 slots 512 rows 3 passes
+4 slots 256 rows 46 passes
+4 slots 512 rows 1 passes

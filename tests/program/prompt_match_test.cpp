@@ -228,6 +228,51 @@ int main() {
         check(r.next_batch_window() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2 &&
               r.ended.size() == 3 && r.ended.back() == 0, "cancel only the reading slot before its next pass");
     }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 8192;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 2048;
+        r.bs[0].active = true;
+        r.bs[0].produced = 128;
+        Read(r).enqueue(1, Ids(4097, 1), 0);
+        MixedPrefill mixed{true, 1.0};
+        check(r.batch.step(r, &mixed) && r.bs[1].read_at == 512, "a slow mixed pass must not pin routed reads to 256 rows");
+        mixed.rows_per_ms = 3.2;
+        const auto one = mixed.plan(1, false), two = mixed.plan(2, false), many = mixed.plan(3, false);
+        check(one.rows == 512 && two.rows == 768 && many.rows == 1024, "grow the time target with the prompt backlog");
+        check(one.decode_share == 0.5 && two.decode_share == 1.0 / 3 && many.decode_share == 0.25 &&
+              mixed.plan(7, false).decode_share == many.decode_share, "bound the decode interval under sustained pressure");
+        check(mixed.plan(3, true).decode_share == 0.5, "protect the start of a reply");
+        Read(r).enqueue(2, Ids(4097, 2), 0);
+        Read(r).enqueue(3, Ids(4097, 3), 0);
+        auto position = [&] { return r.bs[1].read_at + r.bs[2].read_at + r.bs[3].read_at; };
+        r.batch.read_after = Clock::time_point::max();
+        check(r.batch.step(r, &mixed) && position() == 512, "yield to decode before another read");
+        auto advance = [&](int64_t generated, int expected) {
+            r.bs[0].produced = generated;
+            r.batch.read_after = {};
+            mixed.rows_per_ms = 3.2;
+            const auto before = position();
+            return r.batch.step(r, &mixed) && position() == before + expected;
+        };
+        check(advance(63, 512) && advance(64, 1024), "protect new streams before widening the batch");
+        r.budget = 384;
+        check(advance(65, 384), "the model limit wins over the mixed floor");
+        r.budget = 2048;
+        r.bs[0].active = false;
+        check(advance(66, 2048), "use the full budget when decoding stops");
+        const MixedPrefill dense{false, 4.0};
+        check(dense.plan(4, false).rows == 300 && dense.plan(4, false).decode_share == 0.5,
+              "dense reads retain their target and decode interval");
+    }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
     replay(2, longer, 6, "the longest prefix wins when both fit");

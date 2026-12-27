@@ -768,14 +768,24 @@ chances; tokenizer plain spans use an ordered cursor in C++.
 
 ## Mixed prefill and decode
 
-In batch mode a Mistral5 prompt read uses the configured prefill/prompt-cache horizon capped at 16,384 rows while
-alone. While active slots decode, it starts in 512-token chunks and adapts the next chunk toward a 75 ms chunk
-target between 256 and 2,048 rows. Active slots decode for a whole-window budget of half the time a chunk took
-after each chunk, and a waiting shorter request takes precedence through the existing BYIELD path when the read is
-text-only, prompt caching is on and its target slot is free with room: the read parks its partial prefix in its
-reserved slot and resumes from its saved chunk. Before mixed scheduling a 21,155-token prefill blocked active
-decode for its full 4.17 s; the interleaving path bounds that gap to the adaptive chunk target while keeping
-active-slot decode windows running between chunks.
+With scheduled text reads, the model limit and the next checkpoint always take precedence.
+Without concurrent decode, the slots share up to 2,048 prompt rows per pass.
+With concurrent decode, the initial budget is 512 rows. It stays there while any decoding slot has emitted fewer than 64 tokens.
+
+For established streams, the scheduler uses the last full mixed pass to estimate rows per millisecond.
+It multiplies that rate by the target below and rounds to 512, 768 or 1,024 rows.
+The decode interval is a fraction of the measured pass time, not of the target. Decode runs in whole windows.
+
+| Mixed workload | Target per pass | Decode interval |
+|---|---:|---:|
+| Any stream below 64 output tokens | 512 rows | 1/2 |
+| 1 prompt | 150 ms | 1/2 |
+| 2 prompts | 225 ms | 1/3 |
+| 3 or more prompts | 300 ms | 1/4 |
+
+Larger passes can reduce prompt latency but increase the gap between output tokens. The targets are not latency limits.
+The scheduler counts active reads, not requests waiting for a slot. It does not infer priority from a client's token limit.
+Inline reads retain their separate chunk and yield rules.
 
 Measured live-load budget on the RTX 4090 (24 GiB):
 

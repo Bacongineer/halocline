@@ -1,0 +1,51 @@
+Control: 68c9e255aaf87126ec4bf2b40d194c636eec9bff
+Base: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930
+B: the source in this change. The binary was built before commit.
+CUDA 13.5.79, GCC 16.2.1, Release, CUDA arch 89, BUILD_TESTING=ON, WERROR=ON
+Ryzen 9 7950X3D, CPUs 2-7,10-15. One RTX 4090 at 450 W.
+Pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+Pack bytes: 45021923566
+SHA-256:
+A engine d7bf144bfc911db7e523b1343168817636a86381f42ecae28ce826596611be38
+B engine 7ce6ff30ef7476ca9280ac7df9c6dce15334b6c1beb18d13f83469b1fc88498f
+B host checks 4d4064f7710a90ad52f4b953cd25f0e035d26b4f655cbf20345ca0f1c73f16a9
+Expert profile ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4
+Fixture (json.dumps of fixtures(pack)) 7c984e77931f78184787ae864e19853aab7266a1804e9c140f6e5f9c106a4a21
+
+ninja -C build -j4 (incremental)
+[8/8] Linking CXX executable bin/halocline-bench
+executables 249
+The final relink changed only the help string and the GNU build ID. The bench help test passed again.
+No CUDA source changed. All 3405 linked device instruction sections matched byte for byte.
+The control had the same device instructions as the original local build.
+
+build/prompt_match_test
+Parent, with mixed_rows set to 256 to reproduce the old lower limit:
+FAIL: a slow mixed pass must not pin routed reads to 256 rows
+Change, selected three-slot records at 3.2 rows/ms, including the model cap and the end of decode:
+halo batch: prefill 3 slots, 512 rows
+halo batch: prefill 3 slots, 1024 rows
+halo batch: prefill 3 slots, 384 rows
+halo batch: prefill 3 slots, 2048 rows
+
+tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+CPU: 124
+Ran 1203 tests in 464.461s OK (skipped=5)
+Ran 63 tests in 4.571s OK (skipped=2)
+Ran 204 tests in 4.189s OK (skipped=1)
+Ran 9 tests in 0.029s OK
+Ran 22 tests in 1.934s OK
+Ran 10 tests in 0.001s OK

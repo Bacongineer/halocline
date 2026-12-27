@@ -9,18 +9,38 @@ constexpr int kDecodeChunk = 512;
 constexpr double kDecodeShare = 0.5;
 constexpr double kMixedTargetMs = 75.0;
 
+struct MixedPrefill {
+    bool routed;
+    double rows_per_ms = 0;
+
+    struct Plan { int rows; double decode_share; };
+
+    Plan plan(int readers, bool starting) const {
+        if (!routed) {
+            const int rows = rows_per_ms > 0 ? (int) std::clamp(rows_per_ms * kMixedTargetMs, 256.0, 2048.0) : kDecodeChunk;
+            return {rows, kDecodeShare};
+        }
+        // Amortize expert reads, but keep the first tokens of a new stream responsive.
+        if (starting) return {512, kDecodeShare};
+        const int pressure = std::min(readers - 1, 2);
+        const double target_ms = 150.0 + 75.0 * pressure;
+        const double rows = std::clamp(rows_per_ms * target_ms, 512.0, 1024.0);
+        return {256 * (int) std::round(rows / 256), 1.0 / (2 + pressure)};
+    }
+};
+
 struct PromptBatch {
     std::vector<Runtime::PromptSlice> reads;
     Clock::time_point read_after{};
 
     template<class Engine>
-    bool step(Engine& engine, int* mixed_rows = nullptr) {
+    bool step(Engine& engine, MixedPrefill* mixed = nullptr) {
         Runtime& rt = engine;
         auto& slots = rt.bs;
         if (std::none_of(slots.begin(), slots.end(), [](const auto& sl) { return sl.read_at >= 0; })) return true;
         const auto start = Clock::now();
         const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
-        bool decoding = false;
+        bool decoding = false, starting = false;
         // Keep the mapped workspace with its current lead even when a lower slot joins.
         const int first = reads.empty() ? 0 : reads.front().slot;
         reads.clear();
@@ -30,6 +50,7 @@ struct PromptBatch {
             if (!sl.active) continue;
             if (sl.decoding()) {
                 decoding = true;
+                starting |= sl.produced < 64;
             } else if (sl.stop || critical || rt.stdin_lost.load()) {
                 engine.end_prompt(b);
                 sl = Runtime::BSlot{};
@@ -42,9 +63,14 @@ struct PromptBatch {
             }
         }
         if (reads.empty() || (decoding && start < read_after)) return true;
-        int budget = engine.prompt_batch_rows();
-        if (decoding && mixed_rows) budget = std::min(budget, *mixed_rows);
         int left = (int) reads.size();
+        int budget = engine.prompt_batch_rows();
+        double decode_share = kDecodeShare;
+        if (decoding && mixed) {
+            const auto plan = mixed->plan(left, starting);
+            budget = std::min(budget, plan.rows);
+            decode_share = plan.decode_share;
+        }
         if (budget < left) { rt.err = "insufficient prompt rows for the active slots"; return false; }
         // Give unused rows to longer reads regardless of which slot owns the next checkpoint.
         const int lead = reads.front().slot;
@@ -84,9 +110,9 @@ struct PromptBatch {
         }
         if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
         const double ms = std::chrono::duration<double, std::milli>(now - start).count();
-        if (decoding && mixed_rows && ms > 0.5)
-            *mixed_rows = (int) std::clamp(total * kMixedTargetMs / ms, 256.0, 2048.0);
-        read_after = now + std::chrono::duration_cast<Clock::duration>((now - start) * kDecodeShare);
+        if (decoding && mixed && ms > 0.5 && (!mixed->routed || total == budget))
+            mixed->rows_per_ms = total / ms;
+        read_after = now + std::chrono::duration_cast<Clock::duration>((now - start) * decode_share);
         halo::core::progress_beat();
         return true;
     }

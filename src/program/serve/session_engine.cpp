@@ -552,7 +552,7 @@ private:
     PromptBatch reads_;
     std::vector<halo::model::ModelSession*> peers_;
     std::vector<halo::model::PrefillRequest> prompt_reads_;
-    int mixed_rows_ = kDecodeChunk;
+    MixedPrefill mixed_{model_.desc().n_expert > 0};
     int active_ = 0;
 };
 
@@ -1144,7 +1144,7 @@ bool SessionRuntime::next_batch_window() {
         set_active(0);
         return false;
     };
-    if (!reads_.step(*this, &mixed_rows_)) return failed(err);
+    if (!reads_.step(*this, &mixed_)) return failed(err);
     for (int b = 0; b < (int) bs.size(); ++b)
         if (bs[(size_t) b].decoding()) act.push_back(b);
     if (act.empty()) return true;
