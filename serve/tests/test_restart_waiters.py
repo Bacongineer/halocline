@@ -59,8 +59,45 @@ class RestartWaiters(unittest.TestCase):
 
     def clean(self):
         e = self.engine
-        self.assertEqual((e.waiting, e.wait_lens), (0, []))
+        self.assertEqual(e.queue_depth(), 0)
         self.assertFalse(e.ctl.locked())
+
+    def test_new_arrival_cannot_pass_a_waiter_between_heartbeats(self):
+        self.start(2)
+        e = self.engine
+        old = e._take_control(threading.Event(), 80)
+        new = e._take_control(threading.Event(), 80)
+        self.addCleanup(old.close)
+        self.addCleanup(new.close)
+        with mock.patch('serve.engine.process.time') as clock:
+            clock.monotonic.side_effect = (0, 11, 11, 12, 23, 23)
+            with e.ctl:
+                self.assertIsNone(next(old, 'ended'))
+            # The older generator is paused at its heartbeat when the lock becomes free.
+            self.assertIsNone(next(new, 'ended'), 'new arrival took control ahead of the paused waiter')
+        for waiter in (old, new):
+            with self.assertRaises(StopIteration) as end:
+                next(waiter)
+            self.assertTrue(end.exception.value)
+            e.ctl.release()
+        self.clean()
+
+    def test_cancelled_head_does_not_take_control(self):
+        self.start(2)
+        e = self.engine
+        cancel = threading.Event()
+        old = e._take_control(cancel, 10)
+        self.addCleanup(old.close)
+        with e.ctl, mock.patch('serve.engine.process.time') as clock:
+            clock.monotonic.side_effect = (0, 11, 11)
+            self.assertIsNone(next(old, 'ended'))
+        cancel.set()
+        with self.assertRaises(StopIteration) as end:
+            next(old)
+        self.assertFalse(end.exception.value)
+        self.assertFalse(e._shorter_waiting(100))
+        self.clean()
+        self.assertEqual(self.chat('next')['choices'][0]['message']['content'], 'ok, done.')
 
     def kill(self):
         self.engine.proc.kill()
