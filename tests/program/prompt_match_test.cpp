@@ -1,5 +1,6 @@
 // Exercise the shared restore path with synthetic token bytes and no device state.
 #include "program/serve/request.hpp"
+#include "program/serve/prompt_batch.hpp"
 
 using namespace halo::program::serve;
 
@@ -29,7 +30,31 @@ struct Cpu final : Runtime {
     int init_before_input() override { std::abort(); }
     int init_after_input() override { std::abort(); }
     void print_info() override { std::abort(); }
-    bool next_batch_window() override { std::abort(); }
+    PromptBatch batch;
+    int budget = 6, passes = 0;
+    std::vector<Ids> consumed{2};
+    std::vector<int> ended;
+    int prompt_batch_rows() const { return budget; }
+    void end_prompt(int b) { ended.push_back(b); }
+    bool read_prompts(std::span<const PromptSlice> parts) {
+        ++passes;
+        int total = 0;
+        for (const auto& part : parts) {
+            auto& dst = consumed[(size_t) part.slot];
+            const auto& sl = bs[(size_t) part.slot];
+            check(sl.read_at == (int64_t) dst.size() && part.rows > 0, "advance each slot from its own position");
+            const auto start = sl.ids.begin() + sl.read_at;
+            dst.insert(dst.end(), start, start + part.rows);
+            total += part.rows;
+        }
+        check(total <= budget, "bound the combined rows");
+        return true;
+    }
+    bool save_prompt(int b, ConvCheckpoint& ck) {
+        check(ck.ids == consumed[(size_t) b], "checkpoint only the consumed prefix");
+        return true;
+    }
+    bool next_batch_window() override { return batch.step(*this); }
     void script_command(const std::string&) override { std::abort(); }
     void probe_command(const std::string&, std::string&) override { std::abort(); }
     bool vram_command(const std::string&, std::string&, bool, std::string*) override { std::abort(); }
@@ -48,8 +73,20 @@ struct Read final : Request {
     using Request::Request;
     Flow prepare_image() override { return Flow::proceed; }
     Flow decode() override { std::abort(); }
-    Flow set_sampling() override { std::abort(); }
-    Flow read_to(int64_t) override { std::abort(); }
+    Flow set_sampling() override { return Flow::proceed; }
+    Flow read_to(int64_t) override { return Flow::error; }
+    bool batch_prefill() const override { return true; }
+    void enqueue(int slot, const Ids& text, int cached) {
+        runtime_.admit_slot = slot_b = slot;
+        runtime_.admit_max_new = 1;
+        in_slot = slot > 0;
+        n = text.size();
+        ids.assign(text.begin(), text.end());
+        ids32 = text;
+        read_from = resume = cached;
+        r0 = Clock::now();
+        check(read_prompt() == Flow::next, "admit before reading a prompt chunk");
+    }
     bool release_room() override { return true; }
     bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0}; }
     void admit(int slot, int limit) {
@@ -156,6 +193,40 @@ int main() {
         slot.active = false;
         slot.cached = true;
         check(r.slot_meets(prompt, false, 8)[1].match == 7, "repeat prompt reuses its prefix after a batch window");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        Read(r).enqueue(0, prompt, 0);
+        Read(r).enqueue(1, longer, 2);
+        r.consumed[1] = {0, 0};
+        check(r.bs[0].active && r.bs[1].active, "both prompts must be live before the first forward pass");
+        check(r.bs[0].p == 7 && r.bs[1].p == 5 && r.bs[1].x == 4, "keep the last token for decode");
+        r.bs[1].read_turn = 4;
+        r.budget = 1;
+        check(!r.next_batch_window() && r.passes == 0, "reject too few rows before either session advances");
+        r.budget = 6;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[0].read_at == 4 && r.bs[1].read_at == 4,
+              "redistribute unused rows from a later slot to the lead");
+        check(r.bs[1].checks.size() == 1 && r.bs[1].checks.front().ids == split, "stop at the turn checkpoint");
+        check(r.next_batch_window() && r.passes == 2 && r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
+        check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) && r.consumed[1] == Ids(longer.begin(), longer.end() - 1),
+              "read the two prompts in order without their final tokens");
+        check(r.ended.size() == 2, "release both prompt workspaces");
+        r.bs[0] = Runtime::BSlot{};
+        r.consumed[0].clear();
+        Read(r).enqueue(0, prompt, 0);
+        r.bs[0].stop = true;
+        check(r.next_batch_window() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2 &&
+              r.ended.size() == 3 && r.ended.back() == 0, "cancel only the reading slot before its next pass");
     }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");

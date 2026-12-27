@@ -95,7 +95,8 @@ def reader():
         lines.put(l)
     lines.put(None)
 threading.Thread(target=reader, daemon=True).start()
-print("INFO engine=0.0.1" + (" text_prompt=1" if fit >= 2 else "") + (f" batch_slots={fit}" if fit >= 2 else "") +
+print("INFO engine=0.0.1" + (" batch_prefill=1" if "--packed" in args else "") +
+      (" text_prompt=1" if fit >= 2 else "") + (f" batch_slots={fit}" if fit >= 2 else "") +
       (" slot_cache=1" if "--slotcache" in args else "") + (" slot0_solo=1" if s0 else "") +
       (" solo_any_slot=1" if s0 and "--soloany" in args else ""), flush=True)
 print(f"READY {ready} stop", flush=True)
@@ -107,6 +108,7 @@ def reply(ids):            # the rest of the reply after what the prompt already
     k = max(k for k in range(len(R)) if k == 0 or ids[-k:] == R[:k])
     return R[k:]
 active = {}          # slot -> [tokens left, max_new, produced, the prompt's ids, every token it will answer]
+collecting = "--packed" in args
 held_slot = {}       # slot -> the ids its idle conversation holds
 def match(b, ids):   # what a slot's idle conversation covers of a prompt: its whole stream when that starts the prompt
     h = held_slot.get(b, [])
@@ -147,7 +149,7 @@ def window():        # one batch window: every active slot one token
 log = open(args[args.index("--log") + 1], "a") if "--log" in args else None
 while True:
     try:
-        line = lines.get(timeout=STEP if active else None)
+        line = lines.get(timeout=STEP if active and not collecting else None)
     except queue.Empty:
         line = ""
     if line is None or line == "QUIT":
@@ -209,6 +211,19 @@ while True:
             canonical = announced[hnum] + len(ids) - len(prompts[hnum])
             print(f"PT {canonical} {max_new} {len(ids)} {remaining}", flush=True)
             print(f"RESUME {reused}", flush=True)
+        if "--packed" in args and bslot is not None:
+            active[slot] = [toks[:], max_new, 0, [int(x) for x in ids], toks]
+            print(f"BADM {slot} 2 {len(ids)} {reused}", flush=True)
+            if len(active) == fit:
+                collecting = False
+                for b in active:
+                    print(f"BR {b} {len(active[b][3]) // 2} 100.0", flush=True)
+                deadline = time.monotonic() + 10
+                while not os.path.exists(log.name + '.release') and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                for b in active:
+                    print(f"BR {b} {len(active[b][3]) - 1} 200.0", flush=True)
+            continue
         # the prompt read: CH tokens a chunk, a PP line each; a BYIELD <s> gives way at a chunk boundary
         given = None
         for q in range(CH * (reused // CH + 1) if s0 else CH, len(ids) - 1, CH):
@@ -331,7 +346,7 @@ class ParallelService(unittest.TestCase):
     """The real ProcessEngine and Service over HTTP, the fake engine behind them."""
 
     def start(self, slots, fit=None, slot_cache=False, fail=False, ready=None, multi=None, drafts=False, counts=False,
-              nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, flexpt=False):
+              nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, flexpt=False, packed=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_engine.py"
         script.write_text(FAKE_BATCH, encoding="utf-8")
@@ -350,6 +365,7 @@ class ParallelService(unittest.TestCase):
         extra += ["--soloany"] if solo_any else []
         extra += ["--pms"] if pms else []
         extra += ["--flexpt"] if flexpt else []
+        extra += ["--packed"] if packed else []
         with mock.patch.object(subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
             self.engine = ProcessEngine("halo", extra)
@@ -377,6 +393,30 @@ class ParallelService(unittest.TestCase):
     def get(self, path):
         with urllib.request.urlopen(self.base + path, timeout=10) as r:
             return json.loads(r.read().decode())
+
+    def test_cold_prompts_share_the_read_phase_and_report_independent_progress(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.start(2, slot0_solo=True, solo_any=True, packed=True)
+        with ThreadPoolExecutor(2) as pool:
+            try:
+                requests = [pool.submit(self.chat, text) for text in ('x' * 310, 'y' * 720)]
+                deadline = time.monotonic() + 5
+                while True:
+                    slots = self.get('/slots')
+                    if len(slots) == 2 and all(s['prefill_done'] for s in slots):
+                        break
+                    self.assertLess(time.monotonic(), deadline, slots)
+                    time.sleep(0.01)
+                self.assertEqual(len({s['prompt_tokens'] for s in slots}), 2)
+                for s in slots:
+                    self.assertEqual(s['state'], 'prefill')
+                    self.assertEqual(s['prefill_done'], s['prompt_tokens'] // 2)
+                self.assertEqual(self.get('/metrics')['live']['queued'], 0)
+            finally:
+                Path(str(self.log) + '.release').touch()
+            for request in requests:
+                self.assertEqual(request.result(10)['choices'][0]['message']['content'], 'ok, done.')
+        self.assertEqual([r['prompt_ms'] for r in self.get('/metrics')['requests']], [200.0, 200.0])
 
     def test_the_engine_tokenizes_the_text_once_and_the_prompt_is_freed(self):
         self.start(2)

@@ -19,7 +19,8 @@ Protocol (one line each):
     after reserving the answer (exact prefix, equivalent bytes or turn checkpoint), and total held tokens.
     `BGEN`/`SGEN` then name the prompt where the ids go: `#<handle>[+<id>,...]` (the ids a request that ran in several
     engine runs adds after it); `PFREE <handle>` drops it.
-  * batch slots: `BGEN <slot> ...` -> `BADM <slot> <continues>`, `BT <slot> <id>`, `BDONE <slot> ...`; with
+  * batch slots: `BGEN <slot> ...` -> `BADM <slot> <continues> [prompt reused]`, `BR <slot> <pos> <ms>`
+    for scheduled prompt reads, `BT <slot> <id>`, `BDONE <slot> ...`; with
     `logprobs=K`, one `BP <slot> <id> <lp> [...]` line per kept pick ahead of its `BT` line;
     `BSTOP <slot>`; `BYIELD <slot>` makes a long prompt read give way (answered by `YIELDED <slot> <n>`).
   * solo in a slot (INFO solo_any_slot=1): `SGEN <slot> <max_new> [k=v ...] <ids>` (SGENI with embeddings) is a GEN on
@@ -120,7 +121,7 @@ def relay_auto_flags(line: str) -> bool:
 # First words of the stdout lines the server reads (or knowingly ignores); any other line is the engine talking to
 # its log, such as a device-side trap message.
 PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL ", "PT ", "RESUME ", "REUSED ", "DONE", "ERR",
-                  "BADM ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
+                  "BADM ", "BR ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
 
 
 def log_unparsed(line: str, log) -> None:
@@ -449,7 +450,7 @@ class ProcessEngine:
                     break                               # publish EOF, never the trailing DONE
             elif c == "B" and slot_q:
                 b1 = line[1] if len(line) > 1 else ""
-                if (b1 == "T" and line.startswith("BT ")) or (b1 == "P" and line.startswith("BP ")) \
+                if (b1 in ("T", "P", "R") and line[2:3] == " ") \
                         or (b1 == "D" and line.startswith("BDONE ")):     # a batch slot's own lines
                     # the slot field without split() on the common single-space form
                     j = 3 if b1 != "D" else 6
@@ -887,7 +888,10 @@ class ProcessEngine:
                 if line.startswith("BADM "):
                     f = line.split()
                     # BADM <slot> 1: continues, the admission's token already sent; 2: continues, no token yet (the slot's
-                    # first window makes it); 0: done
+                    # first window makes it); 0: done. A scheduled read gives its length and cached prefix.
+                    if len(f) == 5 and f[2] == "2":
+                        self.last = {"prompt_tokens": int(f[3]), "reused": int(f[4]), "prompt_ms": 0.0,
+                                     "prompt_read": 0, "generated": 0, "decode_ms": 0.0}
                     self._ctl_result = ("badm", len(f) >= 3 and f[2] in ("1", "2"), len(f) >= 3 and f[2] == "2")
                     return
             elif c == "Y":
@@ -1097,7 +1101,7 @@ class ProcessEngine:
 
     def generate_batched(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None):
         """--batch: run solo (GEN) while alone, move to a batch slot (BGEN) when others arrive, and return to solo
-        when left alone. Prompt reads and admissions take the control lines one at a time; a long read may give way
+        when left alone. Slot reads release control at admission. An inline read may give way
         to a much shorter waiting one (BYIELD). An early-leaving consumer is STOPped/BSTOPped and drained. The prompt
         goes to the engine once, as a text it tokenizes or as ids, and every run of the request names it by handle."""
         if not self.alive():
@@ -1206,6 +1210,8 @@ class ProcessEngine:
                     # batch of one.
                     any_slot = bool(self.info.get("solo_any_slot"))
                     alone = not any(self.slot_busy) and self.waiting == 0 and (any_slot or not self.info.get("slot0_solo"))
+                    if alone and self.info.get("batch_prefill") and not embeddings and not out and not any(meets()):
+                        alone = False
                     if alone and left > 1 and any_slot:
                         solo_slot = self.pick_slot(meets(), session)   # the slot holding the longest start, else a free one
                         if solo_slot is None:
@@ -1372,6 +1378,7 @@ class ProcessEngine:
                             yield None
                     self._note_first_reused(first, last0)
                     cont = bool(self._ctl_result and self._ctl_result[1])
+                    no_token = cont and self._ctl_result[2]
                     phase = "slot" if cont else "none"
                     while pending:
                         t = pending.pop(0)
@@ -1384,13 +1391,13 @@ class ProcessEngine:
                 holding = False
                 if not cont:
                     return
-                notok = bool(self._ctl_result and len(self._ctl_result) > 2 and self._ctl_result[2])
-                gen0 = len(out) if notok else len(out) - 1  # the admission's token, if any; the slot feeds it first
+                gen0 = len(out) if no_token else len(out) - 1
                 going_solo = False
                 slot_lp: list | None = None              # BP lines waiting for their BT line
                 count_window = self._count_window
                 while True:
-                    if not stop_sent and not going_solo and stop_soon is not None and stop_soon.is_set():
+                    if not stop_sent and not going_solo and (cancel.is_set() or
+                            (len(out) > gen0 and stop_soon is not None and stop_soon.is_set())):
                         self._send(f"BSTOP {slot}")             # the windows under way still come, then BDONE
                         stop_sent = True
                     try:
@@ -1405,7 +1412,13 @@ class ProcessEngine:
                         phase = "none"
                         raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
                     c = line[1] if len(line) > 1 else ""
-                    if c == "P":
+                    if c == "R" and line.startswith("BR "):
+                        _, _, position, elapsed = line.split()
+                        ms = float(elapsed)
+                        self.read_ms += ms - self.last["prompt_ms"]
+                        self.last.update(prompt_ms=ms, prompt_read=int(position) - self.last["reused"])
+                        yield None
+                    elif c == "P":
                         if line.startswith("BP "):             # a kept pick's logprobs, ahead of its BT line
                             fields = line.split()
                             del fields[:2]
@@ -1451,6 +1464,8 @@ class ProcessEngine:
                             f = line.split()
                             self._note_bdone(slot, f)
                             self._bdone_last(f)
+                            if f[3] == "ram":
+                                raise EngineError("the engine stopped reading the prompt because RAM is critical")
                             # the slot holds the prompt and every token fed (all but the last)
                             self._hold(slot, run_size + len(out) - gen0 - 1 if len(out) > gen0 else 0)
                             note(slot)

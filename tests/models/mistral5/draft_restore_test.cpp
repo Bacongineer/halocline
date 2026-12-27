@@ -112,6 +112,36 @@ int main(int argc, char** argv) {
     if (!success(session->decode_window(request)) || !check_restore(*session, "full acceptance", false)) return 1;
 
     halo::model::ModelSession* sessions[] = {session.get(), peer.get()};
+    std::vector<int32_t> words[2] = {std::vector<int32_t>(129), std::vector<int32_t>(97)};
+    halo::model::PrefillRequest reads[2];
+    auto next_pick = [&](int i, int32_t& result) {
+        halo::model::DecodeRequest d;
+        d.tokens = &words[i].back();
+        d.pos = reads[i].n_tokens;
+        d.n_tokens = 1;
+        d.next_token = &result;
+        return success(sessions[i]->decode_window(d));
+    };
+    int32_t expected[2];
+    for (int i = 0; i < 2; ++i) {
+        for (size_t j = 0; j < words[i].size(); ++j) words[i][j] = tokens[(j + i) % 4] + i;
+        reads[i].tokens = words[i].data();
+        reads[i].n_tokens = reads[i].total_tokens = (int) words[i].size() - 1;
+        if (!success(sessions[i]->prefill_chunk(reads[i]))) return 1;
+        sessions[i]->end_prompt();
+        if (!next_pick(i, expected[i])) return 1;
+    }
+    halo::model::ModelSession* duplicate[] = {session.get(), session.get()};
+    if (session->prefill_batch(duplicate, reads, 2).ok()) return 1;
+    if (!success(session->prefill_batch(sessions, reads, 2))) return 1;
+    session->end_prompt();
+    for (int i = 1; i >= 0; --i) {
+        int32_t pick;
+        if (!next_pick(i, pick) || pick != expected[i]) {
+            std::printf("FAIL: packed prompt changed slot %d's greedy pick\n", i);
+            return 1;
+        }
+    }
     halo::model::DecodeRequest batch[2]{};
     batch[0].tokens = tokens;
     batch[1].tokens = tokens + 1;

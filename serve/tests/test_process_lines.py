@@ -64,6 +64,13 @@ class PumpLines(unittest.TestCase):
         self.assertEqual(e.info, {"engine": "fake"})
         self.assertEqual(e.prompt_q.get_nowait(), "PROMPT 3 12\n")
 
+    def test_prompt_progress_belongs_to_its_slot(self):
+        e = self.pump(["BR 1 25 20.0\n", "BR 0 43 18.0\n", "BT 1 7\n"], slots=2)
+        self.assertEqual(e.slot_q[0].get_nowait(), "BR 0 43 18.0\n")
+        self.assertEqual(e.slot_q[1].get_nowait(), "BR 1 25 20.0\n")
+        self.assertEqual(e.slot_q[1].get_nowait(), "BT 1 7\n")
+        self.assertIsNone(e.lines.get_nowait())
+
     def test_slot_lines_route_with_crlf_and_extra_spacing(self):
         e = self.pump(["BT  1 7 8\r\n", "BP 1 7 -0.25\r\n", "BDONE 1 3 stop 1.0 0 0\r\n"], slots=2)
         self.assertEqual([e.slot_q[1].get_nowait(), e.slot_q[1].get_nowait(), e.slot_q[1].get_nowait()],
@@ -323,6 +330,18 @@ class BatchSlotLines(unittest.TestCase):
                     e.slot_q[1].put(line)
         e._send = arm
         return e
+
+    def test_batch_prompt_time_and_reuse_are_not_decode(self):
+        e = self.batch_engine(["BR 1 3 10.0\n", "BR 1 4 18.0\n", "BT 1 9\n", "BDONE 1 1 stop 4.0 0 0\n"])
+        e.lines.get_nowait()
+        e.lines.get_nowait()
+        e.lines.put("PMATCH 1 0:0 2:2\n")
+        e.lines.put("BADM 1 2 5 2\n")
+        events = list(e.generate_batched([1, 2, 3, 4, 5], 4, {}, threading.Event()))
+        self.assertEqual(events, [None, None, 9])
+        self.assertEqual((e.last['prompt_tokens'], e.last['reused'], e.last['prompt_ms'], e.last['decode_ms']),
+                         (5, 2, 18.0, 4.0))
+        self.assertEqual(e.slot_held[1], 5)
 
     def test_a_bt_window_carries_its_logprobs_and_bdone_figures(self):
         e = self.batch_engine([

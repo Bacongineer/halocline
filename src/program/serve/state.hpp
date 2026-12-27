@@ -48,6 +48,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -226,8 +227,12 @@ public:
     uint64_t shed_drop{};
     std::string line{};
     // ---- --batch: the slots of the batch windows
+    struct PromptSlice { int slot, rows; };
     struct BSlot {
         bool active = false, stop = false;
+        bool decoding() const { return active && read_at < 0; }
+        // A scheduled prompt owns its slot immediately. Only positions below read_at have state.
+        int64_t read_at = -1, read_root = -1, read_turn = -1, read_check = 0;
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
         int64_t p = 0;                 ///< its position
         int64_t produced = 0, max_new = 0;

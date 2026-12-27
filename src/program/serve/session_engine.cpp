@@ -2,6 +2,7 @@
 #include "session_engine.hpp"
 
 #include "batch_plan.hpp"
+#include "prompt_batch.hpp"
 #include "decode_loop.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/core/device.hpp"
@@ -22,7 +23,6 @@ namespace halo::program::serve {
 namespace {
 
 constexpr int32_t kEmbeddingsMagic = 0x31455653;
-
 class SessionRuntime;
 struct SlotWin;
 
@@ -135,6 +135,7 @@ public:
         // facts from. A counted prompt needs the room before anything is encoded, and these are the options the encode
         // sites build, so they hold whether or not the weights are in memory yet.
         std::string start_words = identity_words() + sessions_[0]->info_words();
+        if (batches_prompts()) start_words += " batch_prefill=1";
         if (o.vision_in_engine) {
             const std::string vw = sessions_[0]->vision_media_words();
             start_words += " " + (vw.empty() ? halo::vision::media_words(halo::vision::Geometry{},
@@ -159,6 +160,13 @@ public:
         int k = 0, match = 0, t = 1;
     };
     bool next_batch_window() override;
+    bool batches_prompts() {
+        return o.batch > 1 && prompt_batch_rows() >= o.batch && !halo::kernels::cvec().loaded();
+    }
+    int prompt_batch_rows() const { return sessions_[0]->prefill_batch_rows(); }
+    void end_prompt(int b) { sessions_[(size_t) b]->end_prompt(); }
+    bool read_prompts(std::span<const PromptSlice> parts);
+    bool save_prompt(int b, ConvCheckpoint& ck);
     void slot_window_begin(int b, SlotWin& w, int limit, int cap_t = 0, const SfxProposal* sfx_hint = nullptr);
     bool slot_window_finish(int b, SlotWin& w);
     bool slot_window_accept(int b, SlotWin& w);
@@ -541,6 +549,10 @@ private:
     std::string think_open_, think_close_;
     std::vector<std::unique_ptr<halo::model::ModelSession>> sessions_;
     std::vector<halo::kernels::SamplerParams> slot_sampling_;
+    PromptBatch reads_;
+    std::vector<halo::model::ModelSession*> peers_;
+    std::vector<halo::model::PrefillRequest> prompt_reads_;
+    int mixed_rows_ = kDecodeChunk;
     int active_ = 0;
 };
 
@@ -745,11 +757,6 @@ public:
     void decode_end() {}
 
 private:
-    // Keep full configured prompt blocks while reading alone; halve the chunk while active batch
-    // slots decode, with decode windows run for half the chunk's wall time so neither side starves.
-    static constexpr int64_t kDecodeChunk = 512;
-    static constexpr double kDecodeShare = 0.5;
-    static constexpr double kMixedTargetMs = 75.0;
     int64_t il_chunk_ = kDecodeChunk;
     int64_t solo_prompt_chunk() const {
         int64_t chunk = 16384;
@@ -780,6 +787,10 @@ private:
         return Flow::proceed;
     }
     Flow read_to(int64_t to) override;
+    bool batch_prefill() const override {
+        return runtime_.admit_slot >= 0 && !geni && !ppl && rt_.batches_prompts() &&
+               n - 1 - read_from > runtime_.o.short_read && !runtime_.halted();
+    }
     halo::model::Result read_short_span(int64_t end);
     bool can_yield(int64_t q, int ys) const;
     bool park_read(int64_t q, int ys, std::string& e, int64_t chunk);
@@ -1092,20 +1103,51 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
     return true;
 }
 
+bool SessionRuntime::read_prompts(std::span<const PromptSlice> parts) {
+    peers_.clear();
+    prompt_reads_.clear();
+    for (const auto& part : parts) {
+        const auto b = (size_t) part.slot;
+        const auto& sl = bs[b];
+        peers_.push_back(sessions_[b].get());
+        auto& req = prompt_reads_.emplace_back();
+        req.tokens = sl.ids.data() + sl.read_at;
+        req.pos = sl.read_at;
+        req.n_tokens = part.rows;
+        req.total_tokens = (int) (sl.p - sl.read_at);
+        req.more = req.n_tokens < req.total_tokens;
+    }
+    auto& lead = *peers_.front();
+    const auto result = parts.size() == 1 ? lead.prefill_chunk(prompt_reads_.front())
+                                          : lead.prefill_batch(peers_.data(), prompt_reads_.data(), (int) parts.size());
+    if (!result.ok()) err = result.message;
+    return result.ok();
+}
+
+bool SessionRuntime::save_prompt(int b, ConvCheckpoint& ck) {
+    const int prev = active_;
+    set_active(b);
+    const auto saved = save_running_now(ck.state_a, (int64_t) ck.ids.size());
+    set_active(prev);
+    if (!saved.ok()) err = saved.message;
+    return saved.ok();
+}
+
 // One window of every active slot.  A model that does not batch decodes them one session at a time: the slot's drafts as a
 // solo window takes them, then the drafts of its next window, which run while its tokens go out.  A model that does packs the
 // windows into groups of at most batch_rows() rows (first fit); a group of several runs as one batch through the weights,
 // a lone window as a solo one, and every slot then finishes as above.
 bool SessionRuntime::next_batch_window() {
     std::vector<int> act;
-    for (int b = 0; b < (int) bs.size(); ++b)
-        if (bs[(size_t) b].active) act.push_back(b);
-    if (act.empty()) return true;
     const auto failed = [&](const std::string& m) {
         std::printf("ERR %s\n", m.c_str());
         set_active(0);
         return false;
     };
+    if (!reads_.step(*this, &mixed_rows_)) return failed(err);
+    for (int b = 0; b < (int) bs.size(); ++b)
+        if (bs[(size_t) b].decoding()) act.push_back(b);
+    if (act.empty()) return true;
     const int cap = sessions_[(size_t) act[0]]->batch_rows();
     if (cap <= 0) {
         SlotWin w;

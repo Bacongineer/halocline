@@ -743,7 +743,9 @@ class Service:
                 st, tok_s = by_slot[i]
                 prompt, gen = int(st.get("prompt_tokens") or 0), int(st.get("generated") or 0)
                 decoding = st.get("first_token") is not None
-                done = prompt if decoding else (min(progress[0], prompt) if progress and reading == [i] else None)
+                done = prompt if decoding else st.get("prefill_done")
+                if done is None and progress and reading == [i]:
+                    done = min(progress[0], prompt)
                 windows = st.get("windows") or 0
                 row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"),
                            tok_s=tok_s, generated=gen, max_tokens=st.get("max_tokens"),
@@ -1297,9 +1299,11 @@ class Service:
                 s = dict(s)
             if s.get("first_token") is None:
                 pr = getattr(self.engine, "progress", None)   # (position, prompt tokens); a reused prefix counts as read
+                if "prefill_done" in s:
+                    pr = (s["prefill_done"], s["prompt_tokens"])
                 done = f"{pr[0]}/{pr[1]}" if pr and pr[1] else f"{s.get('prompt_tokens', 0)}"   # as read
                 # the engine's average over the tokens it read for this request (a reused prefix is not in it)
-                pp = getattr(self.engine, "prefill_tok_s_mean", None) if pr and pr[1] else None
+                pp = s.get("prefill_rate", getattr(self.engine, "prefill_tok_s_mean", None)) if pr and pr[1] else None
                 speed = f" {pp:.0f}t/s" if pp and pp > 0 else ""
                 with self.status_lock:
                     slot = self._slot_of(st if st is not None else self.status)
@@ -1500,6 +1504,11 @@ class Service:
                                     budget, grace = self.answer_budget_grace(budget_req, max_new, budget)
                                     budget_ready = True
                                 if t is None:               # heartbeat
+                                    read = getattr(self.engine, "last", None)
+                                    if par and read is not before and read and "prompt_read" in read and not n:
+                                        with self.status_lock:
+                                            st["prefill_done"] = read.get("reused", 0) + read["prompt_read"]
+                                            st["prefill_rate"] = 1000 * read["prompt_read"] / read["prompt_ms"] if read["prompt_ms"] else None
                                     if physical is not None and (st.get("prompt_tokens") != physical or st.get("max_tokens") != max_new):
                                         with self.status_lock:
                                             st.update(prompt_tokens=physical, max_tokens=max_new)

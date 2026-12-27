@@ -79,8 +79,7 @@ Flow Runtime::dispatch() {
         }
         if (!got && !next_line(line)) return Flow::quit;
     }
-    // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
-    // request's prompt and first token as a GEN 1, then continues it in that slot
+    // BGEN reserves the slot for admission. BSTOP applies to either its prompt read or its decode.
     if (line.rfind("BSTOP ", 0) == 0) {
         const int b = std::atoi(line.c_str() + 6);
         if (b >= 0 && b < (int) bs.size() &&

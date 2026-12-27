@@ -127,6 +127,10 @@ protected:
     /// `ppl=K`: opens chunk K of the gate's base, with at most `most_rows` scored per window.
     Flow begin_quality_gate(const std::string& base, const std::string& out, int most_rows);
     Flow read_prompt();
+    virtual bool batch_prefill() const { return false; }
+    Flow queue_prompt();
+    void start_slot(BSlot& sl);
+    bool leave_view();
     virtual Flow decode() = 0;
     Flow complete();
     template <class B> Flow decode_loop(B& b);

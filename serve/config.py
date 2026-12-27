@@ -532,7 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"requests served at once, 1..{PARALLEL_MAX} (default 1: one at a time); more requests wait "
                          "their turn. --max-context is shared: each slot holds that divided by N (so 4 slots of 262144 "
                          "need --max-context 1048576, or --slot-full-context). The slots' KV cache comes out of the "
-                         "expert cache")
+                         "expert cache. Sharing prompt rows can delay the first reply in a burst.")
     ap.add_argument("--slot-full-context", action="store_true",
                     help="with --parallel, give every slot the whole --max-context instead of an equal part: N slots "
                          "cost N times the KV cache")

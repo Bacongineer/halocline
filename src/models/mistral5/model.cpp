@@ -3270,10 +3270,6 @@ public:
         }
     }
 
-    void store_target_kv_bf16(int si, int64_t pos, int T, const float* k, const float* v) {
-        store_target_kv_bf16_into(*this, si, pos, T, k, v, stream_);
-    }
-
     static void store_target_kv_fp8_into(Session& s, int si, int64_t pos, int T, const float* k, const float* v,
                                          cudaStream_t st) {
         using namespace kernels;
@@ -3281,10 +3277,6 @@ public:
         const uint8_t* host = s.kv_streamed() ? s.kv_host_fp8_[(size_t) si] : nullptr;
         const int64_t ring = s.target_ring_cells();
         store_sparse_kv_fp8_rows_ring(s.target_dev8(si), host, keep, (int) ring, s.target_tags(si), pos, T, k, v, st);
-    }
-
-    void store_target_kv_fp8(int si, int64_t pos, int T, const float* k, const float* v) {
-        store_target_kv_fp8_into(*this, si, pos, T, k, v, stream_);
     }
 
     struct DevServiceRun {
@@ -4813,6 +4805,102 @@ public:
         return true;
     }
 
+    int prefill_batch_rows() const override {
+        return layer_major_ || m_->sessions > kMaxRows ? 0 : std::min(prefill_rows_, kMaxPrefillRows);
+    }
+
+    bool prompt_history(const model::PrefillRequest& r, int64_t pos, int rows) {
+        if (!draft_) return true;
+        if (!mtp_enabled_) {
+            mtp_history_valid_ = false;
+            tail_cell_ = -1;
+            return true;
+        }
+        const int64_t keep = (mtp_window_ > 0 ? mtp_cells_ : max_ctx_) + 64;
+        return update_mtp_history(pos, rows, r.total_tokens - (pos - r.pos) - rows < keep);
+    }
+
+    Result prefill_batch(model::ModelSession* const* peers, const model::PrefillRequest* reqs, int n) override {
+        if (!peers || !reqs || n < 2 || n > kMaxRows || peers[0] != this)
+            return fail("mistral5: invalid prompt batch");
+        std::lock_guard<std::mutex> run_lock(m_->run_mu);
+        Session* ss[kMaxRows];
+        int rows = 0;
+        int64_t extent = 0;
+        bool cold = false;
+        const int cap = prefill_batch_rows();
+        for (int i = 0; i < n; ++i) {
+            auto* s = dynamic_cast<Session*>(peers[i]);
+            if (!s || s->m_ != m_ || std::find(ss, ss + i, s) != ss + i)
+                return fail("mistral5: prompt batch requires distinct sessions of one model");
+            ss[i] = s;
+            const auto& r = reqs[i];
+            if (!r.tokens || r.n_tokens < 1 || r.n_tokens > cap - rows || r.pos < 0 || r.pos > s->max_ctx_ - r.n_tokens)
+                return fail("mistral5: invalid prompt segment");
+            rows += r.n_tokens;
+            extent = std::max(extent, r.pos + r.n_tokens);
+            cold |= r.pos == 0;
+        }
+        std::string e;
+        if (!m_->finish_pending_refills(e)) return fail(e);
+        if (cold) m_->release_resident_homes();
+        for (int i = 0; i < n; ++i) {
+            Session& s = *ss[i];
+            const auto& r = reqs[i];
+            if (r.pos == 0 && !s.reset_state()) return fail("mistral5: clearing the state failed");
+            s.use_rows(s.decode_rows_);
+            if (Result z = s.settle(r.pos); !z.ok()) return z;
+            if (!s.ensure_indexer_cells(r.pos + r.n_tokens, e)) return fail(e);
+            if (!s.wait_restore_on(stream_) || (&s != this &&
+                (cudaEventRecord(s.decode_setup_done_, s.stream_) != cudaSuccess ||
+                 cudaStreamWaitEvent(stream_, s.decode_setup_done_, 0) != cudaSuccess)))
+                return fail("mistral5: prompt batch setup failed");
+        }
+        int block = 0;
+        if (!map_prompt_scratch(rows, kv_streamed() ? extent : 0, block, e)) return fail(e);
+        int32_t packed[kMaxPrefillRows];
+        BatchSeg segments[kMaxRows];
+        for (int first = 0, offset = 0; first < n;) {
+            const int begin = first;
+            int count = 0, used = 0;
+            while (first < n && used < block) {
+                const auto& r = reqs[first];
+                const int take = std::min(block - used, r.n_tokens - offset);
+                BatchSeg& part = segments[count++];
+                part = {ss[first], r.tokens + offset, r.pos + offset, used, take};
+                part.skip = !kv_fp8_ && (sparse_force_ == SparseForceMode::Bypass ||
+                    (sparse_force_ == SparseForceMode::Auto && skip_sparse_selection(part.pos, take, kSparseTopK)));
+                std::copy_n(part.tokens, take, packed + used);
+                used += take;
+                offset += take;
+                if (offset == r.n_tokens) { ++first; offset = 0; }
+            }
+            if (!forward_rows(packed, 0, used, false, draft_, false, nullptr, false, nullptr, -1, -1, false,
+                              {segments, (size_t) count})) return fail("mistral5: prompt batch forward failed");
+            // History uses each owner's drafter and stream. Hand the one row arena back before its next use.
+            const auto& arena = used > kMaxRows ? prefill_rows_layout_ : decode_rows_;
+            for (int i = 0; draft_ && i < count; ++i) {
+                const BatchSeg& part = segments[i];
+                Session& s = *part.s;
+                if (&s != this && (cudaEventRecord(batch_done_, stream_) != cudaSuccess ||
+                                   cudaStreamWaitEvent(s.stream_, batch_done_, 0) != cudaSuccess))
+                    return fail("mistral5: prompt history wait failed");
+                s.tc_split_valid_ = false;
+                s.use_rows(arena);
+                s.input_rows_ += (size_t) part.row0 * kH;
+                s.hid_ += (size_t) part.row0 * kH;
+                const bool ok = s.prompt_history(reqs[begin + i], part.pos, part.rows);
+                s.tc_split_valid_ = false;
+                s.use_rows(s.decode_rows_);
+                if (!ok || (&s != this && (cudaEventRecord(s.decode_setup_done_, s.stream_) != cudaSuccess ||
+                                           cudaStreamWaitEvent(stream_, s.decode_setup_done_, 0) != cudaSuccess)))
+                    return fail("mistral5: prompt history update failed");
+            }
+            if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: prompt batch failed");
+        }
+        return {};
+    }
+
     Result prefill_chunk(const model::PrefillRequest& r) override {
         std::lock_guard<std::mutex> run_lock(m_->run_mu);
         {
@@ -4875,22 +4963,9 @@ public:
                                 return fail("mistral5: layer-major forward failed");
                             }
                             if (last_layer) {
-                                if (draft_ && mtp_enabled_) {
-                                    if (!stage_embeddings(r.tokens + span_at + bo, bn))
-                                        return fail("mistral5: layer-major embedding restage failed");
-                                    int64_t skip_before = -1;
-                                    if (r.total_tokens > 0) {
-                                        const int64_t final_end = r.pos + r.total_tokens;
-                                        const int64_t keep = (mtp_window_ > 0 ? mtp_cells_ : max_ctx_) + 64;
-                                        if (final_end > keep) skip_before = final_end - keep;
-                                    }
-                                    const bool keep_history = skip_before < 0 || bp + bn > skip_before;
-                                    if (!update_mtp_history(bp, bn, keep_history))
-                                        return fail("mistral5: the drafter history failed");
-                                } else if (draft_) {
-                                    mtp_history_valid_ = false;
-                                    tail_cell_ = -1;
-                                }
+                                if (draft_ && mtp_enabled_ && !stage_embeddings(r.tokens + span_at + bo, bn))
+                                    return fail("mistral5: layer-major embedding restage failed");
+                                if (!prompt_history(r, bp, bn)) return fail("mistral5: the drafter history failed");
                                 if (cudaStreamSynchronize(stream_) != cudaSuccess) {
                                     halo::log::error("halo mistral5",
                                                      "layer-major block sync failed at layer %zu off %d n %d: %s", li,
@@ -4923,19 +4998,7 @@ public:
             std::string e;
             if (!ensure_indexer_cells(p + n, e)) return fail(e);
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
-            if (draft_ && mtp_enabled_) {
-                int64_t skip_before = -1;
-                if (r.total_tokens > 0) {
-                    const int64_t final_end = r.pos + r.total_tokens;
-                    const int64_t keep = (mtp_window_ > 0 ? mtp_cells_ : max_ctx_) + 64;
-                    if (final_end > keep) skip_before = final_end - keep;
-                }
-                const bool keep_history = skip_before < 0 || p + n > skip_before;
-                if (!update_mtp_history(p, n, keep_history)) return fail("mistral5: the drafter history failed");
-            } else if (draft_) {
-                mtp_history_valid_ = false;
-                tail_cell_ = -1;
-            }
+            if (!prompt_history(r, p, n)) return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
             at += n;
             if (r.progress) r.progress(at);
@@ -8648,25 +8711,26 @@ private:
     // single-row decode-window call every argument here is fixed for the session - fixed buffers,
     // the layer's fixed state/history/weight addresses, t = 0, and no settle copies (T - 1 == 0).
     // Nothing varies with the row position, so the capture stays valid for the session lifetime.
-    bool gdp_sequence(const LayerW& b, int T, bool save_state_rows) {
+    bool gdp_sequence(const LayerW& b, int T, bool save_state_rows, Session& owner,
+                      const float* input, float* output) {
         using namespace kernels;
-        float* state = gdp_state_ + ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
-        float* hist_base = conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
+        float* state = owner.gdp_state_ + ((size_t) b.gdp_index * kGdpHeads * kGdpV * kGdpK);
+        float* hist_base = owner.conv_state_ + (size_t) b.gdp_index * 3 * kConvCh;
         float* qhist = hist_base;
         float* khist = hist_base + 3 * 3072;
         float* vhist = hist_base + 3 * 3072 + 3 * 9216;
         pbegin(kProfProj, kProfBucketGdp);
         if (T <= 8 && !hk::bf16_tc_on()) {
             if (!gdp_window({{b.gdp_wq, b.gdp_wk, b.gdp_wv, b.gdp_wo_gate, b.gdp_wdecay, b.gdp_wbeta},
-                             {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, norm_, T))
+                             {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, input, T))
                 return false;
         } else {
-            if (!proj(b.gdp_wq, norm_, qraw_, kH, 3072, T)) return false;
-            if (!proj(b.gdp_wk, norm_, kraw_, kH, 9216, T)) return false;
-            if (!proj(b.gdp_wv, norm_, vraw_, kH, 4608, T)) return false;
-            if (!proj(b.gdp_wo_gate, norm_, gdp_gate_, kH, 1536, T)) return false;
-            if (!proj(b.gdp_wdecay, norm_, decay_, kH, 24, T)) return false;
-            if (!proj(b.gdp_wbeta, norm_, beta_, kH, 72, T)) return false;
+            if (!proj(b.gdp_wq, input, qraw_, kH, 3072, T)) return false;
+            if (!proj(b.gdp_wk, input, kraw_, kH, 9216, T)) return false;
+            if (!proj(b.gdp_wv, input, vraw_, kH, 4608, T)) return false;
+            if (!proj(b.gdp_wo_gate, input, gdp_gate_, kH, 1536, T)) return false;
+            if (!proj(b.gdp_wdecay, input, decay_, kH, 24, T)) return false;
+            if (!proj(b.gdp_wbeta, input, beta_, kH, 72, T)) return false;
         }
         pend();
         pbegin(kProfGdp, kProfBucketGdp);
@@ -8731,7 +8795,7 @@ private:
         }
         pend();
         pbegin(kProfProj, kProfBucketGdp);
-        if (!proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T)) return false;
+        if (!proj(b.gdp_wo, gdp_gated_, output, 1536, kH, T)) return false;
         pend();
         return true;
     }
@@ -8745,7 +8809,7 @@ private:
         cudaGraphExec_t ex = nullptr;
         bool ok = cudaStreamBeginCapture(stream_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
         if (ok) {
-            ok = gdp_sequence(b, T, false);
+            ok = gdp_sequence(b, T, false, *this, norm_, update_);
             if (cudaStreamEndCapture(stream_, &g) != cudaSuccess || g == nullptr) ok = false;
         }
         if (ok) ok = cudaGraphInstantiateWithFlags(&ex, g, 0) == cudaSuccess && ex != nullptr;
@@ -8920,7 +8984,7 @@ private:
     bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows,
                       const float* embed_override = nullptr, bool is_decode = false,
                       uint16_t* span_streams = nullptr, int layer_begin = -1, int layer_end = -1,
-                      bool pre_capture = false) {
+                      bool pre_capture = false, std::span<const BatchSeg> prompts = {}) {
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
@@ -9086,22 +9150,20 @@ private:
                 } else if (!publish_host_router(b.moe_index, T)) return false;
                 pend();
             }
-            if (b.mixer_kind == 0) {
-                // Eager capture: every GDP layer graph is captured on the first eligible decode call before
-                // any kernel of that call runs, so a capture failure leaves session state untouched and the
-                // row runs direct. A failed launch still fails the row.
-                if (graph_eligible && !graph_poisoned_) {
-                    // A failed graph launch is never re-run as a direct sequence (design rule: state
-                    // updates execute exactly once).
+            // Mixers use a private history and causal position. The router, experts and dense layers
+            // operate on all packed rows, with one scratch arena and stream for the whole layer.
+            auto mix = [&](Session& owner, int row, int64_t pos, int T, bool skip_selection) -> bool {
+                const float* input = norm_ + (size_t) row * kH;
+                float* output = update_ + (size_t) row * kH;
+                if (!prompts.empty()) invalidate_tc_split(input);
+                if (b.mixer_kind == 0) {
+                    if (!graph_eligible || graph_poisoned_)
+                        return gdp_sequence(b, T, save_state_rows, owner, input, output);
                     if (cudaGraphLaunch(graphs_[graph_plan_key(b.gdp_index, kv_fp8_, hk::bf16_tc_on())],
-                                        (cudaStream_t) stream_) != cudaSuccess) {
-                        disable_graphs();
-                        return false;
-                    }
-                } else {
-                    if (!gdp_sequence(b, T, save_state_rows)) return false;
+                                        (cudaStream_t) stream_) == cudaSuccess) return true;
+                    disable_graphs();
+                    return false;
                 }
-            } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
                 uint16_t* vc = nullptr;
@@ -9109,12 +9171,12 @@ private:
                 uint8_t* kv8 = nullptr;
                 uint8_t* ik8 = nullptr;
                 if (kv_fp8_) {
-                    kv8 = target_dev8(si);
-                    ik8 = ik_base8(si);
+                    kv8 = owner.target_dev8(si);
+                    ik8 = owner.ik_base8(si);
                 } else {
-                    kc = target_dev_k(si);
-                    vc = target_dev_v(si);
-                    ikc = ik_base(si);
+                    kc = owner.target_dev_k(si);
+                    vc = owner.target_dev_v(si);
+                    ikc = owner.ik_base(si);
                 }
                 const int64_t stage_prefix = pos + T;
                 const int64_t stage_gather =
@@ -9142,7 +9204,7 @@ private:
                         if (h0 < b) {
                             const int64_t n = b - h0;
                             if (cudaMemcpyAsync(kv_stage_fp8_ + (size_t) h0 * row,
-                                                kv_host_fp8_[(size_t) si] +
+                                                owner.kv_host_fp8_[(size_t) si] +
                                                     (size_t) (h0 - kv_resident_) * row,
                                                 (size_t) n * row, cudaMemcpyDefault,
                                                 kv_stage_stream_) != cudaSuccess)
@@ -9166,12 +9228,12 @@ private:
                         if (h0 < b) {
                             const int64_t n = b - h0;
                             if (cudaMemcpyAsync(kv_stage_k_ + (size_t) h0 * kSparseHeadDim,
-                                                kv_host_k_[(size_t) si] +
+                                                owner.kv_host_k_[(size_t) si] +
                                                     (size_t) (h0 - kv_resident_) * kSparseHeadDim,
                                                 (size_t) n * row, cudaMemcpyDefault, kv_stage_stream_) !=
                                     cudaSuccess ||
                                 cudaMemcpyAsync(kv_stage_v_ + (size_t) h0 * kSparseHeadDim,
-                                                kv_host_v_[(size_t) si] +
+                                                owner.kv_host_v_[(size_t) si] +
                                                     (size_t) (h0 - kv_resident_) * kSparseHeadDim,
                                                 (size_t) n * row, cudaMemcpyDefault, kv_stage_stream_) !=
                                     cudaSuccess)
@@ -9196,22 +9258,22 @@ private:
                 const uint16_t* sparse_w[5] = {b.sa_wq, b.sa_wk, b.sa_wv, b.idx_wk, b.idx_wproj};
                 float* sparse_y[5] = {sa_q_, sa_k_, sa_v_, idx_kraw_, idx_w_};
                 const int sparse_out[5] = {4096, 256, 256, 128, 4};
-                if (!proj_batch(sparse_w, sparse_y, sparse_out, skip_selection ? 4 : 5, norm_, kH, T)) return false;
+                if (!proj_batch(sparse_w, sparse_y, sparse_out, skip_selection ? 4 : 5, input, kH, T)) return false;
                 pend();
                 pbegin(kProfSparseAttn, kProfBucketSparse);
                 // Rows [pos, pos + T) are dirty from here on, KV and indexer rows alike. Raise before the stores
                 // enqueue, so a store that fails to enqueue cannot hide a written row from the next reset.
-                dirty_target_.raise(pos + T);
-                reuse_state_.mark_target_rows(pos);
+                owner.dirty_target_.raise(pos + T);
+                owner.reuse_state_.mark_target_rows(pos);
                 if (graph_seq) {
                     if (!store_sparse_kv_fp8_rows_dyn_ring(
-                            kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
-                            target_tags(si), pos_dev_, 0, T, sa_k_, sa_v_, stream_))
+                            kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
+                            owner.target_tags(si), pos_dev_, 0, T, sa_k_, sa_v_, stream_))
                         return false;
                 } else if (kv_fp8_) {
-                    store_target_kv_fp8(si, pos, T, sa_k_, sa_v_);
+                    store_target_kv_fp8_into(owner, si, pos, T, sa_k_, sa_v_, stream_);
                 } else {
-                    store_target_kv_bf16(si, pos, T, sa_k_, sa_v_);
+                    store_target_kv_bf16_into(owner, si, pos, T, sa_k_, sa_v_, stream_);
                 }
                 if (stage_kv) {
                     if (cudaEventRecord(kv_store_done_, stream_) != cudaSuccess ||
@@ -9220,13 +9282,13 @@ private:
                     if (kv_fp8_) {
                         if (!stage_copy(pos, recent_start)) return false;
                         if (recent_start < stage_prefix)
-                            stage_kv_fp8_recent(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
-                                                (int) target_ring_cells(), target_tags(si), (int) recent_start,
+                            stage_kv_fp8_recent(kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                (int) target_ring_cells(), owner.target_tags(si), (int) recent_start,
                                                 (int) stage_prefix, kv_stage_fp8_, kv_stage_stream_);
                     } else {
                         if (recent_start < pos)
-                            stage_kv_bf16_recent(kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
-                                                 (int) kv_resident_, (int) target_ring_cells(), target_tags(si),
+                            stage_kv_bf16_recent(kc, vc, owner.kv_host_k_[(size_t) si], owner.kv_host_v_[(size_t) si],
+                                                 (int) kv_resident_, (int) target_ring_cells(), owner.target_tags(si),
                                                  (int) recent_start, (int) pos, kv_stage_k_, kv_stage_v_, kv_stage_stream_);
                         store_sparse_kv_rows(kv_stage_k_, kv_stage_v_, (int) pos, sa_k_, sa_v_, kSparseHeadDim, T,
                                              kv_stage_stream_);
@@ -9235,7 +9297,7 @@ private:
                 }
                 invalidate_tc_split(idx_qin_);
                 if (!skip_selection) {
-                    layernorm_rows(norm_, b.idx_qin_w, b.idx_qin_b, kH, T, kIdxEps, idx_qin_, stream_,
+                    layernorm_rows(input, b.idx_qin_w, b.idx_qin_b, kH, T, kIdxEps, idx_qin_, stream_,
                                    fuse_wide_q8 ? native_act_ : nullptr);
                     if (fuse_wide_q8)
                         mark_native_q8(idx_qin_, kH, T);
@@ -9280,16 +9342,16 @@ private:
                         const int64_t stride = (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes;
                         if (kv_union_ws_ != nullptr && kv_union_remap_ != nullptr &&
                             gather_kv_rows_fp8_split_batch_ring_union(
-                                kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
-                                target_tags(si), idx_dev_, 0, pos_dev_, T, kv_scratch_fp8_, kv_union_remap_,
+                                kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
+                                owner.target_tags(si), idx_dev_, 0, pos_dev_, T, kv_scratch_fp8_, kv_union_remap_,
                                 kv_union_ws_, stream_)) {
                             if (!sparse_attn_fp8_dyn_k(sa_q_, kv_scratch_fp8_, 0, kv_union_remap_, pos_dev_, T,
                                                        kSparseHeads, 1.0f / 16.0f, sa_attn_, stream_, splits,
                                                        attn_split_out_, attn_split_m_, attn_split_l_))
                                 return false;
                         } else if (!gather_kv_rows_fp8_split_batch_ring_dyn(
-                                       kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
-                                       (int) target_ring_cells(), target_tags(si), idx_dev_, pos_dev_, T,
+                                       kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                       (int) target_ring_cells(), owner.target_tags(si), idx_dev_, pos_dev_, T,
                                        kv_scratch_fp8_, stride, stream_) ||
                                    !sparse_attn_fp8_dyn_k(sa_q_, kv_scratch_fp8_, stride, gather_ids_, pos_dev_, T,
                                                           kSparseHeads, 1.0f / 16.0f, sa_attn_, stream_, splits,
@@ -9311,7 +9373,7 @@ private:
                         sparse_attn(sa_q_, attn_kc, attn_vc, nullptr, nk_base, T, kSparseHeads, kSparseHeadDim,
                                     1.0f / 16.0f, sa_attn_, stream_, 0, attn_split_out_);
                     } else if (kv_streamed() && max_nk > (int) kv_resident_) {
-                        gather_kv_rows_bf16_split(kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
+                        gather_kv_rows_bf16_split(kc, vc, owner.kv_host_k_[(size_t) si], owner.kv_host_v_[(size_t) si],
                                                   (int) kv_resident_, nullptr, max_nk, kv_scratch_k_,
                                                   kv_scratch_v_, stream_);
                         sparse_attn(sa_q_, kv_scratch_k_, kv_scratch_v_, nullptr, nk_base, T, kSparseHeads,
@@ -9424,8 +9486,8 @@ private:
                                         float* pl = pm + (size_t) ca * (size_t) splits * 16u;
                                         if (!sparse_attn_fp8_online_split_cache(
                                                 sa_q_ + (size_t) (r0 + a0) * 4096, kv8,
-                                                kv_host_fp8_[(size_t) si], (int) kv_resident_,
-                                                (int) target_ring_cells(), target_tags(si), ids, nk_base, ca,
+                                                owner.kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                (int) target_ring_cells(), owner.target_tags(si), ids, nk_base, ca,
                                                 kSparseHeads, 1.0f / 16.0f,
                                                 sa_attn_ + (size_t) (r0 + a0) * 4096, stream_, splits,
                                                 splits > 1 ? po : nullptr, splits > 1 ? pm : nullptr,
@@ -9433,16 +9495,16 @@ private:
                                             return false;
                                     } else if (ca > 1 && kv_union_ws_ != nullptr && kv_union_remap_ != nullptr &&
                                                gather_kv_rows_fp8_split_batch_ring_union(
-                                                   kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
-                                                   (int) target_ring_cells(), target_tags(si), ids, nk_base, nullptr,
+                                                   kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                   (int) target_ring_cells(), owner.target_tags(si), ids, nk_base, nullptr,
                                                    ca, kv_scratch_fp8_, kv_union_remap_, kv_union_ws_, stream_)) {
                                         sparse_attn_fp8_dispatch(sa_q_ + (size_t) (r0 + a0) * 4096,
                                                                  kv_scratch_fp8_, 0, kv_union_remap_, nk_base, ca,
                                                                  sa_attn_ + (size_t) (r0 + a0) * 4096);
                                     } else {
                                         gather_kv_rows_fp8_split_batch_ring(
-                                            kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
-                                            (int) target_ring_cells(), target_tags(si), ids, nk_base, ca,
+                                            kv8, owner.kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                            (int) target_ring_cells(), owner.target_tags(si), ids, nk_base, ca,
                                             kv_scratch_fp8_, stride, stream_);
                                         sparse_attn_fp8_dispatch(sa_q_ + (size_t) (r0 + a0) * 4096,
                                                                  kv_scratch_fp8_, stride, gather_ids_, nk_base, ca,
@@ -9472,8 +9534,8 @@ private:
                                     const int32_t* ids = idx_dev_ + (size_t) a0 * kSparseTopK;
                                     if (ca > 1 && kv_union_ws_ != nullptr && kv_union_remap_ != nullptr &&
                                         gather_kv_rows_bf16_split_batch_ring_union(
-                                            kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
-                                            (int) kv_resident_, (int) target_ring_cells(), target_tags(si), ids,
+                                            kc, vc, owner.kv_host_k_[(size_t) si], owner.kv_host_v_[(size_t) si],
+                                            (int) kv_resident_, (int) target_ring_cells(), owner.target_tags(si), ids,
                                             nk_base, nullptr, ca, kv_scratch_k_, kv_scratch_v_, kv_union_remap_,
                                             kv_union_ws_, stream_)) {
                                         sparse_attn(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_k_, kv_scratch_v_,
@@ -9482,8 +9544,8 @@ private:
                                                     stream_, 0, attn_split_out_);
                                     } else {
                                         gather_kv_rows_bf16_split_batch_ring(
-                                            kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
-                                            (int) kv_resident_, (int) target_ring_cells(), target_tags(si), ids,
+                                            kc, vc, owner.kv_host_k_[(size_t) si], owner.kv_host_v_[(size_t) si],
+                                            (int) kv_resident_, (int) target_ring_cells(), owner.target_tags(si), ids,
                                             nk_base, ca, kv_scratch_k_, kv_scratch_v_, stride, stream_);
                                         sparse_attn(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_k_, kv_scratch_v_,
                                                     nullptr, nk_base, ca, kSparseHeads, kSparseHeadDim,
@@ -9507,8 +9569,15 @@ private:
                 }
                 pbegin(kProfProj, kProfBucketSparse);
                 invalidate_tc_split(sa_attn_);
-                if (!proj(b.sa_wo, sa_attn_, update_, 4096, kH, T)) return false;
+                if (!proj(b.sa_wo, sa_attn_, output, 4096, kH, T)) return false;
                 pend();
+                return true;
+            };
+            if (prompts.empty()) {
+                if (!mix(*this, 0, pos, T, skip_selection)) return false;
+            } else {
+                for (const BatchSeg& part : prompts)
+                    if (!mix(*part.s, part.row0, part.pos, part.rows, part.skip)) return false;
             }
             pbegin(kProfWide, attn_bucket);
             if (fused_wide && b.ffn_kind != 0) {

@@ -10,7 +10,8 @@ start-up load ends the server. Requests wait during a load and get a 503 if it f
 
 ## Concurrent requests: `--parallel N`
 
-`--parallel N` (1 to 8, default 1) serves N requests at once in batch slots. Further requests wait in arrival order.
+`--parallel N` (1 to 8, default 1) serves up to N requests in batch slots.
+When all slots are busy, a cache hit can pass the oldest slot waiter at most four times.
 `--max-context` is shared:
 each slot holds `max-context / N` tokens (`--parallel 4 --max-context 262144` gives four slots of 65,536; a slot never gets
 under 256). A request longer than its slot is refused with a 400 that names the length. `--slot-full-context` gives every
@@ -20,11 +21,16 @@ Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or 
 drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
 at the non-drafting rate and output is unchanged.
 
-A prompt read shares the engine with the decoding slots. In batch mode a text prompt is read in 2,048-token chunks
-while active slots decode and in 4,096-token chunks when no slot is active. After each chunk, active slots decode
-for a whole-window budget of half the chunk wall time. A waiting request whose prompt is at most half the running
-read's length takes precedence: the text-only read gives way at its next chunk boundary, at most twice, when prompt
-caching is on and its target slot is free and has room, and continues from the prefix parked in that slot.
+On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
+Each slot keeps its own position, cache and checkpoints. Mistral5 shares up to 2,048 prompt rows per pass.
+Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
+The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
+The engine interleaves decode windows with prompt batches. Each slot can start decoding as soon as its prompt is ready.
+Check `prefill_done` and `generated` in `/slots` for progress. A slot in `prefill` is not waiting for admission.
+
+Solo cache continuations, media, short reads, control vectors and layer-major evaluation keep their inline paths.
+An inline text read can yield at a chunk boundary to a prompt at most half its size.
+This requires prompt caching and a free slot. Each read can yield twice.
 
 ### Session affinity
 

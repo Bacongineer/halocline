@@ -1,0 +1,106 @@
+Mistral5, parent 6208a7a880d0026d676f6423f86b8755ba2c3c3a, base 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930
+sm_89, CUDA 13.5.79, GCC 16.2.1, Release, BUILD_TESTING=ON, WERROR=ON
+[880/880] Linking CXX executable tools/vision/vision_cuda_parity
+all executables 249
+d7bf144bfc911db7e523b1343168817636a86381f42ecae28ce826596611be38  halocline
+cc0967568609dea432337c579d3ee9357f6e34f526ae0be55451ec58aa0b01e3  halocline-bench
+
+Python regressions on the parent with the new test files:
+[server] live | s1 tg=2/64 0.4t/s | total 0t/s
+[server] s1 done  pp=758/0c 0.0s 151600t/s  tg=10 9000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=348/0c  tg=10  ttft=5.0s  end=stop
+test_prompt_progress_belongs_to_its_slot (serve.tests.test_process_lines.PumpLines.test_prompt_progress_belongs_to_its_slot) ... FAIL
+test_batch_prompt_time_and_reuse_are_not_decode (serve.tests.test_process_lines.BatchSlotLines.test_batch_prompt_time_and_reuse_are_not_decode) ... FAIL
+test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress) ... FAIL
+
+======================================================================
+FAIL: test_prompt_progress_belongs_to_its_slot (serve.tests.test_process_lines.PumpLines.test_prompt_progress_belongs_to_its_slot)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_process_lines.py", line 69, in test_prompt_progress_belongs_to_its_slot
+    self.assertEqual(e.slot_q[0].get_nowait(), "BR 0 43 18.0\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: None != 'BR 0 43 18.0\n'
+
+======================================================================
+FAIL: test_batch_prompt_time_and_reuse_are_not_decode (serve.tests.test_process_lines.BatchSlotLines.test_batch_prompt_time_and_reuse_are_not_decode)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_process_lines.py", line 341, in test_batch_prompt_time_and_reuse_are_not_decode
+    self.assertEqual(events, [None, None, 9])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [9] != [None, None, 9]
+
+First differing element 0:
+9
+None
+
+Second list contains 2 additional elements.
+First extra element 1:
+None
+
+- [9]
++ [None, None, 9]
+
+======================================================================
+FAIL: test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_parallel.py", line 408, in test_cold_prompts_share_the_read_phase_and_report_independent_progress
+    self.assertLess(time.monotonic(), deadline, slots)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 343002.302748027 not less than 343002.302275026 : [{'id': 0, 'n_ctx': 4096, 'is_processing': True, 'state': 'decoding', 'api': 'openai', 'model': 'halo', 'tok_s': 0.2, 'generated': 1, 'max_tokens': 64, 'prompt_tokens': 758, 'prefill_done': 758, 'reused': None, 'ttft_s': 0.0, 'draft_len': None, 'ctx_used': 759, 'drafts_offered': None, 'drafts_accepted': None}, {'id': 1, 'n_ctx': 4096, 'is_processing': True, 'state': 'prefill', 'api': 'openai', 'model': 'halo', 'tok_s': 0.0, 'generated': 0, 'max_tokens': 64, 'prompt_tokens': 348, 'prefill_done': None, 'reused': None, 'ttft_s': None, 'draft_len': None, 'ctx_used': 348, 'drafts_offered': None, 'drafts_accepted': None}]
+
+----------------------------------------------------------------------
+Ran 3 tests in 5.572s
+
+FAILED (failures=3)
+
+Python regressions on the change:
+[server] s2 done  pp=348/0c 0.2s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=758/0c 0.2s 3790t/s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+test_prompt_progress_belongs_to_its_slot (serve.tests.test_process_lines.PumpLines.test_prompt_progress_belongs_to_its_slot) ... ok
+test_batch_prompt_time_and_reuse_are_not_decode (serve.tests.test_process_lines.BatchSlotLines.test_batch_prompt_time_and_reuse_are_not_decode) ... ok
+test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.672s
+
+OK
+
+prompt_match_test (slot records):
+BADM 0 0
+BADM 0 1
+BADM 1 2
+BADM 0 2 8 0
+BADM 1 2 6 2
+BR 0 4 0.0
+BR 1 4 0.0
+halo batch: prefill 2 slots, 6 rows
+BR 0 7 0.0
+BR 1 5 0.0
+halo batch: prefill 2 slots, 4 rows
+BADM 0 2 8 0
+BDONE 0 0 cancel 0 0 0
+
+tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+server: Ran 1203 tests in 465.611s OK (skipped=5)
+tools: Ran 63 tests in 3.199s OK (skipped=2)
+converter: Ran 204 tests in 4.247s OK (skipped=1)
+migration: Ran 9 tests in 0.021s OK
+long-context: Ran 22 tests in 1.955s OK
+depth KLD: Ran 10 tests in 0.001s OK
+CPU: 124 passed.
