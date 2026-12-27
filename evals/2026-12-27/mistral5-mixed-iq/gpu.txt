@@ -1,0 +1,23 @@
+RTX 4090, 450 W. Build and pack: C in checks.txt (389c1e6e).
+Set HALO_MISTRAL5_PACK to the IQ3_S pack and HALO_QWEN35_PACK to Qwen3.8-27B UD-Q4_K_XL.
+ctest --test-dir build -L gpu -j1 --no-tests=error --output-on-failure
+Four disjoint selections: 24, 53, 43 and 32 cases, including the IQ fixture prerequisite.
+150 passed, 2 skipped, 0 failed.
+SKIP window_gemm_two_gpu: requires two GPUs.
+SKIP generate_prompt_test: no Qwen3.8-FN-NVFP4.basalt pack.
+PASS qwen35_checkpoint_round_trip and qwen35_mtp_cache_test.
+PASS mistral5_draft_restore_test: separate and packed greedy picks, duplicate refusal, rollback and peer logits.
+
+compute-sanitizer --tool TOOL --error-exitcode 99 build/TEST
+mistral5_router_test: memcheck 0 errors, initcheck 0 errors.
+mistral5_native_prompt_group_test: memcheck 0 errors, initcheck 60,288 uninitialized 4-byte global reads.
+The first one-row IQ3_XXS W1 product loaded a partial tile before the test initialized the padding.
+The quantizer wrote 288 words. Each of 32 output tiles read 512 words at offsets 0, 36, 72, 108, 144 and 180.
+32 * (6 * 512 - (288 + 252 + 216 + 180 + 144 + 108)) = 60,288.
+
+Only the test changed. The strided and direct products now receive different padding bytes before both projections.
+ctest --test-dir build -R '^mistral5_native_prompt_group_test$' --no-tests=error
+PASS: native prompt group, 9 pairs. Memcheck and initcheck each reported 0 errors on the corrected test.
+SHA-256 before: a8616f10aeb7304888caa0ccd59b98b3d0c946e6d9ae0e0ab5b78d67150e7f3a
+SHA-256 after:  21aab7cc1363bce7fd4fa45a99134d65e33f461e6ae8a27c052627844e0f7602
+The remaining suite inputs and engine bytes matched the original run. These sanitizer results cover the named tests only.

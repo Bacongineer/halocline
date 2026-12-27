@@ -200,6 +200,8 @@ int main() {
                 const int fill = direct ? 0 : 0xff;
                 CHECK(cudaMemsetAsync(d_h, fill, (size_t) total * kHidden * sizeof(float), s));
                 CHECK(cudaMemsetAsync(d_part, fill, (size_t) total * kLatent * sizeof(float), s));
+                // MMQ loads whole tiles. Vary the unused activation padding between the two layouts.
+                CHECK(cudaMemsetAsync(d_act, fill, act_bytes, s));
                 CHECK(mmq::quantize(d_x, nullptr, d_act, w1, kLatent, kLatent, total, s));
                 mmq::Product p{};
                 if (!direct) {
