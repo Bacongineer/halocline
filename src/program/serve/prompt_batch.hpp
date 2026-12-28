@@ -36,7 +36,7 @@ struct PromptBatch {
                 halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
             } else {
                 int64_t end = sl.p;
-                for (int64_t mark : {sl.read_root, sl.read_turn, sl.read_check})
+                for (int64_t mark : {sl.read_root, sl.read_tail, sl.read_turn, sl.read_check})
                     if (mark > sl.read_at) end = std::min(end, mark);
                 reads.push_back({b, (int) (end - sl.read_at)});
             }
@@ -64,19 +64,22 @@ struct PromptBatch {
         for (const auto& part : reads) {
             auto& sl = slots[(size_t) part.slot];
             sl.read_at += part.rows;
-            const bool root = sl.read_at == sl.read_root, turn = sl.read_at == sl.read_turn;
+            const bool root = sl.read_at == sl.read_root;
+            const bool tail = sl.read_at == sl.read_tail, turn = sl.read_at == sl.read_turn;
             const bool periodic = sl.read_at == sl.read_check;
-            if (root || turn || (periodic && sl.read_at < sl.p)) {
+            if (root || tail || turn || (periodic && sl.read_at < sl.p)) {
                 ConvCheckpoint ck;
                 ck.ids.assign(sl.ids.begin(), sl.ids.begin() + sl.read_at);
-                ck.source = root ? ConvCheckpoint::kRoot : turn ? ConvCheckpoint::kTurnEnd : ConvCheckpoint::kPeriodic;
+                ck.source = root ? ConvCheckpoint::kRoot : tail ? ConvCheckpoint::kTail :
+                            turn ? ConvCheckpoint::kTurnEnd : ConvCheckpoint::kPeriodic;
                 if (!engine.save_prompt(part.slot, ck)) return false;
                 rt.ckd_finish();
                 rt.checks.swap(sl.checks);
                 rt.keep_check(std::move(ck));
                 rt.checks.swap(sl.checks);
             }
-            if (periodic) sl.read_check += rt.o.prompt_cache_every;
+            if (tail) sl.read_check = 0;
+            else if (periodic) sl.read_check += rt.o.prompt_cache_every;
             halo::protocol::emit("BR %d %lld %.1f\n", part.slot, (long long) sl.read_at,
                                  std::chrono::duration<double, std::milli>(now - sl.t0).count());
             if (sl.read_at == sl.p) {

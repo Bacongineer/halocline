@@ -218,6 +218,12 @@ non-drafting rate. Output is unchanged either way.
 | `conversation-cache-disk-mib` | engine | MiB | 0 (off) | Disk budget for parked conversations. [running](../running.md#conversations-on-disk---conversation-cache-disk-mib) |
 | `conversation-cache-dir` | engine | directory | model cache folder | Another folder for the disk tier. |
 
+With `prompt-cache` at least 3, Mistral 5 can keep a second checkpoint for short edits to text prompts.
+It saves this checkpoint `short-read` tokens before the final boundary, only after the cached prefix and the root.
+This splits the prefill and can slow ordinary appends. The extra checkpoint uses the existing budget and can displace an older turn.
+It replaces periodic saves in the final span and does not count as a turn on disk.
+Set `short-read` to 0 to disable the extra save.
+
 ## Vision
 
 | Setting | Where | Type, values | Default | What it does |

@@ -48,6 +48,7 @@ Flow Request::queue_prompt() {
     sl.checks = std::move(runtime_.checks);
     sl.read_at = read_from;
     sl.read_root = root_at;
+    sl.read_tail = tail_at;
     sl.read_turn = turn_at;
     sl.read_check = runtime_.o.prompt_cache > 0 ? runtime_.pp_next_check : 0;
     if (!leave_view()) return Flow::error;
@@ -136,8 +137,9 @@ Flow Request::complete() {
             if (runtime_.slot0_solo() && runtime_.admit_slot == 0) runtime_.live_ok = false;   // the batch windows move the state on
             start_slot(sl);
             const size_t taken_tokens = runtime_.live.size();
-            // the slot keeps its conversation's longest checkpoint (its next turn) and its shortest (the
-            // system prompt, which other requests may share)
+            // An in-place session keeps the entire validated chain, including the short-tail anchor.
+            if (short_read_limit() > 0 && runtime_.o.prompt_cache >= 3) sl.checks.swap(runtime_.checks);
+            // For copied sessions, transfer only the longest and shortest valid checkpoints.
             const size_t none = runtime_.checks.size();
             size_t best_i = none, root_i = none;
             for (size_t i = 0; i < runtime_.checks.size(); ++i) {

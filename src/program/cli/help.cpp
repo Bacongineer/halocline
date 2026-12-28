@@ -112,6 +112,8 @@ void usage() {
                  "                       MiB above resident's (1.7 GiB over its own idle RSS, against 233 MiB)\n"
                  "  --prompt-cache N     --serve: keep N conversation checkpoints between requests (default 6, ~118 MB\n"
                  "                       of RAM each; 0 = read every prompt from the start)\n"
+                 "                       With N >= 3, final-token sessions can use one checkpoint for short tail edits.\n"
+                 "                       This adds a save one --short-read span before the end (0 disables it).\n"
                  "  --conversation-cache-mib N  --serve: RAM budget for parked conversations (default 0 = off)\n"
                  "  --conversation-cache-slots N  --serve: at most N parked conversations (default 4)\n"
                  "  --conversation-cache-min-free-mib N  --serve: physical RAM floor when parking (default 2560)\n"

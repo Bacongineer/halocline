@@ -172,14 +172,16 @@ struct ConversationImageKey {
 };
 
 struct ConversationCheckpoint {
-    /// What took the checkpoint: the end of a prompt, a fixed stride inside a long one, or the end of the system prompt.
-    enum Source : uint8_t { kTurnEnd = 0, kPeriodic = 1, kRoot = 2 };
+    /// A nearby tail is a resident text anchor, not a turn end for disk retention.
+    enum Source : uint8_t { kTurnEnd = 0, kPeriodic = 1, kRoot = 2, kTail = 3 };
     Source source = kTurnEnd;
     std::vector<int32_t> ids;
     std::vector<ConversationImageKey> imgs;
     /// The model's running state, its parts as the model names them.
     CheckpointBytes state_a, state_b, state_c, state_d, state_e;
     uint64_t used = 0; // upstream root-pinned/LRU checkpoint retention
+
+    bool text_anchor() const { return (source == kTurnEnd || source == kTail) && imgs.empty(); }
 
     size_t bytes() const {
         return ids.capacity() * sizeof(int32_t) + imgs.capacity() * sizeof(ConversationImageKey) +

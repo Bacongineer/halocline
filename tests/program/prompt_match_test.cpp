@@ -53,6 +53,7 @@ struct Cpu final : Runtime {
     }
     bool save_prompt(int b, ConvCheckpoint& ck) {
         check(ck.ids == consumed[(size_t) b], "checkpoint only the consumed prefix");
+        ck.state_a.push_back(1);
         return true;
     }
     bool next_batch_window() override {
@@ -83,6 +84,9 @@ struct Read final : Request {
     Flow set_sampling() override { return Flow::proceed; }
     Flow read_to(int64_t) override { return Flow::error; }
     bool batch_prefill() const override { return true; }
+    bool final_checkpoint = false;
+    bool turn_checkpoint_at_last_token() const override { return final_checkpoint; }
+    int64_t short_read_limit() const override { return runtime_.o.short_read; }
     void enqueue(int slot, const Ids& text, int cached) {
         runtime_.admit_slot = slot_b = slot;
         runtime_.admit_max_new = 1;
@@ -95,7 +99,7 @@ struct Read final : Request {
         check(read_prompt() == Flow::next, "admit before reading a prompt chunk");
     }
     bool release_room() override { return true; }
-    bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0}; }
+    bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0} || c.ids == split; }
     void admit(int slot, int limit) {
         runtime_.admit_slot = slot_b = slot;
         runtime_.admit_max_new = limit;
@@ -170,6 +174,82 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 3;
+        opts.short_read = 3;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, 7, tables);
+        r.bs.resize(2);
+        r.budget = 8;
+        r.cvec_cached = true;
+        Read read(r);
+        read.final_checkpoint = true;
+        read.enqueue(0, prompt, 0);
+        for (int pass = 0; pass < 4 && r.bs[0].read_at >= 0; ++pass)
+            check(r.next_batch_window(), "read through both anchors");
+        auto& sl = r.bs[0];
+        sl.active = false;
+        sl.cached = true;
+        check(sl.checks.size() == 2 && sl.checks.front().ids.size() == 4 && sl.checks.back().ids.size() == 7,
+              "save a near-tail checkpoint without losing the exact prompt checkpoint");
+        check(halo::core::conversation_disk_checkpoint_indices(sl.checks) == std::vector<size_t>{1},
+              "a tail anchor does not use a disk turn slot");
+        Ids merged = prompt;
+        merged[6] = 2;
+        check(r.slot_meets(merged, false, 8)[0].match == 4, "a two-token rewrite keeps the stable prefix");
+        check(r.slot_meets(prompt, false, 8)[0].match == 7, "an exact replay keeps the last checkpoint");
+        merged[2] = 4;
+        check(!r.slot_meets(merged, false, 8)[0].match, "an earlier edit invalidates both checkpoints");
+        r.o.prompt_cache_every = 2;
+        read.enqueue(1, prompt, 0);
+        auto& other = r.bs[1];
+        other.read_root = 2;
+        for (int pass = 0; pass < 4 && other.read_at >= 0; ++pass)
+            check(r.next_batch_window(), "finish reading through the root and periodic boundaries");
+        check(other.decoding() && other.checks.size() == 3 && other.checks[0].ids.size() == 2 &&
+              other.checks[1].ids.size() == 4 && other.checks[2].ids.size() == 7,
+              "a periodic save between the tail and turn cannot evict the tail");
+        r.checks = std::move(other.checks);
+        check(r.touch_check(4, ConvCheckpoint::kTurnEnd) &&
+              halo::core::conversation_disk_checkpoint_indices(r.checks) == std::vector<size_t>({0, 1, 2}),
+              "a real turn at the same position promotes a resident tail to a disk turn");
+        r.checks.clear();
+        r.o.short_read = 0;
+        read.enqueue(0, prompt, 0);
+        check(sl.read_tail < 0 && sl.read_turn == 7, "zero disables the tail only");
+        r.o.short_read = 3;
+        r.o.prompt_cache = 2;
+        read.enqueue(0, prompt, 0);
+        check(sl.read_tail < 0 && sl.read_turn == 7, "a small cache leaves room for the root and turn");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 3;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, 7, tables);
+        check(r.text_tokenizer.load(R"({"x":0,"a":1,"b":2,"c":3,"d":4,"ab":5,"cd":6})", "a b\nc d", "[]", err), "load bytes");
+        r.conversations.emplace(0, 0);
+        r.bs.resize(2);
+        auto& sl = r.bs[0];
+        sl.cached = true;
+        sl.ids = {0, 0, 1, 2, 1};
+        sl.checks.resize(1);
+        sl.checks.front().ids = split;
+        check(!r.slot_meets(prompt, false, 48)[0].match, "checkpoint growth must leave room for the answer");
+        check(r.slot_meets(prompt, false, 8)[0].match == 4, "a changed reply still meets the respelled checkpoint");
+        r.admit_slot = 0;
+        r.admit_max_new = 8;
+        check(Read(r).run(false, 9, 8) == 4, "restore the same checkpoint advertised by slot matching");
+    }
     {
         halo::program::CommonOptions opts;
         opts.batch = 2;

@@ -34,11 +34,20 @@ void Request::respell_prompt() {
             from_slot = slot;
         }
     };
-    if (runtime_.live_ok && runtime_.cvec_cached == want_cvec && runtime_.live_imgs.empty()) offer(runtime_.live, own_slot);
+    const auto offer_turns = [&](const std::vector<ConvCheckpoint>& chain, int slot) {
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+            if (it->text_anchor()) offer(it->ids, slot);
+    };
+    if (runtime_.cvec_cached == want_cvec) {
+        if (runtime_.live_ok && runtime_.live_imgs.empty()) offer(runtime_.live, own_slot);
+        offer_turns(runtime_.checks, own_slot);
+    }
     if (!in_slot && runtime_.slots_share_cells())
         for (int b = 0; b < (int) runtime_.bs.size(); ++b) {
             const BSlot& sl = runtime_.bs[(size_t) b];
-            if (b != own_slot && !sl.active && sl.cached && sl.cvec == want_cvec && sl.imgs.empty()) offer(sl.ids, b);
+            if (b == own_slot || sl.active || !sl.cached || sl.cvec != want_cvec) continue;
+            if (sl.imgs.empty()) offer(sl.ids, b);
+            offer_turns(sl.checks, b);
         }
     if (best == nullptr || !meet.respelled()) return;
     const int64_t grown = meet.prompt_size(n);

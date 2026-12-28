@@ -26,15 +26,18 @@ std::vector<Runtime::SlotMeet> Runtime::slot_meets(const std::vector<int32_t>& p
         const int64_t ctx = slot_context((int) b);
         if (o.prompt_cache <= 0 || projection != (h == &live ? cvec_cached : bs[b].cvec) ||
             !answer_capacity(n, max_new, ctx, clip)) continue;
-        if ((h == &live ? live_imgs : bs[b].imgs).empty()) {
-            const HeldMeet m = meet_held(prompt.data(), n, h->data(), out[b].held, !media && text_tokenizer_note.empty(), bytes);
-            if (answer_capacity(m.prompt_size(n), max_new, ctx, clip)) out[b].match = m.held;
-        }
+        const auto offer = [&](const std::vector<int32_t>& ids) {
+            if ((int64_t) ids.size() <= out[b].match) return;
+            const HeldMeet m = meet_held(prompt.data(), n, ids.data(), (int64_t) ids.size(),
+                                         !media && text_tokenizer_note.empty(), bytes);
+            if (m.held && answer_capacity(m.prompt_size(n), max_new, ctx, clip)) out[b].match = m.held;
+        };
+        if ((h == &live ? live_imgs : bs[b].imgs).empty()) offer(*h);
         // A rewritten reply can still resume its turn in place. Shared roots and strides do not identify a chat.
         if (out[b].match || media) continue;
-        for (const auto& c : h == &live ? checks : bs[b].checks)
-            if (c.source == ConvCheckpoint::kTurnEnd && (int64_t) c.ids.size() > out[b].match)
-                out[b].match = std::max(out[b].match, halo::core::conversation_prefix(c, prompt, {}));
+        const auto& chain = h == &live ? checks : bs[b].checks;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+            if (it->text_anchor()) offer(it->ids);
     }
     return out;
 }

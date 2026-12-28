@@ -233,7 +233,7 @@ public:
         bool decoding() const { return active && read_at < 0; }
         Clock::time_point read_after{};
         // A scheduled prompt owns its slot immediately. Only positions below read_at have state.
-        int64_t read_at = -1, read_root = -1, read_turn = -1, read_check = 0;
+        int64_t read_at = -1, read_root = -1, read_tail = -1, read_turn = -1, read_check = 0;
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
         int64_t p = 0;                 ///< its position
         int64_t produced = 0, max_new = 0;

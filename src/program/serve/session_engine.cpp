@@ -790,9 +790,12 @@ private:
         return Flow::proceed;
     }
     Flow read_to(int64_t to) override;
+    int64_t short_read_limit() const override {
+        return rt_.session().supports_short_read() ? runtime_.o.short_read : 0;
+    }
     bool batch_prefill() const override {
         return runtime_.admit_slot >= 0 && !geni && !ppl && rt_.batches_prompts() &&
-               n - 1 - read_from > (rt_.session().supports_short_read() ? runtime_.o.short_read : 0) && !runtime_.halted();
+               n - 1 - read_from > short_read_limit() && !runtime_.halted();
     }
     halo::model::Result read_short_span(int64_t end);
     bool can_yield(int64_t q, int ys) const;
@@ -1418,6 +1421,9 @@ bool SessionRequest::park_read(int64_t q, int ys, std::string& e, int64_t chunk)
 
 // Positions at..to: text through the model's prompt path, pictures as rows, then the checkpoint of a turn or root part.
 Flow SessionRequest::read_to(int64_t to) {
+    const auto source = to == root_at ? ConvCheckpoint::kRoot :
+                        to == tail_at ? ConvCheckpoint::kTail : ConvCheckpoint::kTurnEnd;
+    if (at == tail_at) runtime_.pp_next_check = turn_at;
     if (at == read_from)
         for (next_block_ = 0; next_block_ < blocks_.size() && blocks_[next_block_].end() <= at;) ++next_block_;
     auto text_span = [&](int64_t end) -> halo::model::Result {
@@ -1429,7 +1435,7 @@ Flow SessionRequest::read_to(int64_t to) {
             }
             if (at == to && part_checkpoint(to)) {
                 if (in_slot) rt_.set_active(slot_b);
-                if (!rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids32)) {
+                if (!rt_.checkpoint_at(to, source, ids32)) {
                     halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld: %s", ys, (long long) at,
                                     (long long) n, runtime_.err.c_str());
                     return false;
@@ -1514,7 +1520,7 @@ Flow SessionRequest::read_to(int64_t to) {
             if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
                 rt_.session().supports_periodic_checkpoints() &&
                 at >= runtime_.pp_next_check) {
-                if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
+                if (at < n - 1 && !part_checkpoint(at) &&
                     !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids32)) {
                     return {halo::model::Status::Error, runtime_.err};
                 }
@@ -1594,9 +1600,8 @@ Flow SessionRequest::read_to(int64_t to) {
             int64_t end = to;
             if (next_block_ < blocks_.size()) end = std::min(end, blocks_[next_block_].at);
             if (end <= at) end = at + 1;
-            if (runtime_.o.short_read > 0 && rt_.session().supports_short_read() && max_window() > 1 &&
-                blocks_.empty() &&
-                end - at <= runtime_.o.short_read) {
+            // A checkpoint split must not turn the end of a long prefill into decode windows.
+            if (tail_at < 0 && end - at <= short_read_limit() && max_window() > 1 && blocks_.empty()) {
                 r = read_short_span(end);
             } else {
                 r = text_span(end);
@@ -1612,8 +1617,7 @@ Flow SessionRequest::read_to(int64_t to) {
         progress_line("PP", at);
     }
     if (in_slot) rt_.set_active(slot_b);
-    if (part_checkpoint(to) &&
-        !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids32)) {
+    if (part_checkpoint(to) && !rt_.checkpoint_at(to, source, ids32)) {
         std::printf("ERR saving a conversation checkpoint failed: %s\n", runtime_.err.c_str());
         return Flow::error;
     }
@@ -1638,7 +1642,7 @@ halo::model::Result SessionRequest::read_short_span(int64_t end) {
         at += T;
         if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
             rt_.session().supports_periodic_checkpoints() && at >= runtime_.pp_next_check) {
-            if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
+            if (at < n - 1 && !part_checkpoint(at) &&
                 !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids32)) {
                 return {halo::model::Status::Error, runtime_.err};
             }
