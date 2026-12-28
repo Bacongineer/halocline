@@ -5,45 +5,20 @@
 
 namespace halo::program::serve {
 
-constexpr int kDecodeChunk = 512;
-constexpr double kDecodeShare = 0.5;
-constexpr double kMixedTargetMs = 75.0;
-
-struct MixedPrefill {
-    bool routed;
-    int fixed_rows = 0;
-    double rows_per_ms = 0;
-
-    struct Plan { int rows; double decode_share; };
-
-    Plan plan(int readers, bool starting) const {
-        if (!routed) {
-            const int rows = rows_per_ms > 0 ? (int) std::clamp(rows_per_ms * kMixedTargetMs, 256.0, 2048.0) : kDecodeChunk;
-            return {rows, kDecodeShare};
-        }
-        // Amortize expert reads, but keep the first tokens of a new stream responsive.
-        const int pressure = starting ? 0 : std::min(readers - 1, 2);
-        const double share = 1.0 / (2 + pressure);
-        if (fixed_rows) return {fixed_rows, pressure == 2 ? 0.125 : share};
-        if (starting) return {kDecodeChunk, kDecodeShare};
-        const double target_ms = 150.0 + 75.0 * pressure;
-        const double rows = std::clamp(rows_per_ms * target_ms, 512.0, 1024.0);
-        return {256 * (int) std::round(rows / 256), share};
-    }
-};
-
 struct PromptBatch {
     std::vector<Runtime::PromptSlice> reads;
-    Clock::time_point read_after{};
+    bool prefill_first = false;    ///< drain scheduled reads before decode windows
+    bool prefill_pending = false;  ///< the last step left scheduled reads to drain
 
     template<class Engine>
-    bool step(Engine& engine, MixedPrefill* mixed = nullptr) {
+    bool step(Engine& engine) {
         Runtime& rt = engine;
         auto& slots = rt.bs;
+        prefill_pending = false;
         if (std::none_of(slots.begin(), slots.end(), [](const auto& sl) { return sl.read_at >= 0; })) return true;
         const auto start = Clock::now();
         const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
-        bool decoding = false, starting = false;
+        bool decoding = false, starting = false, yield = false;
         // Keep the mapped workspace with its current lead even when a lower slot joins.
         const int first = reads.empty() ? 0 : reads.front().slot;
         reads.clear();
@@ -54,6 +29,7 @@ struct PromptBatch {
             if (sl.decoding()) {
                 decoding = true;
                 starting |= sl.produced < 64;
+                yield |= start < sl.read_after;
             } else if (sl.stop || critical || rt.stdin_lost.load()) {
                 engine.end_prompt(b);
                 sl = Runtime::BSlot{};
@@ -65,15 +41,9 @@ struct PromptBatch {
                 reads.push_back({b, (int) (end - sl.read_at)});
             }
         }
-        if (reads.empty() || (decoding && start < read_after)) return true;
+        if (reads.empty() || (yield && !prefill_first)) return true;
         int left = (int) reads.size();
         int budget = engine.prompt_batch_rows();
-        double decode_share = kDecodeShare;
-        if (decoding && mixed) {
-            const auto plan = mixed->plan(left, starting);
-            budget = std::min(budget, plan.rows);
-            decode_share = plan.decode_share;
-        }
         if (budget < left) { rt.err = "insufficient prompt rows for the active slots"; return false; }
         // Give unused rows to longer reads regardless of which slot owns the next checkpoint.
         const int lead = reads.front().slot;
@@ -87,6 +57,10 @@ struct PromptBatch {
         std::iter_swap(reads.begin(), owner);
         if (!engine.read_prompts(reads)) return false;
         const auto now = Clock::now();
+        if (decoding && !prefill_first) {
+            const auto after = now + (now - start) / Runtime::decode_divisor(reads.size(), starting);
+            for (auto& sl : slots) if (sl.decoding()) sl.read_after = after;
+        }
         for (const auto& part : reads) {
             auto& sl = slots[(size_t) part.slot];
             sl.read_at += part.rows;
@@ -112,11 +86,11 @@ struct PromptBatch {
             }
         }
         if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
-        const double ms = std::chrono::duration<double, std::milli>(now - start).count();
-        if (decoding && mixed && !mixed->fixed_rows && ms > 0.5 && (!mixed->routed || total == budget))
-            mixed->rows_per_ms = total / ms;
-        read_after = now + std::chrono::duration_cast<Clock::duration>((now - start) * decode_share);
         halo::core::progress_beat();
+        if (prefill_first)
+            prefill_pending = std::any_of(slots.begin(), slots.end(), [](const auto& sl) {
+                return sl.active && sl.read_at >= 0;
+            });
         return true;
     }
 };

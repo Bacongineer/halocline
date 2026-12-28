@@ -231,6 +231,7 @@ public:
     struct BSlot {
         bool active = false, stop = false;
         bool decoding() const { return active && read_at < 0; }
+        Clock::time_point read_after{};
         // A scheduled prompt owns its slot immediately. Only positions below read_at have state.
         int64_t read_at = -1, read_root = -1, read_turn = -1, read_check = 0;
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
@@ -281,6 +282,10 @@ public:
         int64_t drafts_accepted = 0, drafts_offered = 0;   ///< the request's draft tokens, for BDONE
     };
     std::vector<BSlot> bs{};
+    static constexpr int decode_divisor(size_t readers, bool starting) {
+        if (starting || readers == 1) return 2;
+        return readers == 2 ? 3 : 8;
+    }
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both

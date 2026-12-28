@@ -98,8 +98,7 @@ constexpr int kMtpLayer = kMoeLayers;
 constexpr int kSwapSpares = 64;
 constexpr int kMaxRows = 8;      // decode/spec window rows and old-path capacity
 constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
-constexpr int kMaxPrefillRows = 2048;
-constexpr int kMaxPrefillRowsCap = 16384;   // largest prompt block
+constexpr int kMaxPrefillRows = 16384;   // largest prompt block
 constexpr int kMoePrefillTaskRows = 96;
 constexpr int kMoePrefillTaskMax = 640;
 constexpr int kLayerMajorSpanTokens = 65536;
@@ -3167,7 +3166,7 @@ public:
 
     int prompt_block_rows(int n_tokens, int64_t stage_cells) const {
         if (!prefill_auto_rows_ || n_tokens <= kMaxRows) return std::min(prefill_rows_, n_tokens);
-        static const int candidates[] = {16384, 8192, 4096, kMaxPrefillRows, 1024, 512, kMinPrefillRows};
+        static const int candidates[] = {kMaxPrefillRows, 8192, 4096, 2048, 1024, 512, kMinPrefillRows};
         const bool native_trunk = !m_->native_weights.empty();
         const bool q8_prompt = q8_prefill_ && q8_supported_;
         int best = std::min(prefill_rows_, n_tokens);
@@ -4207,15 +4206,16 @@ public:
             int64_t borrow_budget = (int64_t) extra_free;
             if (cache_bytes > cache_floor + tail_needed)
                 borrow_budget += (int64_t) (cache_bytes - cache_floor - tail_needed);
+            const int64_t max_stage_cells = streamed ? max_ctx_ : 0;
             const auto fits = [&](int rows) {
-                return (int64_t) elastic_round(prefill_scratch_vram_bytes(rows, 0, kv_fp8_, native_trunk,
+                return (int64_t) elastic_round(prefill_scratch_vram_bytes(rows, max_stage_cells, kv_fp8_, native_trunk,
                                                                           q8_prefill_ && q8_supported_),
                                                gran) <= borrow_budget;
             };
             int chosen = m_->prefill_rows_requested > 0 ? (int) m_->prefill_rows_requested : 0;
             if (chosen == 0) {
                 chosen = kMinPrefillRows;
-                const int candidates[] = {16384, 8192, 4096, kMaxPrefillRows, 1024, 512, kMinPrefillRows};
+                const int candidates[] = {kMaxPrefillRows, 8192, 4096, 2048, 1024, 512, kMinPrefillRows};
                 for (int cand : candidates) {
                     if (cand > max_ctx_) continue;
                     if (cand > m_->prefill_auto_max) continue;
@@ -4230,7 +4230,7 @@ public:
             m_->planned_cache_layers = cache_layers_;
             m_->planned_cache_slots = (int) cache_slots;
             const uint64_t max_scratch = elastic_round(
-                prefill_scratch_vram_bytes(chosen, kv_streamed() ? max_ctx_ : 0, kv_fp8_, native_trunk,
+                prefill_scratch_vram_bytes(chosen, max_stage_cells, kv_fp8_, native_trunk,
                                            q8_prefill_ && q8_supported_),
                 gran);
             m_->planned_elastic_tail_bytes =
@@ -4809,8 +4809,6 @@ public:
         return layer_major_ || m_->sessions > kMaxRows ? 0 : std::min(prefill_rows_, kMaxPrefillRows);
     }
 
-    int mixed_prefill_rows() const override { return m_->native_experts ? kNativeGroupedRows : 0; }
-
     bool prompt_history(const model::PrefillRequest& r, int64_t pos, int rows) {
         if (!draft_) return true;
         if (!mtp_enabled_) {
@@ -4859,8 +4857,10 @@ public:
                 return fail("mistral5: prompt batch setup failed");
         }
         int block = 0;
-        if (!map_prompt_scratch(rows, kv_streamed() ? extent : 0, block, e)) return fail(e);
-        int32_t packed[kMaxPrefillRows];
+        const int64_t stage_cells = kv_streamed() ? extent : 0;
+        const int want_rows = prompt_block_rows(rows, stage_cells);
+        if (!map_prompt_scratch(want_rows, stage_cells, block, e)) return fail(e);
+        std::vector<int32_t> packed((size_t) rows);
         BatchSeg segments[kMaxRows];
         for (int first = 0, offset = 0; first < n;) {
             const int begin = first;
@@ -4872,12 +4872,12 @@ public:
                 part = {ss[first], r.tokens + offset, r.pos + offset, used, take};
                 part.skip = !kv_fp8_ && (sparse_force_ == SparseForceMode::Bypass ||
                     (sparse_force_ == SparseForceMode::Auto && skip_sparse_selection(part.pos, take, kSparseTopK)));
-                std::copy_n(part.tokens, take, packed + used);
+                std::copy_n(part.tokens, take, packed.data() + used);
                 used += take;
                 offset += take;
                 if (offset == r.n_tokens) { ++first; offset = 0; }
             }
-            if (!forward_rows(packed, 0, used, false, draft_, false, nullptr, false, nullptr, -1, -1, false,
+            if (!forward_rows(packed.data(), 0, used, false, draft_, false, nullptr, false, nullptr, -1, -1, false,
                               {segments, (size_t) count})) return fail("mistral5: prompt batch forward failed");
             // History uses each owner's drafter and stream. Hand the one row arena back before its next use.
             const auto& arena = used > kMaxRows ? prefill_rows_layout_ : decode_rows_;
@@ -6890,7 +6890,7 @@ private:
             return true;
         }
         native_act_valid_ = false;
-        if (!mmq::built() || !mmq::supported(l.type) || n_tok > kMaxPrefillRowsCap ||
+        if (!mmq::built() || !mmq::supported(l.type) || n_tok > kMaxPrefillRows ||
             n_in > kDenseHidden || (n_in & 255) != 0)
             return false;
         const size_t need = mmq::q8_bytes(n_tok, n_in);
@@ -7020,7 +7020,7 @@ private:
 
     void relu2_for_native_mmq(const uint16_t* w, float* x, int n_in, int n_tok, void* st) {
         const NativeWeight* l = m_->native_weight(w);
-        if (l != nullptr && n_tok > 8 && mmq::built() && mmq::supported(l->type) && n_tok <= kMaxPrefillRowsCap &&
+        if (l != nullptr && n_tok > 8 && mmq::built() && mmq::supported(l->type) && n_tok <= kMaxPrefillRows &&
             n_in <= kDenseHidden && (n_in & 255) == 0 && native_act_ != nullptr &&
             mmq::q8_bytes(n_tok, n_in) <= native_act_bytes_ &&
             mmq::clamped_relu2_quantize(x, native_act_, l->type, n_in, n_in, n_tok, st)) {
@@ -10061,6 +10061,7 @@ model::ModelDesc describe_model() {
     d.n_ff_exp = kMoeHidden;
     d.n_expert_shared = 1;
     d.context_length = 1048576;
+    d.prefill_first = true;
     return d;
 }
 

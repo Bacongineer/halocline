@@ -23,6 +23,9 @@ namespace halo::program::serve {
 namespace {
 
 constexpr int32_t kEmbeddingsMagic = 0x31455653;
+constexpr int kInlineReadChunk = 512;
+constexpr double kInlineDecodeShare = 0.5;
+constexpr double kInlineTargetMs = 75.0;
 class SessionRuntime;
 struct SlotWin;
 
@@ -60,7 +63,7 @@ public:
             halo::log::error("halo serve", "%s", r.message.c_str());
             return 1;
         }
-        mixed_.fixed_rows = session().mixed_prefill_rows();
+        reads_.prefill_first = model_.desc().prefill_first;
         // one policy for the solo windows and one per batch slot, whose rounds cost differently; each request starts
         // fresh acceptance statistics and keeps costs per greedy/sampled regime
         policy.emplace(session().max_window());
@@ -553,7 +556,6 @@ private:
     PromptBatch reads_;
     std::vector<halo::model::ModelSession*> peers_;
     std::vector<halo::model::PrefillRequest> prompt_reads_;
-    MixedPrefill mixed_{model_.desc().n_expert > 0};
     int active_ = 0;
 };
 
@@ -758,7 +760,7 @@ public:
     void decode_end() {}
 
 private:
-    int64_t il_chunk_ = kDecodeChunk;
+    int64_t il_chunk_ = kInlineReadChunk;
     int64_t solo_prompt_chunk() const {
         int64_t chunk = 16384;
         if (runtime_.o.prefill_given) {
@@ -790,7 +792,7 @@ private:
     Flow read_to(int64_t to) override;
     bool batch_prefill() const override {
         return runtime_.admit_slot >= 0 && !geni && !ppl && rt_.batches_prompts() &&
-               n - 1 - read_from > runtime_.o.short_read && !runtime_.halted();
+               n - 1 - read_from > (rt_.session().supports_short_read() ? runtime_.o.short_read : 0) && !runtime_.halted();
     }
     halo::model::Result read_short_span(int64_t end);
     bool can_yield(int64_t q, int ys) const;
@@ -799,7 +801,7 @@ private:
         il_chunks_ = 0;
         il_windows_ = 0;
         il_ms_ = 0.0;
-        il_chunk_ = resumed_chunk > 0 ? std::clamp<int64_t>(resumed_chunk, 256, 2048) : kDecodeChunk;
+        il_chunk_ = resumed_chunk > 0 ? std::clamp<int64_t>(resumed_chunk, 256, 2048) : kInlineReadChunk;
         resumed_chunk = 0;   // one read's mixed plan, consumed once
         if (in_slot) rt_.set_active(slot_b);
         return true;
@@ -1145,7 +1147,8 @@ bool SessionRuntime::next_batch_window() {
         set_active(0);
         return false;
     };
-    if (!reads_.step(*this, &mixed_)) return failed(err);
+    if (!reads_.step(*this)) return failed(err);
+    if (reads_.prefill_pending) return true;
     for (int b = 0; b < (int) bs.size(); ++b)
         if (bs[(size_t) b].decoding()) act.push_back(b);
     if (act.empty()) return true;
@@ -1523,10 +1526,10 @@ Flow SessionRequest::read_to(int64_t to) {
             if (!runtime_.batch_on()) continue;
             const double chunk_ms = std::chrono::duration<double, std::milli>(Clock::now() - tq).count();
             if (batch_chunk && chunk_ms > 0.5) {
-                const double want = (double) std::max<int64_t>(1, chunk_rows) * (kMixedTargetMs / chunk_ms);
+                const double want = (double) std::max<int64_t>(1, chunk_rows) * (kInlineTargetMs / chunk_ms);
                 il_chunk_ = (int64_t) std::max(256.0, std::min(2048.0, want));
             }
-            const double budget = kDecodeShare * chunk_ms;
+            const double budget = kInlineDecodeShare * chunk_ms;
             const auto td = Clock::now();
             bool yielded = false;
             do {

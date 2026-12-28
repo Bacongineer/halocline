@@ -766,25 +766,17 @@ vary with host load and cache state. Draft policy now keeps same-regime chance c
 unmeasured next width against its expected rate rather than a fixed joint threshold, and passes only verified draft
 chances; tokenizer plain spans use an ordered cursor in C++.
 
-## Mixed prefill and decode
+## Prefill-first scheduling
 
-With scheduled text reads, the model limit and the next checkpoint always take precedence.
-Without concurrent decode, the slots share up to 2,048 prompt rows per pass.
-During decode, native IQ experts use at most 512 rows per pass to keep grouped execution and CPU assistance available.
-MXFP4 starts at 512 rows. Once all streams reach 64 output tokens, it uses the last full mixed pass to estimate rows per millisecond.
-The scheduler multiplies that rate by the MXFP4 target and rounds to 512, 768 or 1,024 rows.
-
-| Active reads during decode | Native IQ rows | IQ decode interval | MXFP4 target | MXFP4 decode interval |
-|---|---:|---:|---:|---:|
-| Any stream below 64 output tokens | 512 | 1/2 | 512 rows | 1/2 |
-| 1 prompt | 512 | 1/2 | 150 ms | 1/2 |
-| 2 prompts | 512 | 1/3 | 225 ms | 1/3 |
-| 3 or more prompts | 512 | 1/8 | 300 ms | 1/4 |
-
-Each decode interval is a fraction of the preceding pass time. Decode runs in whole windows.
-A shorter interval can reduce prompt latency at the expense of output speed. The targets do not bound token gaps.
-The scheduler counts active reads, not requests waiting for a slot. It does not infer priority from a client's token limit.
-Inline reads retain their separate chunk and yield rules.
+With scheduled text reads, the model limit and the next checkpoint take precedence.
+Slots share the planned prompt block, capped at 16,384 rows per pass.
+While any scheduled text read remains, decode windows wait.
+After all scheduled reads finish, active slots run decode-only windows.
+This applies to native IQ and MXFP4 packs.
+Inline reads retain their separate chunk, budget and yield rules.
+`--short-read N` keeps a fresh text part of at most N tokens out of the scheduled batch. On Mistral5 it runs through the inline decode/verify path; it does not wait for scheduled reads and does not evict a decoding slot. The exception applies only to those short parts and does not bound a scheduled read's delay on decode.
+The scheduler counts active reads, not requests waiting for a slot.
+It does not infer priority from a client's token limit.
 
 Measured live-load budget on the RTX 4090 (24 GiB):
 
@@ -978,7 +970,7 @@ See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the
 | Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the heat order, and ranks the resident RAM complement; budget, soft fallback and VRAM-shrink RAM homes match QFN. |
 | Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, `PROBE adapt` | Shared tier behavior: decayed usage ranks all target layers together, hottest missing experts swap with coldest resident slots up to `adapt-swaps` per round (Mistral5 default 16), copies run asynchronously, and the hit-share balance target stops promotions when the GPU share is high enough. `PROBE adapt` resets placement and applies live settings. |
 | CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Native IQ and MXFP4 experts share the pool. An explicit worker count overrides `auto_pool_workers`. `--no-pool` disables host experts. The default CPU share is 1.0 through 128 prompt rows, 0.6 through 255 and 0.70 above 255. An explicit share applies to all prompt sizes. |
-| Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` caps the model's automatic block, sized against VRAM borrowable from the expert cache after the indexer tail and cache floor. In batch mode the session scheduler feeds 2,048-token text chunks while active slots decode and 4,096-token chunks while reading alone. Default prefill uses Q8_0 MMQ dense projections, fused grouped MXFP4 tensor-core experts with one BF16 activation term, and the tensor-core WY GDP scan for blocks of 64+ rows; `--diag-mistral-moe-terms 2` keeps two grouped expert terms and `--prefill-tc` selects one-term projection fallback. BF16 chunk-stream prefill is the default; `--diag-mistral-layer-major` opts into layer-major spans up to 65,536 tokens. |
+| Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` caps the model's automatic block, sized against VRAM borrowable from the expert cache after the indexer tail and cache floor. Scheduled batch reads drain before decode, using the planned prompt block capped at 16,384 rows. Default prefill uses Q8_0 MMQ dense projections, fused grouped MXFP4 tensor-core experts with one BF16 activation term, and the tensor-core WY GDP scan for blocks of 64+ rows; `--diag-mistral-moe-terms 2` keeps two grouped expert terms and `--prefill-tc` selects one-term projection fallback. BF16 chunk-stream prefill is the default; `--diag-mistral-layer-major` opts into layer-major spans up to 65,536 tokens. |
 | Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. The expert cache is segmented for borrowed prefill/stage scratch, elastic indexer growth and serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. `--vram-elastic` selects the explicit segment size for cache resizing. RAM reserve applies to the resident copy; `--no-capture` disables GDP, full decode-window and MTP chain graphs. |
 | Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
 | KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-resident`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-resident N` uses the shared streaming contract, keeping the first N target cells of each sparse layer in VRAM and the rest in pinned mapped RAM. The indexer cache is VMM-elastic from a 32,768-cell floor (4,096 per slot with `parallel`). `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
@@ -1053,7 +1045,7 @@ experts last, so resident tasks fill chunks instead of flushing at every skipped
 A-B-B-A 49,305-token runs, all 128 output token IDs matched; prompt time fell from 11,836/11,558 ms
 to 11,329/10,858 ms, profile wall from 11,679/11,856 ms to 11,172/10,826 ms, and the `f_moe` GPU
 event sum from 4,079/4,256 ms to 2,859/2,536 ms. Raising `kGroupEntries` to 4,096 kept wall flat
-and slightly increased prompt median time, so the 2,048-row chunks stay.
+and slightly increased prompt median time, so the 2,048-row chunks stayed for that measurement.
 With resident GPU MoE work faster, the default long-block CPU share moved from 0.6 to 0.45. In
 paired A-B-B-A 49,305-token runs, all 128 output token IDs matched and prompt time fell from
 10,747.8/11,370.5 ms to 10,219.7/10,410.3 ms (median -6.7%); profile wall fell from

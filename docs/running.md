@@ -22,15 +22,16 @@ drafting because verification rows cost as much as fresh batch rows on the share
 at the non-drafting rate and output is unchanged.
 
 On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
-Each slot keeps its own position, cache and checkpoints. Mistral5 shares up to 2,048 prompt rows per pass.
-On Mistral5, [mixed scheduling](mistral5-performance.md#mixed-prefill-and-decode) can shorten prompt waits but slow active streams.
-With native IQ experts, up to 512 prompt rows share each pass during decode.
+Each slot keeps its own position, cache and checkpoints. Mistral5 uses the planned prompt block, capped at 16,384 rows per pass.
+On Mistral5, scheduled prompt reads drain before decode windows. Decoding slots wait until all scheduled reads finish.
+See [prefill-first scheduling](mistral5-performance.md#prefill-first-scheduling).
+Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
 Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
 The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
-The engine interleaves decode windows with prompt batches. Each slot can start decoding as soon as its prompt is ready.
 Check `prefill_done` and `generated` in `/slots` for progress. A slot in `prefill` is not waiting for admission.
 
-Solo cache continuations, media, short reads, control vectors and layer-major evaluation keep their inline paths.
+Solo cache continuations, media, control vectors and layer-major evaluation keep their inline paths.
+`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode.
 An inline text read can yield at a chunk boundary to a prompt at most half its size.
 This requires prompt caching and a free slot. Each read can yield twice.
 

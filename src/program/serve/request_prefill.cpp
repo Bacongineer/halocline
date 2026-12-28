@@ -67,16 +67,16 @@ Flow Request::read_prompt() {
         // at a picture's edge
         if (end > std::max(resume, root_at) && end < last) media_at = end;
     }
-    limit_parts();
-    at = read_from;
     runtime_.pp_next_check = runtime_.o.prompt_cache_every > 0
                                  ? resume + runtime_.o.prompt_cache_every
                                  : 0;
+    if (batch_prefill()) return queue_prompt();
+    limit_parts();
+    at = read_from;
     // the last window of the last windowed part carries the last prompt token too: the first generated
     // token is sampled from it, and the draft layer takes its rows like any accepted window
     fold_p0 = n - 1;
     prompt_parts_begin();
-    if (batch_prefill()) return queue_prompt();
     for (const int64_t to : {root_at, media_at, turn_at, n - 1}) {
         if (to <= at) continue;
         const Flow flow = read_to(to);

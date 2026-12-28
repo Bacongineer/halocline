@@ -31,6 +31,7 @@ struct Cpu final : Runtime {
     int init_after_input() override { std::abort(); }
     void print_info() override { std::abort(); }
     PromptBatch batch;
+    int decode_rounds = 0;
     int budget = 6, passes = 0;
     std::vector<Ids> consumed{2};
     std::vector<int> ended;
@@ -54,7 +55,13 @@ struct Cpu final : Runtime {
         check(ck.ids == consumed[(size_t) b], "checkpoint only the consumed prefix");
         return true;
     }
-    bool next_batch_window() override { return batch.step(*this); }
+    bool next_batch_window() override {
+        if (!batch.step(*this)) return false;
+        if (batch.prefill_pending) return true;
+        for (const auto& sl : bs)
+            if (sl.decoding()) { ++decode_rounds; break; }
+        return true;
+    }
     void script_command(const std::string&) override { std::abort(); }
     void probe_command(const std::string&, std::string&) override { std::abort(); }
     bool vram_command(const std::string&, std::string&, bool, std::string*) override { std::abort(); }
@@ -231,7 +238,7 @@ int main() {
     {
         halo::program::CommonOptions opts;
         opts.batch = 4;
-        opts.max_context = 8192;
+        opts.max_context = 65536;
         halo::core::ModelFile file;
         std::string err;
         const int64_t vocab = 7;
@@ -239,43 +246,55 @@ int main() {
         Cpu r(opts, file, err, vocab, tables);
         r.bs.resize(4);
         r.consumed.resize(4);
-        r.budget = 2048;
+        r.budget = 16384;
         r.bs[0].active = true;
         r.bs[0].produced = 128;
-        Read(r).enqueue(1, Ids(4097, 1), 0);
-        MixedPrefill adaptive{true, 0, 1.0};
-        check(r.batch.step(r, &adaptive) && r.bs[1].read_at == 512, "a slow mixed pass must not pin routed reads to 256 rows");
-        adaptive.rows_per_ms = 3.2;
-        check(adaptive.plan(1, false).rows == 512 && adaptive.plan(2, false).rows == 768 &&
-              adaptive.plan(3, false).rows == 1024 && adaptive.plan(3, false).decode_share == 0.25 &&
-              adaptive.plan(3, true).rows == 512, "retain adaptive sizing without a grouped expert limit");
-        MixedPrefill mixed{true, 512, 3.2};
-        const auto one = mixed.plan(1, false), two = mixed.plan(2, false), many = mixed.plan(3, false);
-        check(one.rows == 512 && two.rows == 512 && many.rows == 512 && mixed.plan(4, false).rows == 512,
-              "keep mixed reads within the grouped expert limit");
-        check(one.decode_share == 0.5 && two.decode_share == 1.0 / 3 && many.decode_share == 0.125 &&
-              mixed.plan(7, false).decode_share == many.decode_share, "bound the decode interval under sustained pressure");
-        check(mixed.plan(3, true).decode_share == 0.5, "protect the start of a reply");
-        Read(r).enqueue(2, Ids(4097, 2), 0);
-        Read(r).enqueue(3, Ids(4097, 3), 0);
-        auto position = [&] { return r.bs[1].read_at + r.bs[2].read_at + r.bs[3].read_at; };
-        r.batch.read_after = Clock::time_point::max();
-        check(r.batch.step(r, &mixed) && position() == 512, "yield to decode before another read");
-        auto advance = [&](int64_t generated, int expected) {
-            r.bs[0].produced = generated;
-            r.batch.read_after = {};
-            const auto before = position();
-            return r.batch.step(r, &mixed) && position() == before + expected;
-        };
-        check(advance(63, 512) && advance(64, 512), "keep the grouped limit when streams become established");
-        r.budget = 384;
-        check(advance(65, 384), "the model limit wins over the mixed floor");
-        r.budget = 2048;
-        r.bs[0].active = false;
-        check(advance(66, 2048), "use the full budget when decoding stops");
-        const MixedPrefill dense{false, 0, 4.0};
-        check(dense.plan(4, false).rows == 300 && dense.plan(4, false).decode_share == 0.5,
-              "dense reads retain their target and decode interval");
+        r.bs[0].read_after = Clock::time_point::max();
+        Read(r).enqueue(1, Ids(32769, 1), 0);
+        Read(r).enqueue(2, Ids(32769, 2), 0);
+        r.batch.prefill_first = true;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[1].read_at == 8192 &&
+              r.bs[2].read_at == 8192 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first uses the full budget and suppresses decode");
+        check(r.next_batch_window() && r.passes == 2 && r.bs[1].read_at == 16384 &&
+              r.bs[2].read_at == 16384 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first continues draining reads");
+        check(r.next_batch_window() && r.passes == 3 && r.bs[1].read_at == 24576 &&
+              r.bs[2].read_at == 24576 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first ignores stale decode intervals");
+        check(r.next_batch_window() && r.passes == 4 && !r.batch.prefill_pending &&
+              r.bs[1].decoding() && r.bs[2].decoding() && r.decode_rounds == 1,
+              "decode resumes after all reads drain");
+        check(r.next_batch_window() && r.passes == 4 && r.decode_rounds == 2,
+              "decode-only windows continue after prefill");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 6;
+        Read(r).enqueue(0, Ids(2, 1), 0);
+        for (int b = 1; b < 4; ++b) Read(r).enqueue(b, Ids(24, b), 0);
+        check(r.next_batch_window() && r.bs[0].decoding() && !r.bs[1].decoding(), "the short prompt reaches decode first");
+        check(r.bs[0].read_after == Clock::time_point{}, "do not charge a decode interval for a prefill-only pass");
+        r.bs[0].produced = 1;
+        check(r.next_batch_window() && r.passes == 2 && r.bs[0].read_after != Clock::time_point{},
+              "resume prefill after the first window and protect the active stream");
+        r.bs[0].read_after = Clock::time_point::max();
+        check(r.next_batch_window() && r.passes == 2, "yield during the decode interval");
+        r.bs[0] = Runtime::BSlot{};
+        r.bs[0].active = true;
+        check(r.next_batch_window() && r.passes == 3, "a new decoder does not inherit its predecessor's interval");
+        check(r.decode_divisor(3, true) == 2 && r.decode_divisor(1, false) == 2 && r.decode_divisor(2, false) == 3 &&
+              r.decode_divisor(3, false) == 8 && r.decode_divisor(7, false) == 8,
+              "shorten the decode interval only when established streams compete with several prompts");
     }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");

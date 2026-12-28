@@ -44,6 +44,7 @@ struct ModelDesc {
     int64_t n_ff_exp = 0;        ///< routed expert hidden width
     int64_t n_expert_shared = 0;
     int64_t context_length = 0;  ///< the longest context the model supports (0: not stated)
+    bool prefill_first = false;  ///< drain scheduled prompt reads before decode windows
     /// ggml type id of the gate/up/down blobs of one routed expert, per layer (empty: read from the tensors).
     std::vector<int32_t> expert_gate_up_type;
     std::vector<int32_t> expert_down_type;
@@ -168,8 +169,6 @@ public:
     virtual Result prefill_chunk(const PrefillRequest& r) = 0;
     /// Total row budget for one prefill across distinct sessions. Zero keeps prompt reads inline.
     virtual int prefill_batch_rows() const { return 0; }
-    /// Preferred rows per read during concurrent decode. Zero lets the scheduler adjust the size.
-    virtual int mixed_prefill_rows() const { return 0; }
     virtual Result prefill_batch(ModelSession* const*, const PrefillRequest*, int) {
         return {Status::NotImplemented, "this model does not batch prompt reads"};
     }
