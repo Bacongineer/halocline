@@ -43,8 +43,8 @@ seen = []                             # prompts (as id lists) of earlier runs
 flexpt = "--flexpt" in args           # a flexible text prompt: what a slot holds outgrows the count the engine announced
 GROW = 2                              # ... a prompt holding SPLIT costs the engine GROW ids past that announced count
 SLACK = 8                             # tokens a slot keeps free beyond its prompt and its answer (the engine's margin)
-keep = "--reuse" in args              # a conversation cache: a prompt reuses the longest start some earlier stream had
-held = []                             # streams (prompt + tokens read so far) of earlier requests
+keep = "--reuse" in args              # reuse a previous prompt and any shared continuation, not just the chat header
+held = []                             # (prompt, stream) pairs
 def lcp(a, b):
     k = 0
     while k < min(len(a), len(b)) and a[k] == b[k]:
@@ -199,10 +199,14 @@ while True:
         if log:
             log.write(f"{f[0]} {slot} {len(ids)} {max(len(active), 0)}\n"); log.flush()
         toks = reply(ids)
-        reused = min(max([lcp([int(x) for x in ids], h) for h in held], default=0), len(ids) - 1) if keep else 0
+        mine_ids = [int(x) for x in ids]
+        reused = 0
         if s0:
             src = [sstore.get(slot, [])] if slot is not None else list(sstore.values())
-            reused = min(max([lcp([int(x) for x in ids], h) for h in src], default=0), len(ids) - 1)
+            reused = min(max((lcp(mine_ids, h) for h in src), default=0), len(ids) - 1)
+        elif keep:
+            matches = (lcp(mine_ids, h) for prompt, h in held if mine_ids[:len(prompt)] == prompt)
+            reused = min(max(matches, default=0), len(ids) - 1)
         stop.clear()
         if hnum is not None:
             full = next((int(w[8:]) for w in f if w.startswith("request=")), max_new)
@@ -226,11 +230,11 @@ while True:
             continue
         # the prompt read: CH tokens a chunk, a PP line each; a BYIELD <s> gives way at a chunk boundary
         given = None
-        for q in range(CH * (reused // CH + 1) if s0 else CH, len(ids) - 1, CH):
+        for q in range(CH * (reused // CH + 1), len(ids) - 1, CH):
             time.sleep(STEP / 2)
             if not nopp:
                 print(f"PP {q} {len(ids)} 1 1", flush=True)
-            held = []
+            deferred = []
             while True:
                 try:
                     l2 = lines.get_nowait()
@@ -241,8 +245,8 @@ while True:
                     if len(ids) - 1 - q > CH and (slot is None or ys == slot) and given is None:
                         given = (ys, q)
                 else:
-                    held.append(l2)
-            for l2 in held:
+                    deferred.append(l2)
+            for l2 in deferred:
                 lines.put(l2)
             if given:
                 break
@@ -270,7 +274,6 @@ while True:
             time.sleep(STEP)
         fin = "stop" if out and toks[out - 1] == 257 else ("cancel" if stop.is_set() else "length")
         dc = f"{out} {2 * out}" if "--draft-counts" in args and bslot is None else "0 0"   # a solo run drafts
-        mine_ids = [int(x) for x in ids]
         pm = (0.4 if any(mine_ids[:len(h)] == h for h in seen) else 500.0) if pms else 5.0
         seen.append(mine_ids)
         print(f"DONE {out} {len(ids)} {pm} {out * STEP * 1000:.1f} {fin} {dc} {reused}", flush=True)
@@ -278,9 +281,8 @@ while True:
             held_slot[slot] = [int(x) for x in ids] + toks[:out][:-1]
         if s0:
             sstore[0 if slot is None else slot] = [int(x) for x in ids] + toks[:-1]
-        if keep:
-            mine = [int(x) for x in ids] + toks[:out]
-            held[:] = [h for h in held if mine[:len(h)] != h] + [mine]
+        elif keep:
+            held.append((mine_ids, mine_ids + toks[:out]))
         if bslot is not None:
             cont = fin == "length" and max_new > 1
             if cont:
@@ -412,6 +414,8 @@ class ParallelService(unittest.TestCase):
                     self.assertEqual(s['state'], 'prefill')
                     self.assertEqual(s['prefill_done'], s['prompt_tokens'] // 2)
                 self.assertEqual(self.get('/metrics')['live']['queued'], 0)
+                self.assertAlmostEqual(self.get('/metrics')['live']['prefill_tok_s_mean'],
+                                       sum(s['prefill_done'] / 0.1 for s in slots))
             finally:
                 Path(str(self.log) + '.release').touch()
             for request in requests:
@@ -450,7 +454,7 @@ class ParallelService(unittest.TestCase):
         prompt = PromptText(ByteTokenizer(), "SPLIT " + "x" * 996, clip=True)   # announced 1000, the slot holds 1002
         with mock.patch.object(self.engine, "_send", wraps=self.engine._send) as send:
             got = [t for t in self.engine.generate(prompt, 64, {"experimental_speed_projection": False},
-                                                   threading.Event()) if t is not None]
+                                                   threading.Event()) if isinstance(t, int)]
         commands = [call.args[0] for call in send.call_args_list]
         physical, generated = self.engine.last["prompt_tokens"], self.engine.last["generated"]
         self.assertEqual(got, list(b"ok, done.") + [257])                       # the reply is shorter than either cap
@@ -476,7 +480,7 @@ class ParallelService(unittest.TestCase):
         prompt = PromptText(ByteTokenizer(), "SPLIT " + "x" * 996, clip=True)
         prompt.request_max = 64
         with mock.patch.object(self.engine, "_send", wraps=self.engine._send) as send:
-            got = [t for t in self.engine.generate(prompt, 5, {}, threading.Event()) if t is not None]
+            got = [t for t in self.engine.generate(prompt, 5, {}, threading.Event()) if isinstance(t, int)]
         commands = [call.args[0] for call in send.call_args_list]
         self.assertIn("PMATCH 1 64 clip=1", commands)
         self.assertEqual((len(got), prompt.max_new, prompt.answer, prompt.physical), (5, 5, 14, 1002))
@@ -722,7 +726,7 @@ class ParallelService(unittest.TestCase):
         blocker = threading.Thread(target=lambda: list(self.engine.generate(list(b"blocker LONGREPLY"), 200, {}, cancel)))
         blocker.start()
         time.sleep(0.05)
-        first = [t for t in self.engine.generate(a, 64, {}, cancel) if t is not None]
+        first = [t for t in self.engine.generate(a, 64, {}, cancel) if isinstance(t, int)]
         blocker.join(30)
         deadline = time.time() + 10                     # a slot left at its stop token is freed at its BDONE
         while not any(self.engine.slot_held) and time.time() < deadline:

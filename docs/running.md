@@ -18,6 +18,8 @@ slot the whole `--max-context`, at N times the KV cache.
 Check `engine.batch_prefill` in `/metrics`. A value of `1` permits concurrent text prompts to share a forward pass.
 Each slot keeps its own positions, recurrent state, attention cache and draft history.
 Check `prefill_done` in `/slots` for prompt progress and `generated` for decode progress.
+After the last prompt block, `waiting` means the slot awaits its first output token.
+The first decode window consumes the last prompt token.
 The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
 
 Each prompt receives part of the row budget. This can delay the first reply in a burst.
@@ -62,6 +64,11 @@ read the vision projector inside it.
 
 The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
 RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
+
+- `live.prefill_tok_s_mean` sums active read rates, excluding cached tokens. It is `null` without a measured active read.
+- The chart samples once per second. Without a live rate, it shows reads completed since the previous sample once.
+  A gap means no measurement yet. Zero means no prompt read.
+- `Prefill · Last request` uses `timings.prompt_per_second` from the newest completed request. Missing timings never borrow another request's rate.
 
 Three quiet figures sit in it, each from `/metrics`:
 
