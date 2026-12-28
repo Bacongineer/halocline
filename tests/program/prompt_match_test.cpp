@@ -19,9 +19,10 @@ void check(bool ok, const char* what) {
 
 struct Cpu final : Runtime {
     using Runtime::Runtime;
-    int prompt_batch_rows() const override { return 6; }
+    int prompt_batch_rows() const override { return budget; }
     std::vector<Ids> consumed{2};
     int passes = 0;
+    int budget = 6;
     bool read_prompts(std::span<const PromptSlice> parts) override {
         ++passes;
         int rows = 0;
@@ -189,7 +190,9 @@ int main() {
         r.bs[0].read_root = 2;
         check(r.prompt_step() && r.passes == 1 && r.bs[0].read_at == 2 && r.bs[1].read_at == 4,
               "share one pass and redistribute rows at the root checkpoint");
+        check(r.prompt_pending, "keep reading until the scheduled prompts drain");
         check(r.prompt_step() && r.passes == 2 && r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
+        check(!r.prompt_pending, "decode resumes after all reads drain");
         check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) &&
               r.consumed[1] == Ids(longer.begin(), longer.end() - 1), "preserve both prompts in order");
         r.bs[0].read_at = 0;
@@ -200,7 +203,7 @@ int main() {
     {
         halo::program::CommonOptions opts;
         opts.batch = 4;
-        opts.max_context = 64;
+        opts.max_context = 65536;
         halo::core::ModelFile file;
         std::string err;
         const int64_t vocab = 7;
@@ -208,21 +211,23 @@ int main() {
         Cpu r(opts, file, err, vocab, tables);
         r.bs.resize(4);
         r.consumed.resize(4);
-        BoundaryRead(r).enqueue(0, Ids(2, 1));
-        for (int b = 1; b < 4; ++b) BoundaryRead(r).enqueue(b, Ids(24, b));
-        check(r.prompt_step() && r.bs[0].decoding() && !r.bs[1].decoding(), "the short prompt reaches decode first");
-        check(r.bs[0].read_after == Clock::time_point{}, "do not charge a decode interval for a prefill-only pass");
-        r.bs[0].produced = 1;
-        check(r.prompt_step() && r.passes == 2 && r.bs[0].read_after != Clock::time_point{},
-              "resume prefill after the first window and protect the active stream");
-        r.bs[0].read_after = Clock::time_point::max();
-        check(r.prompt_step() && r.passes == 2, "yield during the decode interval");
-        r.bs[0] = Runtime::BSlot{};
+        r.budget = 16384;
         r.bs[0].active = true;
-        check(r.prompt_step() && r.passes == 3, "a new decoder does not inherit its predecessor's interval");
-        check(r.decode_divisor(3, true) == 2 && r.decode_divisor(1, false) == 2 && r.decode_divisor(2, false) == 3 &&
-              r.decode_divisor(3, false) == 8 && r.decode_divisor(7, false) == 8,
-              "shorten the decode interval only when established streams compete with several prompts");
+        r.bs[0].produced = 128;
+        BoundaryRead(r).enqueue(1, Ids(32769, 1));
+        BoundaryRead(r).enqueue(2, Ids(32769, 2));
+        check(r.prompt_step() && r.passes == 1 && r.bs[1].read_at == 8192 &&
+              r.bs[2].read_at == 8192 && r.prompt_pending,
+              "prefill-first uses the full budget until scheduled reads drain");
+        check(r.prompt_step() && r.passes == 2 && r.bs[1].read_at == 16384 &&
+              r.bs[2].read_at == 16384 && r.prompt_pending,
+              "prefill-first continues draining reads");
+        check(r.prompt_step() && r.passes == 3 && r.bs[1].read_at == 24576 &&
+              r.bs[2].read_at == 24576 && r.prompt_pending,
+              "prefill-first keeps draining under decode pressure");
+        check(r.prompt_step() && r.passes == 4 && !r.prompt_pending &&
+              r.bs[1].decoding() && r.bs[2].decoding(),
+              "decode resumes after all reads drain");
     }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");

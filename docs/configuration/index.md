@@ -169,9 +169,9 @@ A [console](../console.md) on this release reads each engine's key the same way 
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `prefill` | engine | `auto`, `auto:N` (N = 8192, 16384 or 32768), or tokens | `auto` | Flash-Next only. Prompt chunk size. |
+| `prefill` | engine | `auto`, `auto:N` (N = 8192, 16384 or 32768), or tokens | `auto` | Flash-Next only. Prompt chunk size. Scheduled prompts on dense Qwen and Flash-Next drain before decode windows. |
 | `prefill-cpu-share` | engine | 0 to 1 | 0.6 | Flash-Next only. Share of streamed prompt experts the CPU computes. Fixed, so output is the same run to run. |
-| `short-read` | engine | tokens | 64 (`0` = off) | Flash-Next only. A fresh part of at most N tokens is read through decode windows. |
+| `short-read` | engine | tokens | 64 (`0` = off) | Flash-Next only. A fresh text part of at most N tokens bypasses the scheduled prompt batch and reads through decode/verify windows. It does not wait for prefill-first and does not evict a decoding slot. Dense Qwen does not support short reads. |
 
 ## Drafting
 

@@ -21,12 +21,12 @@ Check `prefill_done` in `/slots` for prompt progress and `generated` for decode 
 The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
 
 Each prompt receives part of the row budget. This can delay the first reply in a burst.
-The engine runs a decode window between prompt batches. A pass that starts without a decoder adds no further delay.
-During concurrent decode, each read pass reserves half its duration for decode until all streams reach 64 tokens.
-After that, the interval is half for one active read, one-third for two and one-eighth for three or more.
-Decode runs in whole windows. Shorter intervals can reduce prompt waits but slow active streams.
+Scheduled prompt reads drain before decode windows. Decoding slots wait until all scheduled reads finish.
+After all scheduled reads finish, active slots run decode-only windows.
 Prompt boundaries can change rounding and the choice between nearly equal tokens.
-Media and scoring requests keep their inline paths. Sparse short reads and control-vector runs also stay inline.
+Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
+Media and scoring requests keep their inline paths.
+`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Flash-Next; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode. Dense Qwen does not support short reads.
 
 ### Session affinity
 
