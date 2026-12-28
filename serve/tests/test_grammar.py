@@ -9,13 +9,14 @@ import types
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from serve.api.grammar import engine_key  # noqa: E402
 from serve.config import GRAMMAR_DEFAULT, build_parser, grammar_words  # noqa: E402
 from serve.engine.mock import MockEngine  # noqa: E402
 from serve.engine.process import ProcessEngine  # noqa: E402
-from serve.frontend import ChatTemplate  # noqa: E402
+from serve.frontend import ChatTemplate, openai_to_messages  # noqa: E402
 from serve.handler import serve  # noqa: E402
 from serve.service import Service  # noqa: E402
 from serve.util.text import ByteTokenizer  # noqa: E402
@@ -223,6 +224,24 @@ class GrammarOn(Fixture, unittest.TestCase):
     def test_json_format_with_tool_choice_none_is_the_format(self):
         g = self.chat(tools=[TOOL], tool_choice="none", response_format=self.json_schema())
         self.assertEqual(g, {"kind": "json_schema", "schema": SCHEMA})
+
+    def test_json_with_calls_disabled_keeps_declarations_in_prompt_only(self):
+        body = {"model": "halo", "messages": [{"role": "user", "content": "hi"}],
+                "tools": [TOOL], "tool_choice": "none", "response_format": self.json_schema()}
+        messages, declared, kw = openai_to_messages(body)
+        expected = self.svc.encode_prompt(messages, declared, kw)
+        with mock.patch.object(self.svc, "run", wraps=self.svc.run) as run:
+            grammar = self.sent("/v1/chat/completions", body)
+        self.assertEqual(self.engine.requests[-1][0], expected)
+        run.assert_called_once()
+        self.assertIsNone(run.call_args.args[2])
+        self.assertEqual(grammar, {"kind": "json_schema", "schema": SCHEMA})
+        req = urllib.request.Request(self.base + "/v1/chat/completions/count_tokens",
+                                     data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            counted = json.loads(r.read())
+        self.assertEqual(counted["input_tokens"], len(expected))
 
     def test_responses_json_answer_with_tools(self):
         req = urllib.request.Request(self.base + "/v1/responses", data=json.dumps(

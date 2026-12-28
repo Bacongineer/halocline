@@ -46,6 +46,10 @@ the least recently used. When the session's slot is busy, the request takes that
 one. Claude Code sends one `x-claude-code-session-id` for a session and its parallel subagents, so their overlapping requests spread
 over slots.
 
+For text, a slot can reuse different token IDs that encode the same bytes through a complete token boundary.
+If the last reply changes, the engine also checks resident turn checkpoints.
+The retained tokens must leave room for the answer.
+
 ## The console log
 
 Every line starts with `[server]`. Values are `key=value`. Start-up prints a legend, a line per model, `ready`, `loaded`, `kv`, `slots`.
@@ -108,6 +112,10 @@ token, draft offers and acceptance, tokens per window, expert shares and the DON
 answer text, so the detail's Content section says exactly that. `/metrics` also carries `engine.path`, `live.tok_s_mean`, `live.max_tokens`,
 `requests_kept`, each GPU's `clock_sm_mhz` and `clock_mem_mhz`, `hardware.disk_write_mb`, and per request `queue_s`,
 `load_s` and `timings`.
+
+For completed requests, compare API usage with `requests[].canonical_prompt_tokens` in `/metrics`.
+This field is `null` if the request fails before the engine counts the text.
+`requests[].prompt_tokens` counts the physical prompt. Different token boundaries can change this count without changing the text.
 
 ## Conversations on disk: `--conversation-cache-disk-mib`
 

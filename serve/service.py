@@ -1841,7 +1841,9 @@ class Service:
                             self.history.append({
                                 "id": f"r_{self.requests_done:04d}", "path": path, "slot": slot,
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
-                                "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
+                                "prompt_tokens": seen,
+                                "canonical_prompt_tokens": ids.n if isinstance(ids, PromptText) else len(ids),
+                                "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
                                 "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
                                 if n and last.get("generated") and last.get("decode_ms") else None,
