@@ -117,12 +117,27 @@ while video is on) that this model takes video parts now (image input on, a mode
 
 ## Thinking loops
 
-- **Loops:** when one token repeats 256 times inside the thinking, the server closes the thinking and the model answers
-  (`thinking-loop-tokens`). Only the thinking is watched. `finish_reason` stays honest.
+- **Loops:** the server ends thinking after 256 repetitions of one token (`thinking-loop-tokens`). The model then answers.
 - **Line loops:** when the thinking's last 128 non-blank lines hold 24 or fewer distinct lines ("OK." / "Let me run." / "Go."
   over and over), the server closes the thinking the same way (`thinking-loop-lines`, the window; `0` turns it off). An
   earlier assistant turn sent back with such a loop in its `reasoning_content` is cut where the loop starts and marked
   `[repeated lines removed]`, so the loop is not read again on every later turn of a tool chain.
+
+## Mistral 5 tool calls
+
+The JSON grammar permits an end token after each complete call, including after up to 16 spaces, tabs or newlines.
+Object alternatives inherit shared properties and required fields. A branch can exclude a field with `false`.
+
+The server stops the reply on any of these conditions, even with `--no-grammar`:
+
+- More than 32,768 generated tool tokens or 128 calls in one reply.
+- Eight consecutive calls with the same name and arguments.
+- A repeating sequence of up to 64 tokens across a 1,024-token argument window, checked every 512 tokens.
+- 256 consecutive whitespace tokens between calls or after the last call.
+
+These limits can reject intentional repetition or large batches. They do not limit reasoning or ordinary answers.
+Split large requests into smaller batches. A lower request token limit still applies.
+The server reports a generation error, not a successful tool finish. Discard calls from a failed reply.
 
 ## The model file's defaults
 

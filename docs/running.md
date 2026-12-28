@@ -86,6 +86,12 @@ Three quiet figures sit in it, each from `/metrics`:
   and decode time since the server started; the rest in the tooltip).
 - The header word reads `Thinking`, `Answering` or `Tool call` (`live.phase`) while exactly one request runs.
 
+During decode, `/slots` shows `parser_state` (`reasoning`, `content` or `call`) for each request.
+For an active call, `tool` names the function and `tool_argument_chars` counts argument characters, not tokens.
+The count includes buffered Mistral 5 arguments. The slot never shows their contents.
+Idle slots have null parser and tool fields and a zero count.
+Hover over a `Tool` row to see the function name and the length of its arguments.
+
 The log panel shows the engine's long cache lines short (`cache: restored 187k tokens in 912 ms`); the log and `/api/logs`
 keep the raw line.
 

@@ -34,6 +34,12 @@ class PageContract(unittest.TestCase):
         self.assertTrue({"state", "phase", "slots"} <= live)
         self.assertEqual(live - set(self.m["live"]), set())
 
+    def test_slot_rows_show_tool_progress_without_argument_text(self):
+        rows = APP_JS.split("function slotRows")[1].split("\n}\n")[0]
+        fields = self.reads("s", rows)
+        self.assertTrue({"parser_state", "tool", "tool_argument_chars"} <= fields)
+        self.assertEqual(fields - set(self.svc.slot_table()[0][0]), set())
+
     def test_the_conversation_and_totals_fields(self):
         self.assertEqual(self.reads("conv") - set(self.m["conversation"]), set())
         totals = APP_JS.split("function drawTotals")[1].split("\n}\n")[0]

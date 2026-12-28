@@ -391,14 +391,16 @@ function slotRows(rows, series) {
   rows.forEach(s => {
     const a = series[s.id], st = busyStats(a), api = API[s.api] || s.api || "", acc = accept(s), hit = prefixHit(s);
     const pre = s.state === "prefill", run = s.is_processing;
+    const call = run && s.parser_state === "call", label = !run ? "Idle" : call ? "Tool" : esc(api);
+    const detail = pre ? "Reading the prompt" : call ? `${api}: ${s.tool || "Tool call"} · ${fmt(s.tool_argument_chars)} argument characters` : "";
     const rate = !run ? "-" : s.state === "waiting" ? "Wait" : pre
       ? (num(s.prefill_done) && s.prompt_tokens ? `${Math.min(100, Math.round(s.prefill_done / s.prompt_tokens * 100))}%` : "…") : fmt(s.tok_s);
-    h += `<div class="rw${run ? "" : " idle"}"${pre ? ` title="Reading the prompt"` : ""}><span class="p nm" style="grid-column:1">Slot ${s.id + 1}${dense ? `<span class="u"> · ${run ? esc(api) : "Idle"}</span>` : ""}</span>`
+    h += `<div class="rw${run ? "" : " idle"}"${detail ? ` title="${esc(detail)}"` : ""}><span class="p nm" style="grid-column:1">Slot ${s.id + 1}${dense ? `<span class="u"> · ${label}</span>` : ""}</span>`
       + `<span class="p rate e" style="grid-column:2">${rate}</span>${spark(a, max)}`
       + `<span class="p e" style="grid-column:4">${run ? `${fmt(s.generated)}${num(s.max_tokens) ? `<span class="u">/${lim(s.max_tokens)}</span>${bar(s.generated / s.max_tokens)}` : ""}` : "-"}</span>`
       + `<span class="p e cx" style="grid-column:5">${kt(s.ctx_used || 0)}<span class="u">/${kt(s.n_ctx || 0)}</span>${bar(s.n_ctx ? s.ctx_used / s.n_ctx : 0)}</span>`
       + `<span class="p e" style="grid-column:6">${acc != null ? `${acc}<span class="u">%</span>` : "-"}</span>`
-      + (dense ? "" : `<span class="s" style="grid-column:1">${run ? esc(api) : "Idle"}</span>`
+      + (dense ? "" : `<span class="s" style="grid-column:1">${label}</span>`
         + `<span class="s e" style="grid-column:2">${pre ? "Read" : st ? `Avg ${Math.round(st.avg)}` : ""}</span>`
         + `<span class="s e" style="grid-column:4">${num(s.ttft_s) ? `TTFT ${s.ttft_s.toFixed(1)} s` : ""}</span>`
         + `<span class="s e cx" style="grid-column:5">${hit != null ? `Hit ${hit}%` : ""}</span>`

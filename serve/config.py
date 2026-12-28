@@ -572,8 +572,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--fit-max-tokens", action="store_true",
                     help="clamp max_tokens to the remaining context instead of rejecting the request with 400")
     ap.add_argument("--grammar", action=argparse.BooleanOptionalAction, default=GRAMMAR_DEFAULT,
-                    help="hold every tool call and JSON response format to a grammar in the engine (on by default; a request "
-                         "with strict: true gets it either way); --no-grammar turns it off")
+                    help="constrain tool calls and JSON output (default on). Strict requests always use a grammar. "
+                         "JSON tool calls have separate loop and size limits even with --no-grammar. "
+                         "Excessive calls or repetitive arguments fail the reply.")
     ap.add_argument("--api-key", default="",
                     help="require this key on /v1/* (Authorization: Bearer ... or x-api-key); command line only, "
                          "not allowed in a --config file. Without it the server takes --api-key-file, then "

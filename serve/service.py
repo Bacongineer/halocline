@@ -757,6 +757,7 @@ class Service:
             if bd and bd[2] >= held.get("at", 0):      # a batch slot's own counts, when newer than a solo request's
                 held.update(accepted=bd[0], offered=bd[1])
             row = {"id": i, "n_ctx": self.engine.max_context, "is_processing": i in by_slot, "state": "idle",
+                   "parser_state": None, "tool": None, "tool_argument_chars": 0,
                    "api": None, "model": None, "tok_s": 0.0, "generated": 0, "max_tokens": None, "prompt_tokens": 0,
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
@@ -772,6 +773,8 @@ class Service:
                 state = "decoding" if decoding else "waiting" if read and read.complete else "prefill"
                 windows = st.get("windows") or 0
                 row.update(state=state, api=st.get("api"), model=st.get("model"),
+                           parser_state=st.get("parser_state"), tool=st.get("tool"),
+                           tool_argument_chars=st.get("tool_argument_chars", 0),
                            tok_s=tok_s, generated=gen, max_tokens=st.get("max_tokens"),
                            prompt_tokens=prompt, prefill_done=done, ctx_used=prompt + gen, reused=st.get("reused"),
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
@@ -1355,6 +1358,7 @@ class Service:
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
         parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
+        check_tool = getattr(parser, "check_tool_token", None)
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
@@ -1451,6 +1455,7 @@ class Service:
                     window_stats = getattr(self.engine, "window_stats", None)
                     with self.status_lock:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
+                                  parser_state=None, tool_argument_chars=0,
                                   generated=0, started=time.time(), first_token=None, prefill=None, tool=None, tail="",
                                   max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
                                   api="anthropic" if path == "/v1/messages" else "openai",
@@ -1591,10 +1596,23 @@ class Service:
                                         if ev.text:
                                             tail_buf.append(ev.text)
                                 windows = None
+                                if check_tool and state == "call":
+                                    tool = parser.tool_name
+                                    if state0 != state or tool != st["tool"]:
+                                        phase = f"writing a tool call: {tool}" if tool else "writing a tool call"
                                 if meta and window_stats is not None:
                                     windows = window_stats()
                                 with status_lock:
                                     st["generated"] = n
+                                    st["parser_state"] = state
+                                    if state == "call":
+                                        if check_tool:
+                                            st["tool_argument_chars"] = parser.argument_chars
+                                        elif evs:
+                                            st["tool_argument_chars"] += sum(len(ev.text) for ev in evs if ev.kind == "tool_args")
+                                    elif state0 == "call":
+                                        st["tool"] = None
+                                        st["tool_argument_chars"] = 0
                                     if meta and window_stats is not None:
                                         st["windows"], st["window_tokens"] = windows
                                     if st.get("first_token") is None:
@@ -1603,7 +1621,7 @@ class Service:
                                     rate_append((now, n))
                                     if phase is not None:
                                         st["phase"] = phase
-                                    if tool is not None:
+                                    if tool is not None and state == "call":
                                         st["tool"] = tool
                                     if meta and tail_buf:
                                         st["tail"] = ((st.get("tail") or "") + "".join(tail_buf))[-600:]
@@ -1613,6 +1631,8 @@ class Service:
                                         if isinstance(run_last, dict) and run_last is not engine_last0 \
                                                 and run_last.get("reused") is not None:
                                             st["reused"] = min(int(run_last["reused"]), len(ids))
+                                if check_tool and (state == "call" or state0 == "call" or (state == "content" and not evs)):
+                                    check_tool(t, piece, state0 == "call", evs)
                                 if meta:
                                     last_print = self._progress(last_print, st=st, now=now)
                                 for ev in evs:

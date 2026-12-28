@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from serve import frontend
+from serve.engine.errors import EngineError
 from serve.frontend import Event, ToolCall
 from serve.models import Dialect
 
@@ -688,6 +689,49 @@ class Mistral5Parser:
         self._arg_sent = 0
         self._raw = ""
         self._json = _JsonEndScanner()
+        self._tool_tokens = self._calls = self._repeats = self._separator = 0
+        self._last_call = None
+        self._arg_tokens: list[int] = []
+
+    @property
+    def tool_name(self):
+        return self._name if self._name in self.schemas else None
+
+    @property
+    def argument_chars(self):
+        return self._arg_len
+
+    def check_tool_token(self, token, piece, was_call, events):
+        """Count generated tokens, never parser chunks, forced openings or reasoning."""
+        if was_call or self.state == "call":
+            self._tool_tokens += 1
+            if self._tool_tokens > 32768:
+                raise EngineError("tool token limit exceeded")
+        if self._phase == "args":
+            block = self._arg_tokens
+            block.append(int(token))
+            if len(block) == 1024:
+                for period in range(1, 65):
+                    if block[period] == block[0] and block[period:] == block[:-period]:
+                        raise EngineError("repeated tool argument tokens")
+                del block[:512]
+        if self._calls and self.state == "content" and not events and piece.isspace():
+            self._separator += 1
+            if self._separator >= 256:
+                raise EngineError("tool separator limit exceeded")
+        else:
+            self._separator = 0
+        for event in events:
+            if event.kind != "tool_call":
+                continue
+            self._calls += 1
+            if self._calls > 128:
+                raise EngineError("tool call limit exceeded")
+            call = event.call.name, event.call.arguments
+            self._repeats = self._repeats + 1 if call == self._last_call else 1
+            self._last_call = call
+            if self._repeats >= 8:
+                raise EngineError("repeated tool call")
 
     # ---- helpers
     @staticmethod
@@ -707,6 +751,7 @@ class Mistral5Parser:
         self._arg_sent = 0
         self._raw = ""
         self._json.reset()
+        self._arg_tokens.clear()
 
     def _enter_call(self):
         self.state = "call"
