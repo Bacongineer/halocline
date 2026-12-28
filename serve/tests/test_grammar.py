@@ -9,6 +9,7 @@ import types
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from serve.api.grammar import engine_key  # noqa: E402
@@ -223,6 +224,24 @@ class GrammarOn(Fixture, unittest.TestCase):
     def test_json_format_with_tool_choice_none_is_the_format(self):
         g = self.chat(tools=[TOOL], tool_choice="none", response_format=self.json_schema())
         self.assertEqual(g, {"kind": "json_schema", "schema": SCHEMA})
+
+    def test_disabled_calls_keep_the_json_prompt_prefix(self):
+        body = {"model": "halo", "messages": [{"role": "user", "content": "hi"}], "tools": [TOOL]}
+        self.sent("/v1/chat/completions", body)
+        expected = self.engine.requests[-1][0]
+        for fmt, grammar in [(self.json_schema(), {"kind": "json_schema", "schema": SCHEMA}),
+                             ({"type": "json_object"}, {"kind": "json_object"})]:
+            with self.subTest(fmt=fmt["type"]):
+                req = dict(body, tool_choice="none", response_format=fmt)
+                with mock.patch.object(self.svc, "run", wraps=self.svc.run) as run:
+                    self.assertEqual(self.sent("/v1/chat/completions", req), grammar)
+                run.assert_called_once()
+                self.assertIsNone(run.call_args.args[2])
+                self.assertEqual(self.engine.requests[-1][0], expected)
+                count = urllib.request.Request(self.base + "/v1/chat/completions/count_tokens",
+                                               data=json.dumps(req).encode(), headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(count, timeout=30) as response:
+                    self.assertEqual(json.load(response)["input_tokens"], len(expected))
 
     def test_responses_json_answer_with_tools(self):
         req = urllib.request.Request(self.base + "/v1/responses", data=json.dumps(

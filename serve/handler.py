@@ -729,8 +729,7 @@ def make_handler(target: Service | Router):
                 self._json(404, responses_error_body(text, "invalid_request_error", "model", "model_not_found"))
 
         def _openai(self, req):
-            messages, tools, kw, force = self._openai_input(req)
-            check_format(req.get("response_format"))
+            messages, tools, kw, force, prompt_tools = self._openai_input(req)
             self.svc.require_grammar(req.get("response_format"))
             checked_sampling(req)                             # a sampling value out of range is a 400 likewise
             self._open_live("chatcmpl-" + uuid.uuid4().hex[:24], req)
@@ -743,8 +742,8 @@ def make_handler(target: Service | Router):
             max_new = int(req.get("max_completion_tokens") or req.get("max_tokens") or 0)   # 0/-1: the rest of the context
             self.svc.reasoning_budget(req)                         # a bad value is a 400 before streaming
             stop_strings(req)                                 # likewise a bad stop
-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
-                                                 image_access=self._image_access())
+            ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
+                                                       image_access=self._image_access())
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             chunks = primed(openai_chunks(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
@@ -924,9 +923,11 @@ def make_handler(target: Service | Router):
             return ids, thinking, tools, max_new, asm, req, force
 
         def _openai_input(self, req):
-            messages, tools, kw = openai_to_messages(req)
-            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
-            return messages, tools, kw, force
+            messages, declared, kw = openai_to_messages(req)
+            tools, force = forced_call(req.get("tool_choice"), declared, self.svc.dialect.forced_opening)
+            # Keep the declarations in a structured prompt even when the answer cannot call tools.
+            structured = check_format(req.get("response_format"))
+            return messages, tools, kw, force, declared if structured else tools
 
         def _count_chat_tokens(self, req):
             """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
@@ -937,11 +938,10 @@ def make_handler(target: Service | Router):
             refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and
             not the generation's sampling, grammar or logprob options. `output_max` is the room the prompt leaves for
             the answer, the same arithmetic the completion's own overflow check applies."""
-            messages, tools, kw, _ = self._openai_input(req)   # the head the completion parses; force is unused here
-            check_format(req.get("response_format"))
+            messages, _, kw, _, prompt_tools = self._openai_input(req)
             self.svc.reasoning_budget(req)
             stop_strings(req)
-            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
+            count = len(self.svc.encode_prompt(messages, prompt_tools, kw)) + self.svc.media_reserve(messages)
             context = self.svc.engine.max_context
             self._json(200, {"input_tokens": count, "context_max": context,
                              "output_max": max(0, context - CTX_SLACK - count)})
