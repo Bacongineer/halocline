@@ -462,6 +462,49 @@ static void test_mistral_tools() {
     CHECK(ok(g, R"([TOOL_CALLS]set_flag[ARGS]{"on":false,"note":"hi there"})"));
     CHECK(ok(g, R"([TOOL_CALLS]ping[ARGS]{}[TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true})"));
     CHECK(ok(g, "[TOOL_CALLS]ping[ARGS]{}\n[TOOL_CALLS]ping[ARGS]{}"));
+    GrammarState gap(g);
+    CHECK(gap.accept("[TOOL_CALLS]ping[ARGS]{}"));
+    CHECK(gap.accept("\n\t ") && gap.allows_end());
+    CHECK(!gap.allows(std::string(128, '\n')));
+    CHECK(gap.accept("[TOOL_CALLS]ping[ARGS]{}") && gap.allows_end());
+
+    const auto edits = grammar_from_request(R"({"kind":"tools","tools":[{"name":"edit","parameters":{
+        "type":"object","properties":{"path":{"$ref":"#/$defs/text"},"old":{"type":"string"},
+        "new":{"type":"string"},"batch":{"type":"array","items":{"type":"string"},"minItems":1}},
+        "required":["path"],"$defs":{"text":{"type":"string","minLength":1}},
+        "oneOf":[{"required":["old","new"],"properties":{"batch":false}},
+                 {"required":["batch"],"properties":{"old":false,"new":false}}]}}]})", err);
+    const std::string edit = "[TOOL_CALLS]edit[ARGS]";
+    CHECK(edits.grammar && err.empty());
+    if (edits.grammar) {
+        CHECK(ok(edits.grammar, edit + R"({"path":"/a","old":"x","new":""})"));
+        CHECK(ok(edits.grammar, edit + R"({"path":"/a","batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + "{}"));
+        CHECK(!ok(edits.grammar, edit + R"({"batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","old":"x"})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","old":"x","new":"y","batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","batch":[]})"));
+    }
+    auto choice = build(R"({"type":"object","properties":{"a":{"type":"string"},"b":{"type":"integer"}},
+        "oneOf":[{"required":["a"]},{"required":["b"]}]})");
+    CHECK(choice && ok(choice, R"({"a":"x"})") && ok(choice, R"({"b":1})"));
+    CHECK(choice && !ok(choice, "{}") && !ok(choice, R"({"a":1})") && !ok(choice, R"({"a":"x","b":1})"));
+    auto either = build(R"({"properties":{"a":{"type":"string"},"b":{"type":"integer"}},
+        "anyOf":[{"required":["a"]},{"required":["b"]}]})");
+    CHECK(either && ok(either, R"({"a":"x","b":1})") && !ok(either, R"({"b":"x"})"));
+    auto closed = build(R"({"type":"object","properties":{"action":{"type":"string"},"id":{"type":"integer"}},
+        "required":["action"],"additionalProperties":false,"oneOf":[
+        {"properties":{"action":{"const":"list"}},"additionalProperties":false},
+        {"properties":{"action":{"const":"get"}},"required":["id"]}]})");
+    CHECK(closed && ok(closed, R"({"action":"list"})") && ok(closed, R"({"action":"get","id":3})"));
+    CHECK(closed && !ok(closed, R"({"action":"list","id":3})") && !ok(closed, R"({"action":"get"})"));
+    auto impossible = build(R"({"properties":{"a":{"type":"string"}},"required":["a"],
+        "anyOf":[{"properties":{"a":false}},{"properties":{"a":{"type":"integer"}}},{"properties":{"a":{"minLength":1}}}]})");
+    CHECK(impossible && ok(impossible, R"({"a":"x"})") && !ok(impossible, R"({"a":""})") && !ok(impossible, R"({"a":1})"));
+    auto shared = build(R"({"type":"object","required":["path"],"oneOf":[
+        {"properties":{"path":{"type":"string"},"x":{"type":"boolean"}},"required":["x"]},
+        {"properties":{"path":{"type":"string"},"y":{"type":"integer"}},"required":["y"]}]})");
+    CHECK(shared && ok(shared, R"({"path":"/a","x":true})") && !ok(shared, R"({"y":1})"));
     // Tool names, required properties and declared types are enforced.
     CHECK(!pre(g, "[TOOL_CALLS]get_wether"));
     CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris"})"));

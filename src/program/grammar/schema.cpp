@@ -407,7 +407,11 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
     const std::string one = "(" + join(fns, " | ") + ")";
     const bool shared_block = form.calls_share_block && opt.multiple_calls;
     c.add_rule("call", literal(form.call_open) + " " + (shared_block ? one + " (" + literal("\n") + " " + one + ")*" : one) + " " + literal(form.call_close));
-    std::string root = opt.multiple_calls && !form.calls_share_block ? "call ([ \\t\\n]* call)*" : "call";
+    std::string root = "call";
+    if (opt.multiple_calls && !form.calls_share_block) {
+        // Whitespace after a JSON call must not commit the model to another call.
+        root = form.arguments == ToolArguments::JsonObject ? "(call [ \\t\\n]{0,16})+" : "call ([ \\t\\n]* call)*";
+    }
     if (!opt.answer_schema.empty()) {
         JsonValue answer;
         if (!read_json(opt.answer_schema, answer, err)) return "";
