@@ -1,0 +1,30 @@
+Regression checks on 7afca935 with the new assertions and the original implementation
+
+prefix_anchor_test (exit 1, distinct failures):
+FAIL aligned runs do not look up token bytes
+FAIL two different spellings across turns
+FAIL an old split survives a long exact suffix
+
+prompt_match_test (exit 1):
+FAIL: save a near-tail checkpoint without losing the exact prompt checkpoint
+FAIL: a two-token rewrite keeps the stable prefix
+FAIL: a changed reply still meets the respelled checkpoint
+FAIL: physical prompt length
+FAIL: restore the same checkpoint advertised by slot matching
+
+Python unittest (exit 1, failure excerpts):
+GrammarOn.test_json_with_calls_disabled_keeps_declarations_in_prompt_only: AssertionError: Lists differ
+Http.test_requests_have_an_id_and_the_path: missing canonical_prompt_tokens
+CappedReasoningPass.test_client_count_is_canonical_while_the_engine_states_occupancy: AssertionError: None != 2
+TextService.test_uncounted_text_does_not_report_the_display_estimate_as_canonical: 'canonical_prompt_tokens' not found
+TextService.test_usage_carries_the_engines_count_and_the_text_is_what_the_template_rendered: KeyError: 'canonical_prompt_tokens'
+FAILED (failures=4, errors=1)
+
+Additional checks against the intermediate implementation with a tail marked as a turn (exit 1):
+FAIL: a tail anchor does not use a disk turn slot
+FAIL: a periodic save between the tail and turn cannot evict the tail
+
+Final implementation:
+All five HTTP and service checks passed.
+All six selected CPU tests passed: conversation_cache_test, conversation_store_test, grammar_schema_test,
+conv_cache_test, prefix_anchor_test and prompt_match_test.

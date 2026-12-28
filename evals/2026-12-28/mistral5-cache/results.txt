@@ -1,0 +1,54 @@
+arm case canonical physical held match reused prefill_ms decode_ms output finish RSS_KiB
+A1 cold 561 561 0 0 0 622.4 77.6 16 stop 28752368
+A1 retry 561 561 576 560 560 1.2 72.6 16 stop 28752388
+A1 edit 561 561 576 0 0 327.1 73.1 16 stop 28753324
+A1 repeat 561 561 576 560 560 1.2 70.5 16 stop 28753328
+A1 append 741 741 576 576 576 111.9 67.4 16 stop 28754468
+A1 append2 921 921 756 756 756 111.5 64.2 16 stop 28755044
+A1 rollback 561 561 936 560 560 1.2 62.1 16 stop 28755048
+A1 early 561 561 576 0 0 324.5 65.2 16 stop 28752608
+A1 split 562 562 576 0 0 316.9 66.3 16 stop 28559952
+A1 replay 561 561 577 0 0 312.2 75.4 16 stop 28559956
+A1 slot 0 reads 560 retry 560 edit 0 output 16 stop
+A1 slot 1 reads 560 retry 560 edit 0 output 16 stop
+A1 initial RSS KiB 28787032 final high water KiB 28827500
+B1 cold 561 561 0 0 0 518.3 65.8 16 stop 28397664
+B1 retry 561 561 576 560 560 1.2 60.6 16 stop 28397696
+B1 edit 561 561 576 496 496 203.1 61.1 16 stop 28397748
+B1 repeat 561 561 576 560 560 1.2 60.6 16 stop 28397756
+B1 append 741 741 576 576 576 178.0 64.6 16 stop 28367672
+B1 append2 921 921 756 756 756 185.7 66.5 16 stop 28303500
+B1 rollback 561 561 936 496 496 210.2 64.1 16 stop 28246248
+B1 early 561 561 576 0 0 197.0 65.2 16 stop 28206860
+B1 split 562 562 576 0 0 190.1 73.2 16 stop 28206904
+B1 replay 561 562 577 561 561 1.2 71.9 16 stop 28206904
+B1 slot 0 reads 496 560 retry 560 edit 496 output 16 stop
+B1 slot 1 reads 496 560 retry 560 edit 496 output 16 stop
+B1 initial RSS KiB 28502260 final high water KiB 28525244
+B2 cold 561 561 0 0 0 546.6 67.9 16 stop 28997172
+B2 retry 561 561 576 560 560 1.2 61.2 16 stop 28978772
+B2 edit 561 561 576 496 496 207.3 62.0 16 stop 28887024
+B2 repeat 561 561 576 560 560 1.2 61.4 16 stop 28873512
+B2 append 741 741 576 576 576 176.5 62.7 16 stop 28860144
+B2 append2 921 921 756 756 756 167.8 65.3 16 stop 28860272
+B2 rollback 561 561 936 496 496 203.3 63.4 16 stop 28860276
+B2 early 561 561 576 0 0 193.5 64.5 16 stop 28860368
+B2 split 562 562 576 0 0 188.5 73.5 16 stop 28860408
+B2 replay 561 562 577 561 561 1.2 72.5 16 stop 28860408
+B2 slot 0 reads 496 560 retry 560 edit 496 output 16 stop
+B2 slot 1 reads 496 560 retry 560 edit 496 output 16 stop
+B2 initial RSS KiB 29007544 final high water KiB 29048348
+A2 cold 561 561 0 0 0 666.1 75.2 16 stop 28689568
+A2 retry 561 561 576 560 560 1.2 63.4 16 stop 28689588
+A2 edit 561 561 576 0 0 327.5 63.1 16 stop 28690532
+A2 repeat 561 561 576 560 560 1.2 60.9 16 stop 28690540
+A2 append 741 741 576 576 576 111.8 64.6 16 stop 28691712
+A2 append2 921 921 756 756 756 112.5 65.8 16 stop 28668764
+A2 rollback 561 561 936 560 560 1.2 63.3 16 stop 28644712
+A2 early 561 561 576 0 0 325.4 65.0 16 stop 28494212
+A2 split 562 562 576 0 0 316.5 65.5 16 stop 28494376
+A2 replay 561 561 577 0 0 311.9 74.8 16 stop 28494380
+A2 slot 0 reads 560 retry 560 edit 0 output 16 stop
+A2 slot 1 reads 560 retry 560 edit 0 output 16 stop
+A2 initial RSS KiB 28656572 final high water KiB 28694656
+All replies match the expected token IDs. Both slots made progress before the first completion in each run.

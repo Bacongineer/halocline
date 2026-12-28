@@ -1,0 +1,30 @@
+NemoChonk Nano IQ3_S, 2026-12-28
+Linux 7.4.0-2-cachyos x86_64, Ryzen 9 7950X3D, RTX 4090 sm_89, driver 620.85.02, CUDA 13.5.79
+Power limit 450 W in every arm. Pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo (45021923566 bytes).
+Expert profile SHA-256 ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4
+All launches: 6000 verified slots, adaptive swaps off, 21.14 GiB resident experts, FP8 KV, 2 sessions.
+The native binaries read the same fixture. See probe.py for the arguments, prompts and protocol checks.
+
+A source 7afca935d248fe82dee14b68b9ee5fbf68cb8f4e
+A halocline SHA-256 887c8c15ae2a455922dec0943be46c3eed3fd524a9ad498af30eead154de58fb
+B source 0a2f49bbbfc8df225898d4727cd5038371867062 (built before commit on 7afca935, matched to the committed sources)
+B halocline SHA-256 b3bee3c887eb0128bc15fbb546238586003f2a87ddcf5d3bc89dc2632eb35506
+B halocline-bench SHA-256 324af8c2969251175cc6e86f8fdd4903fb804320da0ed415cbd38d060f1305cb (host tests only)
+
+Arm start UTC   load average (1, 5, 15 minutes)   verified profile load (s)
+A1 23:35:06     1.47 3.60 5.12                  20.1
+B1 23:35:46     1.76 3.40 4.99                  13.2
+B2 23:36:16     3.03 3.50 4.97                  12.7
+A2 23:36:46     2.64 3.36 4.88                  12.9
+The serving unit yielded the GPU. No HTTP server answered these traces.
+Service start before the lease: 23:32:24 UTC, NRestarts=1. The replacement unit started waiting at 23:35:07 UTC, NRestarts=2.
+Load and filesystem state can affect timings. The token comparisons do not use elapsed time.
+
+B host checks
+Release, Ninja, WERROR=ON, BUILD_TESTING=ON, sm_89. All targets built, exit 0.
+PYTHON=<test environment> tools/verify.sh build: 12 PASS, exit 0.
+CPU: 124 passed, including cli_version_test by regular expression.
+Python unittest totals (run, skipped): server 1221, 5. Tools 63, 2. Converter 204, 1.
+Migrations 9, 0. Long context 22, 0. Depth KLD 10, 0.
+python3 site/build.py: 8 pages. python3 -m unittest discover -s site/tests: 41 passed.
+No .cu edits in this update. No full GPU suite, sanitizer or quality comparison.
