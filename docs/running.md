@@ -29,6 +29,8 @@ Inline reads keep their own chunk, budget and yield rules; they do not join the 
 Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
 The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
 Check `prefill_done` and `generated` in `/slots` for progress. A slot in `prefill` is not waiting for admission.
+After the last prompt block, `waiting` means the slot awaits its first output token.
+The first decode window consumes the last prompt token.
 
 Solo cache continuations, media, control vectors and layer-major evaluation keep their inline paths.
 `--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode.
@@ -69,6 +71,11 @@ read the vision projector inside it.
 
 The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
 RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
+
+- `live.prefill_tok_s_mean` sums active read rates, excluding cached tokens. It is `null` without a measured active read.
+- The chart samples once per second. Without a live rate, it shows reads completed since the previous sample once.
+  A gap means no measurement yet. Zero means no prompt read.
+- `Prefill · Last request` uses `timings.prompt_per_second` from the newest completed request. Missing timings never borrow another request's rate.
 
 Three quiet figures sit in it, each from `/metrics`:
 

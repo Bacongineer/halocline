@@ -2,6 +2,7 @@
 import contextlib
 import io
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9,6 +10,7 @@ from unittest import mock
 import serve.service as service_module
 from serve.engine.mock import MockEngine
 from serve.frontend import ChatTemplate, Event
+from serve.prompt import Prefill
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -172,6 +174,24 @@ class StatusUpdates(unittest.TestCase):
                 thread.join(timeout=10)
         self.assertEqual(errors, [])
         self.assertEqual(svc.live_reqs, {})
+
+    def test_prefill_metric_uses_live_reads_and_not_generations(self):
+        tok = ByteTokenizer()
+        engine = MockEngine(tok, "ok", max_context=4096, batch=4)
+        svc, _ = self.service(engine)
+        now = time.time()
+        reading = {"busy": True, "started": now, "first_token": None, "generated": 0,
+                   "prompt_tokens": 300, "prefill": Prefill(120, 300, 0, 1000, 120)}
+        generating = {**reading, "first_token": now, "generated": 1, "prefill": Prefill(100, 300, 0, 200, 500)}
+        waiting = {**reading, "prefill": Prefill(299, 300, 0, 100, 2990, True)}
+        svc.live_reqs = {1: (reading, []), 2: (generating, []), 3: (waiting, [])}
+        svc.status.update(busy=True, first_token=None)     # the shared status is not the live request list
+        self.assertEqual(svc.telemetry_extra()["prefill_tok_s_mean"], 120.0)
+        self.assertEqual(svc.slot_table()[0][2]["state"], "waiting")
+        self.assertEqual(svc.metrics()["live"]["prefill_tok_s_mean"], 120.0)
+        reading["first_token"] = now
+        self.assertEqual(svc.telemetry_extra()["prefill_tok_s_mean"], 0.0)
+        self.assertIsNone(svc.metrics()["live"]["prefill_tok_s_mean"])
 
 
 if __name__ == "__main__":

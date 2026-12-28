@@ -26,7 +26,6 @@ class ResidentEngine(ProcessEngine):
         self.max_context, self.info, self.last = 4096, {}, {}
         self.loaded, self.starts, self.closes = False, 0, 0
         self.unloaded = True
-        self.progress = None
 
     def alive(self):
         return self.loaded

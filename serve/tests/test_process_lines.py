@@ -10,8 +10,10 @@ import unittest
 from types import SimpleNamespace
 
 from serve.api.logprobs import Token
+from serve.engine.errors import EngineError
 from serve.engine.process import ProcessEngine
 from serve.engine.slots import AdmissionQueue
+from serve.prompt import Prefill
 
 
 class FakeProc:
@@ -158,12 +160,8 @@ class ControlLines(unittest.TestCase):
         e.sent = []
         e._send = e.sent.append
         e._ctl_mode = mode
-        e._ctl_result = None
         e._ctl_erred = False
         e._yielded = None
-        e._last_done = None
-        e.progress = None
-        e.prefill_tok_s_mean = None
         e.done_lines = []
         e._parse_done = e.done_lines.append
         return e
@@ -182,38 +180,36 @@ class ControlLines(unittest.TestCase):
         ])
         tokens = []
         events = list(e._control(threading.Event(), tokens.append))
-        self.assertEqual(events, [False, False, "PT 100 90 100 100\n", None, None])
+        self.assertEqual(events, [False, False, "PT 100 90 100 100\n", Prefill(10, 100, 0, 5, 50),
+                                  Prefill(20, 100, 0, 6, 60), Prefill(3, 100, 0, 6, None)])
         self.assertIsInstance(tokens[0], Token)
         self.assertEqual((int(tokens[0]), tokens[0].lp), (7, (-0.25, [(7, -0.25), (8, -2.25)])))
         self.assertIs(type(tokens[1]), int)
         self.assertEqual(tokens[1], 8)
-        self.assertEqual((e.progress, e.prefill_tok_s_mean), ((20, 100), 60.0))
         self.assertEqual(e._yielded, (1, 3))
-        self.assertEqual(e._ctl_result, ("done", None))
         self.assertEqual(e.done_lines, [done])
-        self.assertEqual(e._last_done, done)
         self.assertEqual(e.sent, [])
         self.assertFalse(e._ctl_erred)
 
     def test_batch_control_waits_for_badm_after_done(self):
-        for field, result in (("2", ("badm", True, True)), ("1", ("badm", True, False)),
-                              ("0", ("badm", False, False))):
+        for field in ("2", "1", "0"):
             with self.subTest(field=field):
                 done = "DONE 1 5 1.0 1.0 stop\n"
                 e = self.control(["T 4\n", done, f"BADM 1 {field}\n"], mode="batch")
                 tokens = []
                 events = list(e._control(threading.Event(), tokens.append))
                 self.assertEqual(tokens, [4])
-                self.assertEqual(events, [False])
-                self.assertEqual(e._ctl_result, result)
+                self.assertEqual(events, [False, f"BADM 1 {field}\n"])
                 self.assertEqual(e.done_lines, [done])
 
-    def test_control_ignores_malformed_and_unknown_lines(self):
+    def test_control_rejects_invalid_progress(self):
+        for line in ("PP x 2", "PP 1 x", "PL garbage", "PP 1 2 inf 5", "PL 1 2 1 nan", "PP 3 2 1 1"):
+            with self.subTest(line=line), self.assertRaises(EngineError):
+                next(self.control([line])._control(threading.Event(), lambda t: None))
+
+    def test_control_ignores_unknown_lines(self):
         done = "DONE 0 1 1 1 stop\n"
         e = self.control([
-            "PP x 2\n",
-            "PP 1 x\n",
-            "PL garbage\n",
             "YIELDED - x\n",
             "BAD 1\n",
             "nonsense\n",
@@ -223,12 +219,9 @@ class ControlLines(unittest.TestCase):
         ])
         tokens = []
         events = list(e._control(threading.Event(), tokens.append))
-        self.assertEqual(events, [None, None, None, False])
+        self.assertEqual(events, [False])
         self.assertEqual(tokens, [3])
-        self.assertIsNone(e.progress)
-        self.assertIsNone(e.prefill_tok_s_mean)
         self.assertIsNone(e._yielded)
-        self.assertEqual(e._ctl_result, ("done", None))
         self.assertEqual(e.done_lines, [done])
 
     def test_control_err_raises_and_marks_erred(self):
@@ -266,21 +259,20 @@ class SoloGenerate(unittest.TestCase):
         self.assertEqual(len(events), 5)
         self.assertIsInstance(events[0], Token)
         self.assertEqual((int(events[0]), events[0].lp), (5, (-0.5, [(5, -0.5), (6, -1.5)])))
-        self.assertIsNone(events[1])
-        self.assertIsNone(events[2])
+        self.assertEqual(events[1:3], [Prefill(100, 300, 8, 2, 50), Prefill(200, 300, 8, 3, 66)])
         self.assertIs(type(events[3]), int)
         self.assertEqual(events[3], 6)
         self.assertIsNone(events[4])
-        self.assertEqual((e.progress, e.prefill_tok_s_mean), ((200, 300), 66.0))
         self.assertEqual(e.last, {"generated": 1, "prompt_tokens": 300, "prompt_ms": 1.0, "decode_ms": 1.5,
                                   "finish": "stop"})
 
-    def test_generate_ignores_malformed_and_unknown_lines(self):
-        e = self.generate_engine(["", "nonsense\n", "PP bad line\n", "P x\n", "T 7\n",
-                                  "DONE 0 1 1 1 stop\n"])
-        self.assertEqual(list(e.generate([1], 1, {}, threading.Event())), [None, 7])
-        self.assertIsNone(e.progress)
-        self.assertIsNone(e.prefill_tok_s_mean)
+    def test_generate_drains_invalid_progress_and_rejects_nonfinite_timings(self):
+        e = self.generate_engine(["PP bad line\n", "DONE 0 1 1 1 stop\n", "DONE 0 1 nan 1 stop\n",
+                                  "", "nonsense\n", "P x\n", "T 7\n", "DONE 0 1 1 1 stop\n"])
+        for _ in range(2):
+            with self.assertRaises(EngineError):
+                list(e.generate([1], 1, {}, threading.Event()))
+        self.assertEqual(list(e.generate([1], 1, {}, threading.Event())), [7])
         self.assertEqual(e.last["finish"], "stop")
 
     def test_generate_err_raises_without_sending_stop(self):
@@ -319,8 +311,7 @@ class BatchSlotLines(unittest.TestCase):
         e.admission = AdmissionQueue()
         e.prompt_lock = threading.Lock()
         e.wlock = threading.Lock()
-        e.progress, e.prefill_tok_s_mean, e._last_done = None, None, None
-        e._yielded, e._ctl_mode, e._ctl_result, e._ctl_erred = None, None, None, False
+        e._yielded, e._ctl_mode, e._ctl_erred = None, None, False
         send = e._send
 
         def arm(text):
@@ -338,7 +329,7 @@ class BatchSlotLines(unittest.TestCase):
         e.lines.put("PMATCH 1 0:0 2:2\n")
         e.lines.put("BADM 1 2 5 2\n")
         events = list(e.generate_batched([1, 2, 3, 4, 5], 4, {}, threading.Event()))
-        self.assertEqual(events, [None, None, 9])
+        self.assertEqual(events, [Prefill(3, 5, 2, 10, 100), Prefill(4, 5, 2, 18, 2000 / 18, True), 9])
         self.assertEqual((e.last['prompt_tokens'], e.last['reused'], e.last['prompt_ms'], e.last['decode_ms']),
                          (5, 2, 18.0, 4.0))
         self.assertEqual(e.slot_held[1], 5)
