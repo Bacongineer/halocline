@@ -1,0 +1,52 @@
+Base 7556bf5bbea5e621d5be37094930460f606e30ae
+Release build: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DWERROR=ON -DBUILD_TESTING=ON
+-- The C compiler identification is GNU 16.2.1
+-- The CXX compiler identification is GNU 16.2.1
+-- The CUDA compiler identification is NVIDIA 13.5.79 with host compiler GNU 16.2.1
+-- halo: models qwen4exp;qwen35
+ninja -C build (all targets); exit 0
+[785/785] Linking CXX executable tools/vision/vision_cuda_parity
+build/bin/halocline SHA-256: 77fdb4c42f89ddba19d1f86cc266c9ed32ee99904b8c51d5db9ef1e45b440e9b
+No CUDA files changed.
+
+PYTHON=python3 tools/verify.sh build (interpreter with requirements-test.txt, unit test output captured)
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+Exit 0.
+
+Server: Ran 1187 tests in 480.804s OK (skipped=5)
+Tools: Ran 102 tests in 3.698s OK (skipped=1)
+Converter: Ran 178 tests in 3.400s OK (skipped=4)
+Migration: Ran 9 tests in 0.024s OK
+Long-context: Ran 22 tests in 1.918s OK
+Depth: Ran 10 tests in 0.001s OK
+CPU: 113 registered, 113 passed.
+
+python3 site/build.py
+built 8 pages from 1374 sourced values
+  index.html: 323.8 KB
+  models/dense.html: 104.0 KB
+  models/hosts.html: 75.9 KB
+  models/kernels.html: 75.3 KB
+  models/qwen4.html: 90.6 KB
+  models/sparse.html: 77.4 KB
+  quantlab.html: 63.6 KB
+  windows.html: 62.5 KB
+  data files: 12; findings: 15; roundings: 15; open: 12
+python3 -m unittest discover -s site/tests
+.........................................
+----------------------------------------------------------------------
+Ran 41 tests in 0.701s
+
+OK

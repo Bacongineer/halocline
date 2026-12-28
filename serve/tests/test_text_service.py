@@ -5,6 +5,7 @@ import json
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from serve.engine.mock import MockEngine
 from serve.engine.process import request_err
@@ -73,7 +74,22 @@ class TextService(unittest.TestCase):
         usage = json.loads(body)["usage"]
         want = len(ByteTokenizer().encode(self.engine.seen_text, parse_special=True))
         self.assertEqual(usage["prompt_tokens"], want)
+        self.assertEqual(self.svc.metrics()["requests"][0]["canonical_prompt_tokens"], want)
         self.assertIn("<|im_start|>user\nhi<|im_end|>", self.engine.seen_text)
+
+    def test_uncounted_text_does_not_report_the_display_estimate_as_canonical(self):
+        def refused():
+            yield None  # heartbeat before the token count arrives
+            raise ValueError("failed before counting")
+
+        with mock.patch.object(self.engine, "generate", return_value=refused()):
+            status, body = self.post("/v1/chat/completions", self.chat("hi"))
+        self.assertEqual(status, 400, body)
+        self.assertIn("failed before counting", body)
+        row = self.svc.metrics()["requests"][0]
+        self.assertEqual(row["finish"], "error")
+        self.assertIn("canonical_prompt_tokens", row)
+        self.assertIsNone(row["canonical_prompt_tokens"])
 
     def test_anthropic_message_start_has_the_counted_input_tokens(self):
         status, body = self.post("/v1/messages", {"model": "halo", "max_tokens": 8, "stream": True,
@@ -214,6 +230,10 @@ class CappedReasoningPass(unittest.TestCase):
         self.assertEqual(self.engine.canonical, len(self.tok.encode("hi", parse_special=True)))
         self.assertEqual(self.prompt.n, self.engine.canonical, "the canonical client count must not be re-counted on continuation")
         self.assertEqual(self.done["prompt_tokens"], self.prompt.n)
+        row = self.svc.metrics()["requests"][0]
+        self.assertEqual(row.get("canonical_prompt_tokens"), self.done["prompt_tokens"])
+        self.assertEqual(row["prompt_tokens"], first.physical)
+        self.assertEqual(row["output_tokens"], self.done["completion_tokens"])
         self.assertEqual(self.done["reused"], 2)
         self.assertEqual(self.done["timings"]["prompt_n"], 1)
         self.assertEqual(self.svc.slot_last[0]["ctx"], 4 + self.done["completion_tokens"])
