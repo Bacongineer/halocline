@@ -83,6 +83,10 @@ answer text, so the detail's Content section says exactly that. `/metrics` also 
 `requests_kept`, each GPU's `clock_sm_mhz` and `clock_mem_mhz`, `hardware.disk_write_mb`, and per request `queue_s`,
 `load_s` and `timings`.
 
+Each `/metrics` request row reports `canonical_prompt_tokens` for comparison with API usage.
+It is `null` if the engine never counted the text. `prompt_tokens` counts the physical tokens the engine processed.
+The two values can differ when a cached reply encodes the same text with different token boundaries.
+
 2026-12-22: a **Connect** tab holds the server's address, the model name, settings to copy for OpenAI and Anthropic
 clients, the APIs and features the server reports, the sampling defaults and links for help. A label with a dotted line
 opens what the figure is and its unit, by hover, tap or keyboard focus. The Experts block names the share read over PCIe
