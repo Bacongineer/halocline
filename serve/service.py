@@ -1341,14 +1341,13 @@ class Service:
         return now
 
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, session=None,
-            live=None, stream_tools=True) -> Iterator[tuple[str, object]]:
+            live=None) -> Iterator[tuple[str, object]]:
         """Yield ("event", Event) as text arrives, ("ping", None) as heartbeat, then ("done", {...}).
         `force`: the opening of the call the reply must make (see prepare). `live` (serve.live.LiveRequest): the state
         this updates, and the answer-now signal that closes the thinking at its next clean point. A request with
         logprobs also gets ("logprobs", (channel, entry, index)) for each generated token ahead of the events of its
         text: channel "reasoning", "content" or "tool" (call `index`'s tokens), entry in OpenAI's shape
-        (serve/api/logprobs.py). `stream_tools=False` emits a call only as its whole `tool_call` event; a call cut
-        before completion becomes content."""
+        (serve/api/logprobs.py). The dialect determines whether to emit arguments before the call is complete."""
         if live is not None:
             live.thinking = bool(thinking)
         budget = self.reasoning_budget(sampling) if thinking else None
@@ -1357,7 +1356,7 @@ class Service:
         if self.sampling_defaults:     # the request's own fields win
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
-        parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
+        parser = self.dialect.parser(thinking, tools, stream_tools=self.dialect.stream_tool_args)
         check_tool = getattr(parser, "tool_limit_hit", None)
         tool_limited = False
         detok, n, finish = Detokenizer(self.tok), 0, "length"

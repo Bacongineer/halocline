@@ -109,7 +109,15 @@ class ToolGeneration(unittest.TestCase):
         self.assertEqual(openai_collect(chat(service(CALL * 8), 25))['choices'][0]['finish_reason'], 'length')
 
     def test_apis_report_a_length_finish_and_release_the_slot(self):
-        svc = service(CALL * 8)
+        self.check_apis(CALL * 8, False)
+
+    def test_apis_do_not_publish_partial_arguments_or_logprobs(self):
+        self.check_apis(HEAD + '{"path":[' + ','.join(['0'] * 2000) + ']}', True)
+
+    def check_apis(self, script, with_logprobs):
+        svc = service(script)
+        if with_logprobs:
+            svc.engine.script[:] = [logprobs.token(t, (t, -1.0, [])) for t in svc.engine.script]
         with patch('serve.handler.Router.start_telemetry'):
             server = serve(svc, port=0)
         self.addCleanup(server.server_close)
@@ -124,14 +132,23 @@ class ToolGeneration(unittest.TestCase):
                 body['tools'] = [{'name': 'edit', 'input_schema': TOOLS[0]['parameters']}]
             else:
                 body['tools'] = [{'type': 'function', 'function': TOOLS[0]}]
+            if with_logprobs:
+                if route == 'responses':
+                    body['include'] = ['message.output_text.logprobs']
+                else:
+                    body['logprobs'] = True
             for stream in (False, True):
                 with self.subTest(route=route, stream=stream):
                     req = urllib.request.Request(url + route, json.dumps(dict(body, stream=stream)).encode(),
                                                  {'Content-Type': 'application/json', 'anthropic-version': '2023-06-01'})
                     with urllib.request.urlopen(req, timeout=5) as response:
                         self.assertEqual(response.status, 200)
+                        raw = response.read().decode()
+                        if with_logprobs:
+                            self.assertEqual(raw.count('"logprob":'), 0)
+                            self.assertNotIn('0,0,0,0', raw)
                         if stream:
-                            events = [json.loads(s[6:]) for s in response.read().decode().splitlines() if s.startswith('data: {')]
+                            events = [json.loads(s[6:]) for s in raw.splitlines() if s.startswith('data: {')]
                             self.assertFalse(any(e.get('error') for e in events))
                             if route == 'messages':
                                 self.assertEqual(events[-1]['type'], 'message_stop')
@@ -142,7 +159,7 @@ class ToolGeneration(unittest.TestCase):
                             else:
                                 last = events[-1]
                         else:
-                            last = json.load(response)
+                            last = json.loads(raw)
                     if route == 'messages':
                         self.assertEqual(last['stop_reason'], 'max_tokens')
                     elif route == 'responses':

@@ -37,8 +37,7 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
         calls = 0
         streamed: dict[str, int] = {}
         finished: set[str] = set()
-        for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force, session=session, live=live,
-                               stream_tools=svc.dialect.stream_openai_tool_args):
+        for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force, session=session, live=live):
             out = []
             if kind == "ping":
                 out.append(None)

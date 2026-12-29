@@ -951,7 +951,7 @@ class Mistral5(Dialect):
     effort_turn = ""
     nothink_lead = ""
     forced_call_ends_reply = False
-    stream_openai_tool_args = False
+    stream_tool_args = False
     caps = {"supports_tool_calls": True, "supports_parallel_tool_calls": True,
             "supports_reasoning_effort": True, "supports_system_role": True,
             "supports_preserve_reasoning": True}
