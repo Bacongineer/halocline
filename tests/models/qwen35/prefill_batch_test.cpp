@@ -1,4 +1,5 @@
 // tests/models/qwen35/prefill_batch_test.cpp - real dense-Qwen session prefill batches.
+#include "halo/core/model_file.hpp"
 #include "halo/model/adapter.hpp"
 #include "models/qwen35/adapter.hpp"
 
@@ -48,6 +49,10 @@ int main(int argc, char** argv) {
         std::printf("skip: no dense-Qwen pack or GPU\n");
         return 77;
     }
+    halo::core::ModelFile file;
+    std::string err;
+    if (!file.open(pack, err) || !file.load_meta(err) || !file.register_gguf_view(err))
+        return fail("open dense-Qwen pack", err);
     const auto adapter = halo::models::qwen35::make_adapter();
     halo::model::LoadRequest load;
     load.paths = {pack};
