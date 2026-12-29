@@ -2,6 +2,7 @@
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/kernels/cpu/iq_avx512.hpp"
 #include "models/mistral5/cpu_expert.hpp"
+#include "require_gpu.hpp"
 
 #include <cuda_runtime.h>
 
@@ -28,11 +29,6 @@ constexpr int kBlob = kW2ScalesOff + kLatent * (kHidden / 32);
 bool fail(const char* what) {
     std::printf("FAIL %s\n", what);
     return false;
-}
-
-bool have_cuda() {
-    int n = 0;
-    return cudaGetDeviceCount(&n) == cudaSuccess && n > 0;
 }
 
 double rel_l2(const std::vector<float>& a, const std::vector<float>& b) {
@@ -356,7 +352,7 @@ int main(int argc, char** argv) {
         std::printf("column-major W_down CPU parity passed\n");
         return 0;
     }
-    if (!have_cuda()) return 77;
+    if (const int status = halo::test::require_gpu()) return status;
     if (!test_gpu(raw)) return 1;
     std::printf("column-major W_down parity passed\n");
     return 0;

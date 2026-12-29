@@ -1,0 +1,1330 @@
+{
+ "mistral5_restore_overlap_test": [
+  "gpu-0",
+  "pass",
+  "b502a44225857e64f40855544bb7cbb53acff6fd563efbd5843363980174286b",
+  [
+   "M5/build/mistral5_restore_overlap_test"
+  ]
+ ],
+ "mistral5_cvec_bf16_parity": [
+  "gpu-0",
+  "pass",
+  "6669fb8c2170e3a0cad4329b78be07b851ea5149b4702bb581ddf0e70c81ce34",
+  [
+   "M5/build/mistral5_cvec_bf16_parity"
+  ]
+ ],
+ "mistral5_draft_restore_test": [
+  "gpu-0",
+  "pass",
+  "bf65c8c5c4f279891a1c2014f1785d89977e4ac12ef99c9e447af81f20493838",
+  [
+   "M5/build/mistral5_draft_restore_test"
+  ]
+ ],
+ "mistral5_prefill_batch_test": [
+  "prefill_final",
+  "pass",
+  "6b2c0fec0a9e76f3abb14026cc378ff86de3ac663329156d94332863f33b001e",
+  [
+   "M5/build/mistral5_prefill_batch_test"
+  ]
+ ],
+ "mistral5_gdp_window_test": [
+  "gpu-2",
+  "pass",
+  "5f9d369fbcc6818e2099c9792668076f175282ca36c4ac68979532858ba266b2",
+  [
+   "M5/build/mistral5_gdp_window_test"
+  ]
+ ],
+ "mistral5_fused_native_parity_test": [
+  "gpu-2",
+  "pass",
+  "4d7aeff3547edac776565bc06834f7bfc4f09b327f476e876fd46e45c1398332",
+  [
+   "M5/build/mistral5_fused_native_parity_test"
+  ]
+ ],
+ "mistral5_fp8_cache_gpu_test": [
+  "gpu-2",
+  "pass",
+  "953893d2c4dc454262a7480fec19481860874f5b3c00d42a979a923d0151ccec",
+  [
+   "M5/build/mistral5_fp8_cache_gpu_test"
+  ]
+ ],
+ "mistral5_host_kv_gpu_test": [
+  "gpu-2",
+  "pass",
+  "73f8f075b88b2bc25d371c9c9ebc08339d27948bc2dc699d55a6defa8dbe50f4",
+  [
+   "M5/build/mistral5_host_kv_gpu_test"
+  ]
+ ],
+ "mistral5_bf16x_test": [
+  "gpu-2",
+  "pass",
+  "0b28c6503a800aef6f5b34c85668736b5312303af194160a1d3eea66a0652cd8",
+  [
+   "M5/build/mistral5_bf16x_test"
+  ]
+ ],
+ "mistral5_reset_extents_gpu_test": [
+  "gpu-2",
+  "pass",
+  "36badb95239e1b32c4b35cf87c1fd87dd82fe41ad979b59c02d522da15dc1cd7",
+  [
+   "M5/build/mistral5_reset_extents_gpu_test"
+  ]
+ ],
+ "mistral5_indexer_test": [
+  "gpu-2",
+  "pass",
+  "553fada1d5da758744f431c25b942c836779f42ce711a9928e629f245a1951fc",
+  [
+   "M5/build/mistral5_indexer_test"
+  ]
+ ],
+ "mistral5_indexer_rows_gpu_test": [
+  "gpu-2",
+  "pass",
+  "55cf5b121a5811c52410ffe982ea1514ac925f563f6cd2e0380b7befe7011cce",
+  [
+   "M5/build/mistral5_indexer_rows_gpu_test"
+  ]
+ ],
+ "mistral5_router_test": [
+  "gpu-2",
+  "pass",
+  "41237e95f775b8fe5f8488e1544ca1868d58d2ad53a645fc193b83fa054239f6",
+  [
+   "M5/build/mistral5_router_test"
+  ]
+ ],
+ "mistral5_prefill_parity_test": [
+  "gpu-2",
+  "pass",
+  "4267813f5b9b1b169d0637c515904d26583645e0728616c5343428b83cd265fe",
+  [
+   "M5/build/mistral5_prefill_parity_test"
+  ]
+ ],
+ "mistral5_mtp_history_rows_parity_test": [
+  "gpu-2",
+  "pass",
+  "c704ee34dcef1ab8d20b12e1c9162f7cb6f206f2ebf3d4db6bc3ed3708556914",
+  [
+   "M5/build/mistral5_mtp_history_rows_parity_test"
+  ]
+ ],
+ "mistral5_shared_kv_test": [
+  "gpu-2",
+  "pass",
+  "d2c77f0c62f11e1d590348d9bfec4c1da7a82df4438becb3ee7eb50a07a55e49",
+  [
+   "M5/build/mistral5_shared_kv_test"
+  ]
+ ],
+ "mistral5_grouped_moe_parity_gpu_test": [
+  "gpu-2",
+  "pass",
+  "7658bea8ddd6d867be0f30d0d3d7df83a5e77a1e69a0fe1d4dfdf6e05db9f333",
+  [
+   "M5/build/mistral5_grouped_moe_parity_gpu_test"
+  ]
+ ],
+ "mistral5_device_moe_gpu_test": [
+  "gpu-2",
+  "pass",
+  "2d44b237d23e8e7d72bf3492376dbe31da85e21959824c1341e6a672a961d8e9",
+  [
+   "M5/build/mistral5_device_moe_gpu_test"
+  ]
+ ],
+ "mistral5_native_prompt_group_test": [
+  "gpu-2",
+  "pass",
+  "465517a9d0087c3f7494461591fcd7e4e334fb68aee5b7558c63cc5e929d1e97",
+  [
+   "M5/build/mistral5_native_prompt_group_test"
+  ]
+ ],
+ "mistral5_mxfp4_small_t_gpu_test": [
+  "gpu-2",
+  "pass",
+  "4e52bdd27ed775844cdf4597a8049e6f311ce8666b67dd1e4d85e8fa3e93767b",
+  [
+   "M5/build/mistral5_mxfp4_small_t_gpu_test"
+  ]
+ ],
+ "mistral5_colmajor_down_test": [
+  "gpu-2",
+  "pass",
+  "c2183aa8f0dec2803bfca8ffb1b0b522b716d0a691fa9a8aa710c480525e2c69",
+  [
+   "M5/build/mistral5_colmajor_down_test"
+  ]
+ ],
+ "mistral5_sparse_bypass_gpu_test": [
+  "gpu-3",
+  "pass",
+  "7aed54c60b10213896a0a2818ac619ea23f8c152f0101b1adfdad8cbff565638",
+  [
+   "M5/build/mistral5_sparse_bypass_gpu_test"
+  ]
+ ],
+ "qwen35_checkpoint_round_trip": [
+  "gpu-4",
+  "pass",
+  "29089ad66003c9324981f7a50b64a62ee7960ac6833b7131bf1ee7f9be38d5f1",
+  [
+   "M5/build/qwen35_checkpoint_round_trip"
+  ]
+ ],
+ "qwen35_mtp_cache_test": [
+  "gpu-4",
+  "pass",
+  "635b90a6489286839ac109acaabd6e714125ca8ab9000de8839bba54adebf2e0",
+  [
+   "M5/build/qwen35_mtp_cache_test"
+  ]
+ ],
+ "qwen35_draft_head_test": [
+  "gpu-4",
+  "pass",
+  "cd5c6df1a77ac985ac473e9b5b7cf5d6b36319f82e4e52b67d9015617eea7aa0",
+  [
+   "M5/build/qwen35_draft_head_test"
+  ]
+ ],
+ "adapter_builtin_test": [
+  "gpu-4",
+  "pass",
+  "026b83540a4b771133c3080c825bfc9c56975da5c04ec22c197632b921234418",
+  [
+   "M5/build/adapter_builtin_test"
+  ]
+ ],
+ "qsa_prompt_attn_parity": [
+  "gpu-4",
+  "pass",
+  "9f182f1ae58ff84780c19e336014d253855e38bf9bd117e69dd5273554e07c1d",
+  [
+   "M5/build/qsa_prompt_attn_parity",
+   "32768",
+   "2048",
+   "1"
+  ]
+ ],
+ "qsa_topk_active_parity": [
+  "gpu-4",
+  "pass",
+  "dd91cb23193beff7e4b1c203414a1835e5b3c4c3b2bcf18d47f000d3db327f4c",
+  [
+   "M5/build/qsa_topk_active_parity"
+  ]
+ ],
+ "host_registration_test": [
+  "gpu-4",
+  "pass",
+  "eff47f7532edac7402d0fc260af624892983aa26a6bf1ee19bf0aa553940009b",
+  [
+   "M5/build/host_registration_test"
+  ]
+ ],
+ "expert_cache_layered_test": [
+  "gpu-4",
+  "pass",
+  "684da920ba4ffc7d15e2c16f17063b36fbf9b71549a6fa50cc9c77a20d56b492",
+  [
+   "M5/build/expert_cache_layered_test"
+  ]
+ ],
+ "elastic_arena_test": [
+  "gpu-4",
+  "pass",
+  "b32f91b39269d9122052a7ebf0623dcd1b2d0e9c724590eebab4a055440746ea",
+  [
+   "M5/build/elastic_arena_test"
+  ]
+ ],
+ "direct_upload_test": [
+  "gpu-4",
+  "pass",
+  "468402cd7446b70831348d989984145f65cc20ad4f60a9f78ccafe6ce0c0e7ee",
+  [
+   "M5/build/direct_upload_test"
+  ]
+ ],
+ "checkpoint_transfer_test": [
+  "gpu-4",
+  "pass",
+  "367e9777ea904b272126b92214c5347b490f4044ca3f282072412de4c5f0e30b",
+  [
+   "M5/build/checkpoint_transfer_test"
+  ]
+ ],
+ "conversation_snapshot_test": [
+  "gpu-4",
+  "pass",
+  "dccb6c2b26acb837fbb050d68097b926fce55c6f23cb00d47e9a75097e6b9c20",
+  [
+   "M5/build/conversation_snapshot_test"
+  ]
+ ],
+ "native_dense_ple_key_test": [
+  "gpu-4",
+  "pass",
+  "3063a40d8594d96128b499cd7dbd5ff0be54a1fa15c29cc26a92df042167d945",
+  [
+   "M5/build/native_dense_ple_key_test"
+  ]
+ ],
+ "expert_cache_per_layer_test": [
+  "gpu-4",
+  "pass",
+  "7a49035a46f6979a312fe5e94147a8a1e52fcacbf04e5dd89140f6125cf3accd",
+  [
+   "M5/build/expert_cache_per_layer_test"
+  ]
+ ],
+ "expert_cache_segmented_test": [
+  "gpu-4",
+  "pass",
+  "8166cd3e0f46198b2b5a626782b01df512d50cdfb8fd7acab7bd957a0ac06d5a",
+  [
+   "M5/build/expert_cache_segmented_test"
+  ]
+ ],
+ "file_expert_homes_test": [
+  "gpu-4",
+  "pass",
+  "54e1f2adf0468ee0de2b01543e4393a5c5c9967d429febc6118bd128cd1be4ac",
+  [
+   "M5/build/file_expert_homes_test"
+  ]
+ ],
+ "file_expert_repin_test": [
+  "gpu-4",
+  "pass",
+  "3e8a8d7ae7baa4ac7c888f6ad77e1ed1ca42992493242ea4a1484bba098738c0",
+  [
+   "M5/build/file_expert_repin_test"
+  ]
+ ],
+ "kv_arena_test": [
+  "gpu-4",
+  "pass",
+  "50d82c0ad2191a0b4ae76e09f93d510ca24eb2cd1024f1885e066f85df958d22",
+  [
+   "M5/build/kv_arena_test"
+  ]
+ ],
+ "dense_ops_parity": [
+  "gpu-4",
+  "pass",
+  "5c1cb0a346b521978afaae617bc46b11304708f402b22bc1434e8247c8795179",
+  [
+   "M5/build/dense_ops_parity"
+  ]
+ ],
+ "nvfp4_planes_test": [
+  "gpu-4",
+  "pass",
+  "7aabce24a69a7d7403712a81c87cd8aa6a80a38d7140ceee782a1e19c457e5d1",
+  [
+   "M5/build/nvfp4_planes_test"
+  ]
+ ],
+ "gdn_seg_split_parity": [
+  "gpu-4",
+  "pass",
+  "e8a8e1e34a0667ff3b9f923f2cbc98f197f03501407b426ce349790b5deacdfd",
+  [
+   "M5/build/gdn_seg_split_parity"
+  ]
+ ],
+ "window_gemm_parity": [
+  "gpu-4",
+  "pass",
+  "1e5d0c5c1ed56fb27c3065d9323d6a62eceac27beedc6be9f6ea8f9d8bae5e56",
+  [
+   "M5/build/window_gemm_parity"
+  ]
+ ],
+ "window_gemm_two_gpu": [
+  "gpu-4",
+  "skip",
+  "684182d61a0dd4dc85d85391e33f317069e9d9e3a5ec5c570be98d9e1e9a0cc5",
+  [
+   "M5/build/window_gemm_two_gpu"
+  ]
+ ],
+ "narrow_bf16_parity": [
+  "gpu-4",
+  "pass",
+  "c1cb2ab6573b06786776b1f3203a0dca804c963c93d8cd93d4fb6f0909b6136a",
+  [
+   "M5/build/narrow_bf16_parity"
+  ]
+ ],
+ "gqa_attn_parity": [
+  "gpu-4",
+  "pass",
+  "d4c741c5100f81f78d3e78974f613bc3de8631c7a235271aa83b23f3b6292d43",
+  [
+   "M5/build/gqa_attn_parity"
+  ]
+ ],
+ "gqa_k8v4_parity": [
+  "gpu-4",
+  "pass",
+  "c524b329cc308677c49b5eafa9e874117c9367e39156256e7fd57c1b0292f381",
+  [
+   "M5/build/gqa_k8v4_parity"
+  ]
+ ],
+ "gqa_far_parity": [
+  "gpu-4",
+  "pass",
+  "056279be73e7e9d5827a425184a8f694854ca38c37edcbfa0636c137592be6e3",
+  [
+   "M5/build/gqa_far_parity"
+  ]
+ ],
+ "generate_prompt_test": [
+  "gpu-4",
+  "skip",
+  "3642edb46c7bfad367e99751c422ca6b57977157b78f8f77ee4daa9498c002b5",
+  [
+   "python3",
+   "M5/tests/program/generate_prompt_test.py",
+   "--engine",
+   "M5/build/bin/halocline",
+   "--model",
+   "M5/models/Qwen3.8-FN-NVFP4.basalt"
+  ]
+ ],
+ "iq_parity_fixtures": [
+  "gpu-4",
+  "pass",
+  "3642edb46c7bfad367e99751c422ca6b57977157b78f8f77ee4daa9498c002b5",
+  [
+   "python3",
+   "M5/tools/iq_fixture.py",
+   "--out",
+   "M5/build/iq_fixture"
+  ]
+ ],
+ "iq_parity": [
+  "gpu-4",
+  "pass",
+  "f9d00c61cfc0f38b12f87833a8d93cb7351b005d67a319878f16e2e5ce0061a8",
+  [
+   "M5/build/iq_parity",
+   "M5/build/iq_fixture"
+  ]
+ ],
+ "mmvq_multi_parity": [
+  "gpu-4",
+  "pass",
+  "672bcedbf42019e93d3d89bd6ce2b5f0aaaeadfdb91fb9cf97aa73b4fb234e89",
+  [
+   "M5/build/mmvq_multi_parity"
+  ]
+ ],
+ "dec_gdn_parity": [
+  "gpu-5",
+  "pass",
+  "714a9f5a866d885570c48204bc34d0a6f8fd7520f2c577936599e8f18325d789",
+  [
+   "M5/build/dec_gdn_parity"
+  ]
+ ],
+ "dec_gdn_parity_a3b": [
+  "gpu-5",
+  "pass",
+  "714a9f5a866d885570c48204bc34d0a6f8fd7520f2c577936599e8f18325d789",
+  [
+   "M5/build/dec_gdn_parity",
+   "--a3b"
+  ]
+ ],
+ "route_tail_skip_parity": [
+  "gpu-5",
+  "pass",
+  "d30b47548a4c99332e08bfbf83cd4389806da5d813632cca33eb0e8a8ffe94c9",
+  [
+   "M5/build/route_tail_skip_parity"
+  ]
+ ],
+ "route_prior_parity": [
+  "gpu-5",
+  "pass",
+  "9e2abdea4d38c80dc1281141748e5ab9716314c7a15c239b79d6583d47a9048b",
+  [
+   "M5/build/route_prior_parity"
+  ]
+ ],
+ "pair_snapshot_parity": [
+  "gpu-5",
+  "pass",
+  "02cffa40d5c2c8ed9b4299d457c2028995a6c7b8217081f864a30b179c4a1c6e",
+  [
+   "M5/build/pair_snapshot_parity"
+  ]
+ ],
+ "dense_tc_parity": [
+  "gpu-5",
+  "pass",
+  "e1f55cb4a64e45a6204448c5897c9761f74e694a62db9318c39dd78016a0cb67",
+  [
+   "M5/build/dense_tc_parity"
+  ]
+ ],
+ "dec_commit_parity": [
+  "gpu-5",
+  "pass",
+  "1fa1c28c6ed50941621ff8fab76973166756494bd63c3f7532d2569644f64abd",
+  [
+   "M5/build/dec_commit_parity"
+  ]
+ ],
+ "dec_commit_finisher": [
+  "gpu-5",
+  "pass",
+  "1fa1c28c6ed50941621ff8fab76973166756494bd63c3f7532d2569644f64abd",
+  [
+   "M5/build/dec_commit_parity",
+   "--finisher"
+  ]
+ ],
+ "dec_commit_lazy": [
+  "gpu-5",
+  "pass",
+  "1fa1c28c6ed50941621ff8fab76973166756494bd63c3f7532d2569644f64abd",
+  [
+   "M5/build/dec_commit_parity",
+   "--lazy"
+  ]
+ ],
+ "iq_multi_parity": [
+  "gpu-5",
+  "pass",
+  "0a7f191adaa9138aedeaf8059928701a1b501d5499d4ef6071ae2e74aaff7486",
+  [
+   "M5/build/iq_multi_parity"
+  ]
+ ],
+ "gdn_chunk_parity": [
+  "gpu-5",
+  "pass",
+  "e6eda18f3744de25068be82319f775dffe3f21fd1c28efcb857ddb454778c7d2",
+  [
+   "M5/build/gdn_chunk_parity"
+  ]
+ ],
+ "hc8_parity": [
+  "gpu-5",
+  "pass",
+  "aba81c96f3c0b354fe85aaab417d3f4e2d627842bedc7f92204ed124ab8310e4",
+  [
+   "M5/build/hc8_parity"
+  ]
+ ],
+ "native_grouped_parity": [
+  "gpu-5",
+  "pass",
+  "0cff67508f23bb998e51c95bb67892c965c193f35b616dc4cc76cd1e3c5b0903",
+  [
+   "M5/build/native_grouped_parity"
+  ]
+ ],
+ "native_grouped_parity_glue": [
+  "gpu-5",
+  "pass",
+  "0cff67508f23bb998e51c95bb67892c965c193f35b616dc4cc76cd1e3c5b0903",
+  [
+   "M5/build/native_grouped_parity",
+   "--glue"
+  ]
+ ],
+ "mixed_gu_parity": [
+  "gpu-5",
+  "pass",
+  "910499d002508946845fe4468e460962dd7dbf7cddb2076342f56797ce19fc88",
+  [
+   "M5/build/mixed_gu_parity"
+  ]
+ ],
+ "shared_expert_parity": [
+  "gpu-5",
+  "pass",
+  "10edad3b57f3673938310d8b50c0219f559305a48ab3ba10f61a9b98ae561b5f",
+  [
+   "M5/build/shared_expert_parity",
+   "--selftest"
+  ]
+ ],
+ "dm_route_ada_parity": [
+  "gpu-5",
+  "pass",
+  "cd135666816c265169b1f98fa9e945f6ad3df84d39054edde3e522d67c38e73c",
+  [
+   "M5/build/dm_route_ada_parity",
+   "2"
+  ]
+ ],
+ "hc_fused_ada_parity": [
+  "gpu-5",
+  "pass",
+  "10e8426844f5c985e67cc117a5e661e313d250a01bb7976f984efda1d5f6fb90",
+  [
+   "M5/build/hc_fused_ada_parity",
+   "20",
+   "1",
+   "8",
+   "--check-only",
+   "--stress",
+   "200"
+  ]
+ ],
+ "hc8_up_b16_parity": [
+  "gpu-5",
+  "pass",
+  "c7d6a610424e20ea861250560c829643430cb7aa14f54ae330513e1d20141644",
+  [
+   "M5/build/hc8_up_b16_parity"
+  ]
+ ],
+ "hc_read_ada_parity": [
+  "gpu-5",
+  "pass",
+  "a492499330e7b68bf0c2f8f6871ff5d8bffa699e85d5a5eb05674670e1c2f05d",
+  [
+   "M5/build/hc_read_ada_parity",
+   "3"
+  ]
+ ],
+ "hc_read_ada_parity_a3b": [
+  "gpu-5",
+  "pass",
+  "a492499330e7b68bf0c2f8f6871ff5d8bffa699e85d5a5eb05674670e1c2f05d",
+  [
+   "M5/build/hc_read_ada_parity",
+   "3",
+   "--a3b"
+  ]
+ ],
+ "mid_chain_parity": [
+  "gpu-5",
+  "pass",
+  "8fff1dd0230de934520923cf10d6782d6b85f9a21353d1647863628840e1671e",
+  [
+   "M5/build/mid_chain_parity",
+   "20"
+  ]
+ ],
+ "mid_chain_parity_a3b": [
+  "gpu-5",
+  "pass",
+  "8fff1dd0230de934520923cf10d6782d6b85f9a21353d1647863628840e1671e",
+  [
+   "M5/build/mid_chain_parity",
+   "20",
+   "--a3b"
+  ]
+ ],
+ "gr_parity": [
+  "gpu-5",
+  "pass",
+  "e1b5df589a8f3bd166b005be6d595c360abd251fc320a403659b2ec3fffcb7e8",
+  [
+   "M5/build/gr_parity",
+   "--selftest"
+  ]
+ ],
+ "gdn_parity": [
+  "gpu-5",
+  "pass",
+  "58569e5298c0308089a74d51dea360e60f6baca04dd597002e61dc2e810e817e",
+  [
+   "M5/build/gdn_parity",
+   "--selftest"
+  ]
+ ],
+ "s2_gemv_q8_parity": [
+  "gpu-5",
+  "pass",
+  "8d69f14af1fa15f436f22e55e5fc72b71cc4e77b987706324c01d21ea3efb330",
+  [
+   "M5/build/s2_gemv_q8_parity",
+   "--selftest"
+  ]
+ ],
+ "sampler_parity": [
+  "gpu-5",
+  "pass",
+  "22ee9e294f6cbd86e190f60fec55578b443550862b8983cec07924f6fd5057d2",
+  [
+   "M5/build/sampler_parity",
+   "--selftest"
+  ]
+ ],
+ "sampler_split_parity": [
+  "gpu-5",
+  "pass",
+  "22ee9e294f6cbd86e190f60fec55578b443550862b8983cec07924f6fd5057d2",
+  [
+   "M5/build/sampler_parity",
+   "--split"
+  ]
+ ],
+ "sampler_drawn_parity": [
+  "gpu-5",
+  "pass",
+  "22ee9e294f6cbd86e190f60fec55578b443550862b8983cec07924f6fd5057d2",
+  [
+   "M5/build/sampler_parity",
+   "--drawn"
+  ]
+ ],
+ "logprobs_parity": [
+  "gpu-5",
+  "pass",
+  "13d05956d37b90d86ac3644df9bf2607b5acd21365915358b208948decb33084",
+  [
+   "M5/build/logprobs_parity"
+  ]
+ ],
+ "rope_parity": [
+  "gpu-5",
+  "pass",
+  "63835333f40eb65623e83acd7c27e690d4a35106d0cf0e8fce824519c00bcc5f",
+  [
+   "M5/build/rope_parity",
+   "--selftest"
+  ]
+ ],
+ "quantize_act_parity": [
+  "gpu-5",
+  "pass",
+  "dadd7b77d9272149e5c6d61732990eb147832db7ff2ee6d4cfcddd096b5a0fa2",
+  [
+   "M5/build/quantize_act_parity",
+   "--selftest"
+  ]
+ ],
+ "route_window_parity": [
+  "gpu-5",
+  "pass",
+  "d009532c4eecb2127a94ad4deba8ae9e9883080a7b457426bab4729b6cc4d1b5",
+  [
+   "M5/build/route_window_parity"
+  ]
+ ],
+ "router_top10_parity": [
+  "gpu-5",
+  "pass",
+  "1bb0dcf436327c049f44664f32edad44c52cfbccdd04a76706bf7bcfabe7c4f7",
+  [
+   "M5/build/router_top10_parity",
+   "--selftest"
+  ]
+ ],
+ "native_router_topk_parity": [
+  "gpu-6",
+  "pass",
+  "9039338ce62122ddd3051f45355f09a0b4ebace088501b222d6cd6d3588304b2",
+  [
+   "M5/build/native_router_topk_parity"
+  ]
+ ],
+ "s_gemv_parity": [
+  "gpu-6",
+  "pass",
+  "873346f4252a6d9e7e6794a8ca868771a9b947f9293403972950575e95dc2780",
+  [
+   "M5/build/s_gemv_parity",
+   "--selftest"
+  ]
+ ],
+ "elementwise_parity": [
+  "gpu-6",
+  "pass",
+  "9ae3c5c57ebfc51a1faf5296d173a822f3a7f13e46826e9cd62b13c90f74b7e9",
+  [
+   "M5/build/elementwise_parity",
+   "--selftest"
+  ]
+ ],
+ "bf16_gemv_parity": [
+  "gpu-6",
+  "pass",
+  "20fe60db407639867622cff77be2c5f1274ceac98c88b1497d2e91888538b2cf",
+  [
+   "M5/build/bf16_gemv_parity",
+   "--selftest"
+  ]
+ ],
+ "s_gemv_q8k_parity": [
+  "gpu-6",
+  "pass",
+  "e4c9d65d4d34cfccb41da966ebfb382ccd4470309fc086d32bef9be430fc863c",
+  [
+   "M5/build/s_gemv_q8k_parity",
+   "--selftest"
+  ]
+ ],
+ "qsa_parity": [
+  "gpu-6",
+  "pass",
+  "7f3f1afd3671f29e12e2a6f0abbcc53630637005ae940d3fbe3ffedee88de109",
+  [
+   "M5/build/qsa_parity",
+   "--selftest"
+  ]
+ ],
+ "qsa_scores_parity": [
+  "gpu-6",
+  "pass",
+  "44d6aaf6829431d259f2ffe5b79873df16e62db6fa21785ed82b3fa162691d77",
+  [
+   "M5/build/qsa_scores_parity",
+   "20"
+  ]
+ ],
+ "qsa_topk_parity": [
+  "gpu-6",
+  "pass",
+  "6c92af1f61d2563023263a05a8df88725e379776fcf9b95a9526a58d740e796e",
+  [
+   "M5/build/qsa_topk_parity",
+   "--selftest"
+  ]
+ ],
+ "kv_q8_parity": [
+  "gpu-6",
+  "pass",
+  "b4c87df5c5185c73b67c2cd425aadfcd29447db6b44149493d54837bb5afd150",
+  [
+   "M5/build/kv_q8_parity"
+  ]
+ ],
+ "qsa_dec_attn_parity": [
+  "gpu-6",
+  "pass",
+  "b25c57ac791d56902f7d8533a26b016844f8c0973b45579d85a6c6e4cc7da195",
+  [
+   "M5/build/qsa_dec_attn_parity",
+   "20"
+  ]
+ ],
+ "qsa_decode_attn_groups_parity": [
+  "gpu-6",
+  "pass",
+  "1abfe0d071aeb1655ec316e06e2815badd20e59ada524bc0cd6553f37ac6d506",
+  [
+   "M5/build/qsa_decode_attn_groups_parity"
+  ]
+ ],
+ "qsa_dec_fused_parity": [
+  "gpu-6",
+  "pass",
+  "5fdae6b727473ac7855c7711c51e1b775984f0cc1dc68ca32fa6190e28c00eaa",
+  [
+   "M5/build/qsa_dec_fused_parity",
+   "20"
+  ]
+ ],
+ "qsa_seg_parity": [
+  "gpu-6",
+  "pass",
+  "5426ba16d4d1737149533ca62e958f189556090a9df8e96c6c37a5186d39f969",
+  [
+   "M5/build/qsa_seg_parity",
+   "20"
+  ]
+ ],
+ "ple_win_parity": [
+  "gpu-6",
+  "pass",
+  "d97ea1f104da54166f2d7fbbc43ee7314120faed045c8f7de026285f99c2e1ad",
+  [
+   "M5/build/ple_win_parity",
+   "20"
+  ]
+ ],
+ "ple_key_rows_parity": [
+  "gpu-6",
+  "pass",
+  "331195efab93788e400eb90a35cc754b84da1069faf7d6c3a52a4b537155ce35",
+  [
+   "M5/build/ple_key_rows_parity",
+   "20"
+  ]
+ ],
+ "q5k_head_parity": [
+  "gpu-6",
+  "pass",
+  "6420d4861200cda85bc0f5f9625729afed9c79af6ac905d1f1874554e8d0aa92",
+  [
+   "M5/build/q5k_head_parity",
+   "20000",
+   "5"
+  ]
+ ],
+ "q80_proxy_parity": [
+  "gpu-6",
+  "pass",
+  "b596a2e3abf03c8e5869c332b58cd13513f4bedfdf7868cc561be9a76ec0752a",
+  [
+   "M5/build/q80_proxy_parity",
+   "100000",
+   "200"
+  ]
+ ],
+ "q80_proxy_parity_a3b": [
+  "gpu-6",
+  "pass",
+  "b596a2e3abf03c8e5869c332b58cd13513f4bedfdf7868cc561be9a76ec0752a",
+  [
+   "M5/build/q80_proxy_parity",
+   "100000",
+   "200",
+   "--a3b"
+  ]
+ ],
+ "q80_vhead_parity": [
+  "gpu-6",
+  "pass",
+  "c43009e7c606c1c75478e59c8c5ab9f17f58a8f556b7c30d2507be35b9b99774",
+  [
+   "M5/build/q80_vhead_parity",
+   "20000",
+   "3"
+  ]
+ ],
+ "q80_vhead_parity_a3b": [
+  "gpu-6",
+  "pass",
+  "c43009e7c606c1c75478e59c8c5ab9f17f58a8f556b7c30d2507be35b9b99774",
+  [
+   "M5/build/q80_vhead_parity",
+   "20000",
+   "3",
+   "--a3b"
+  ]
+ ],
+ "q6k_head_parity": [
+  "gpu-6",
+  "pass",
+  "e99ba176c2556842d2db8b1989c65d6c0b83458b70c9ef1be4033b01e2cd875c",
+  [
+   "M5/build/q6k_head_parity",
+   "20000",
+   "5"
+  ]
+ ],
+ "q6k_vhead_parity": [
+  "gpu-6",
+  "pass",
+  "1992371a53d105b319959c56b48e19c497ebe37a7dbcac7bdc533386ebf0ae5a",
+  [
+   "M5/build/q6k_vhead_parity",
+   "65536",
+   "5"
+  ]
+ ],
+ "kv_stream_parity": [
+  "gpu-6",
+  "pass",
+  "ad1424500f6e08d75481dfbfe3b6315ed50b2ab633f95d289d43802dae09693d",
+  [
+   "M5/build/kv_stream_parity"
+  ]
+ ],
+ "kv_hybrid_parity": [
+  "gpu-6",
+  "pass",
+  "19666f4581976fe076e4d39f30c15944ae69102611548822512712d362ca9550",
+  [
+   "M5/build/kv_hybrid_parity"
+  ]
+ ],
+ "kv_q4_parity": [
+  "gpu-6",
+  "pass",
+  "cd2c6f7b6c9d6995164b123bfaeefa8edf37b60e1c0fb613808790e441bf5482",
+  [
+   "M5/build/kv_q4_parity"
+  ]
+ ],
+ "cvec_parity": [
+  "gpu-6",
+  "pass",
+  "f28feed06032a1df8d2e9c567be9188e43343a9afbae06d12931edfada63d966",
+  [
+   "M5/build/cvec_parity"
+  ]
+ ],
+ "s2_expert_grouped_parity": [
+  "gpu-6",
+  "pass",
+  "85036a92b808238d6d03ec7888c2dc0e2909ca083663e2d526333a881a78ca1c",
+  [
+   "M5/build/s2_expert_grouped_parity",
+   "--selftest"
+  ]
+ ],
+ "device_memory_test": [
+  "gpu-6",
+  "pass",
+  "03232afb35fb0781da6aac2c71a44ace44d7a6525aaa28351be92f19ffc85220",
+  [
+   "M5/build/device_memory_test"
+  ]
+ ],
+ "ple_reader_selftest": [
+  "gpu-6",
+  "pass",
+  "bf4fe578f0919e5a2a9f55f9469f7904a92ad0cf1d55899d6d79b47bc2ce0028",
+  [
+   "M5/build/ple_reader_test",
+   "--selftest"
+  ]
+ ],
+ "cuda_device_selftest": [
+  "gpu-6",
+  "pass",
+  "1aea8fd849730e1886f412f513c4de2fe63bc8998ee41b96e6dd126024cf9484",
+  [
+   "M5/build/halocline-device",
+   "--selftest"
+  ]
+ ],
+ "router_dot_parity": [
+  "gpu-7",
+  "pass",
+  "abc67b75984473d40f08f988947ae9752ee5a4b82b2c66816154053cc753c575",
+  [
+   "M5/build/router_dot_parity"
+  ]
+ ],
+ "fp8_gemm_test": [
+  "gpu-7",
+  "pass",
+  "13b0edc48e79455fe1042943ad7c7bedde3b87ad83ae0d16fd75da5b390a310e",
+  [
+   "M5/build/fp8_gemm_test"
+  ]
+ ],
+ "e4m3_producers_test": [
+  "gpu-7",
+  "pass",
+  "3a990639f85d64758346c6ed6d3a4048297c20bb6c717a83c02d2456d39c09a6",
+  [
+   "M5/build/e4m3_producers_test"
+  ]
+ ],
+ "bf16_chunk_test": [
+  "gpu-7",
+  "pass",
+  "4c72c0fabf734e4a732321c867f40906b316f4afb743bb071a88aeff6d1f466d",
+  [
+   "M5/build/bf16_chunk_test"
+  ]
+ ],
+ "prefill_fused_moe_test": [
+  "gpu-7",
+  "pass",
+  "9a5e648cf371c39e476b3895cbb2626069f874b62a711da089104c67285fc8af",
+  [
+   "M5/build/prefill_fused_moe_test"
+  ]
+ ],
+ "prefill_fused_iq_test": [
+  "gpu-7",
+  "pass",
+  "c611f5d566166d3824cda113b489e0ca21610945c728a7ac6500bb9c2607d695",
+  [
+   "M5/build/prefill_fused_iq_test"
+  ]
+ ],
+ "prefill_cpu_share_test": [
+  "gpu-7",
+  "pass",
+  "1ce494081fd659c71c56b257238860a4fe8caa52ece0c20a790883ab0ad63637",
+  [
+   "M5/build/prefill_cpu_share_test"
+  ]
+ ],
+ "prefill_route_count_test": [
+  "gpu-7",
+  "pass",
+  "ff6abb091c8e9c9d4f79af7b81b82039564617360bbae930aa7fa6b9f9021790",
+  [
+   "M5/build/prefill_route_count_test"
+  ]
+ ],
+ "prefill_layout_nvfp4": [
+  "gpu-7",
+  "pass",
+  "64f9ef792f00766630ea996eb427a6dee0c9c38509016cb1069e8f808f61ba7d",
+  [
+   "M5/build/prefill_layout_test",
+   "nvfp4"
+  ]
+ ],
+ "prefill_layout_mixed": [
+  "gpu-7",
+  "pass",
+  "64f9ef792f00766630ea996eb427a6dee0c9c38509016cb1069e8f808f61ba7d",
+  [
+   "M5/build/prefill_layout_test",
+   "mixed"
+  ]
+ ],
+ "prefill_layout_kquant": [
+  "gpu-7",
+  "pass",
+  "64f9ef792f00766630ea996eb427a6dee0c9c38509016cb1069e8f808f61ba7d",
+  [
+   "M5/build/prefill_layout_test",
+   "kquant"
+  ]
+ ],
+ "prefill_layout_q2": [
+  "gpu-7",
+  "pass",
+  "64f9ef792f00766630ea996eb427a6dee0c9c38509016cb1069e8f808f61ba7d",
+  [
+   "M5/build/prefill_layout_test",
+   "q2"
+  ]
+ ],
+ "prefill_mmq_iq1s_test": [
+  "gpu-7",
+  "pass",
+  "585832672461e46a5fe620f292600114ff2bf0ebf05cb5cca8c2344b43e1b729",
+  [
+   "M5/build/prefill_mmq_iq1s_test"
+  ]
+ ],
+ "prefill_mmq_kq_test": [
+  "gpu-7",
+  "pass",
+  "b93be07e292f4e339ccae3931590e06630dede7eecc4f9fceeb88251c05cf8eb",
+  [
+   "M5/build/prefill_mmq_kq_test"
+  ]
+ ],
+ "prefill_mmq_nvfp4_test": [
+  "gpu-7",
+  "pass",
+  "ce68fd2fd1414c49548a0cd73dd043a7dca2472263c2a60cb1f3aa54c250f018",
+  [
+   "M5/build/prefill_mmq_nvfp4_test",
+   "--no-bench"
+  ]
+ ],
+ "prefill_hc_up_mix_test": [
+  "gpu-7",
+  "pass",
+  "d85b502e66f63be6d8afd1b2de3b300543efc5be332c20cc2b67815e43e9e84e",
+  [
+   "M5/build/prefill_hc_up_mix_test",
+   "--no-bench"
+  ]
+ ],
+ "fp4_dense_tma_test": [
+  "gpu-7",
+  "pass",
+  "885c348ef9f6eb39c4b96badab6a696fd806456559679728ac3994e2464d7b7b",
+  [
+   "M5/build/fp4_dense_tma_test"
+  ]
+ ],
+ "silu_parity": [
+  "gpu-7",
+  "pass",
+  "58a82c98f5dd3e1a7a66865060f2b192716493b119f9a6188b773150ee8ad45f",
+  [
+   "M5/build/silu_parity"
+  ]
+ ],
+ "iq1s_parity": [
+  "gpu-7",
+  "pass",
+  "0d00a403d117d12fda38411191d80c1afe186bcf95adca9d7ab17df6fd57f383",
+  [
+   "M5/build/iq1s_parity"
+  ]
+ ],
+ "dec_moe_parity_nvfp4": [
+  "gpu-7",
+  "pass",
+  "e93483c2bf3391663ad9c54348427a82873927d940195302e2b1a6359d1097f5",
+  [
+   "M5/build/dec_moe_parity",
+   "--nvfp4"
+  ]
+ ],
+ "dec_moe_parity_kq": [
+  "gpu-8",
+  "pass",
+  "e93483c2bf3391663ad9c54348427a82873927d940195302e2b1a6359d1097f5",
+  [
+   "M5/build/dec_moe_parity",
+   "--kq"
+  ]
+ ],
+ "dec_moe_parity_a3b": [
+  "gpu-8",
+  "pass",
+  "e93483c2bf3391663ad9c54348427a82873927d940195302e2b1a6359d1097f5",
+  [
+   "M5/build/dec_moe_parity",
+   "--a3b"
+  ]
+ ],
+ "native_expert_parity_q4_K_q5_1": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q4_K/q5_1"
+  ]
+ ],
+ "native_expert_parity_q4_K_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q4_K/q8_0"
+  ]
+ ],
+ "native_expert_parity_q5_K_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q5_K/q8_0"
+  ]
+ ],
+ "native_expert_parity_q6_K_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q6_K/q8_0"
+  ]
+ ],
+ "native_expert_parity_q8_0_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q8_0/q8_0"
+  ]
+ ],
+ "native_expert_parity_q4_K_q5_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q4_K/q5_0"
+  ]
+ ],
+ "native_expert_parity_q5_0_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q5_0/q8_0"
+  ]
+ ],
+ "native_expert_parity_q2_K_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q2_K/q8_0"
+  ]
+ ],
+ "native_expert_parity_q3_K_q8_0": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "q3_K/q8_0"
+  ]
+ ],
+ "native_expert_parity_q5_1_min": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--q5_1-min"
+  ]
+ ],
+ "native_expert_parity_bf16_embd": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--bf16-embd"
+  ]
+ ],
+ "native_expert_parity_q6k_embd": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--q6k-embd"
+  ]
+ ],
+ "native_expert_parity_q8_embd_hot": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--q8-embd-hot"
+  ]
+ ],
+ "native_expert_parity_nvfp4": [
+  "gpu-8",
+  "pass",
+  "cb0f637ceefcc6829803a5486ed651127f81876961b0e0fad0cac7daafb60065",
+  [
+   "M5/build/native_expert_parity",
+   "--synthetic",
+   "nvfp4/nvfp4",
+   "nvfp4/nvfp4"
+  ]
+ ]
+}

@@ -1,5 +1,6 @@
 // tests/models/mistral5/bf16x_test.cpp - BF16X packing, lossless overflow table and GPU projections.
 #include "halo/models/mistral5/bf16x.hpp"
+#include "require_gpu.hpp"
 
 #include <cuda_runtime.h>
 
@@ -291,11 +292,7 @@ void run() {
 }  // namespace
 
 int main() {
-    int n = 0;
-    if (cudaGetDeviceCount(&n) != cudaSuccess || n == 0) {
-        std::puts("no CUDA device: skipped");
-        return 77;
-    }
+    if (const int status = halo::test::require_gpu()) return status;
     try {
         run();
     } catch (const std::exception& e) {

@@ -24,9 +24,16 @@ int fail(const char* what, const std::string& detail = {}) {
     return 1;
 }
 
-std::vector<int32_t> prompt_tokens(size_t n) {
+// Both slots decode a comma. Their prefixes, not that last token, must select different continuations.
+constexpr int32_t kRed = 6309, kBlue = 18677, kComma = 1044;
+
+std::vector<int32_t> prompt_tokens(size_t n, int32_t color) {
     std::vector<int32_t> ids(n);
-    for (size_t i = 0; i < n; ++i) ids[i] = 1000 + (int32_t) ((i * 7919) % 30000);
+    for (size_t i = 0; i < n - 64; ++i) ids[i] = 1000 + (int32_t) ((i * 7919) % 30000);
+    for (size_t i = n - 64; i < n; i += 2) {
+        ids[i] = color;
+        ids[i + 1] = kComma;
+    }
     return ids;
 }
 
@@ -77,8 +84,8 @@ int main(int argc, char** argv) {
 
     constexpr int64_t kSingleRows = 16384;
     const int64_t single_each = kSingleRows / 2;
-    std::vector<int32_t> single[2] = {prompt_tokens((size_t) single_each + 1),
-                                      prompt_tokens((size_t) single_each + 1)};
+    std::vector<int32_t> single[2] = {prompt_tokens((size_t) single_each + 1, kRed),
+                                      prompt_tokens((size_t) single_each + 1, kBlue)};
     int32_t ref[2]{}, got[2]{};
     {
         for (int i = 0; i < 2; ++i) {
@@ -90,6 +97,7 @@ int main(int argc, char** argv) {
             sessions[i]->end_prompt();
             if (!next_pick(*sessions[i], single[i], single_each, ref[i])) return 1;
         }
+        if (ref[0] != kRed || ref[1] != kBlue) return fail("unexpected single-pass reference continuations");
         PrefillRequest reads[2];
         for (int i = 0; i < 2; ++i) {
             reads[i].tokens = single[i].data();
@@ -100,15 +108,16 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 2; ++i) {
             sessions[i]->end_prompt();
             if (!next_pick(*sessions[i], single[i], single_each, got[i])) return 1;
-            if (got[i] != ref[i]) return fail("16,384-row batch matches individual prefill");
+            std::printf("single slot %d: reference %d, batch %d\n", i, ref[i], got[i]);
+            if (got[i] != ref[i]) return fail("16,384-row batch differs from individual prefill");
         }
     }
 
     constexpr int64_t kSplitRows = 32768;
     const int64_t split_each = kSplitRows / 2;
     const int64_t half = split_each / 2;
-    std::vector<int32_t> split[2] = {prompt_tokens((size_t) split_each + 1),
-                                     prompt_tokens((size_t) split_each + 1)};
+    std::vector<int32_t> split[2] = {prompt_tokens((size_t) split_each + 1, kBlue),
+                                     prompt_tokens((size_t) split_each + 1, kRed)};
     for (int i = 0; i < 2; ++i) {
         PrefillRequest r;
         r.tokens = split[i].data();
@@ -118,6 +127,7 @@ int main(int argc, char** argv) {
         sessions[i]->end_prompt();
         if (!next_pick(*sessions[i], split[i], split_each, ref[i])) return 1;
     }
+    if (ref[0] != kBlue || ref[1] != kRed) return fail("unexpected split reference continuations");
     for (int pass = 0; pass < 2; ++pass) {
         PrefillRequest reads[2];
         for (int i = 0; i < 2; ++i) {
@@ -133,7 +143,8 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2; ++i) {
         sessions[i]->end_prompt();
         if (!next_pick(*sessions[i], split[i], split_each, got[i])) return 1;
-        if (got[i] != ref[i]) return fail("split batch matches individual prefill");
+        std::printf("split slot %d: reference %d, batch %d\n", i, ref[i], got[i]);
+        if (got[i] != ref[i]) return fail("split batch differs from individual prefill");
     }
     std::printf("PASS: Mistral real prefill batch (single and split 16,384-row passes)\n");
     return 0;

@@ -1,0 +1,18 @@
+ref key 20 strict 20 stops 24 identical to ref 24
+different from ref: none
+arith-03 expected '101' got '12' stop
+reason-02 expected '64' got '32' stop
+reason-04 expected '3' got '6' stop
+code-03 expected '12' got '1' stop
+solo key 20 strict 20 stops 24 identical to ref 24
+different from ref: none
+arith-03 expected '101' got '12' stop
+reason-02 expected '64' got '32' stop
+reason-04 expected '3' got '6' stop
+code-03 expected '12' got '1' stop
+batch key 20 strict 20 stops 24 identical to ref 24
+different from ref: none
+arith-03 expected '101' got '12' stop
+reason-02 expected '64' got '32' stop
+reason-04 expected '3' got '6' stop
+code-03 expected '12' got '1' stop

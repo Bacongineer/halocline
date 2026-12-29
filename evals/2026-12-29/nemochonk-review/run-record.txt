@@ -1,0 +1,23 @@
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7 and 10-15. One RTX 4090, 450 W.
+Contributor host. Release, CUDA sm_89, CUDA 13.5.79, GCC 16.2.1, BUILD_TESTING=ON, WERROR=ON.
+Native engine SHA-256:
+83df40f3f788be85abd9485bab590c5b266a9900 tree 35af235f75480079f2ef7cb6b8b9fa868ee01863
+f410c4081178f2e26fac208eca10aad202ad37ac94e19d868c712262c67124f3
+4f298c988bad9f3147c94a724cb1c7869babbe2a tree c4ac0ef66c3e806648faa2aadd9f25eae25592cd
+9d5724d9676cf030eb766faaf7365f808fac63de0637c818627c04e8a225577f
+The test changes do not change the engine binary. No kernel source changed in this follow-up.
+NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo, 45021923566 bytes, MTP included.
+Profile SHA-256 ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4
+Qwen dense pack: qwen38-27b.halo, 18622458969 bytes.
+The launches record UTC, host load, free memory, commands, service start, restart counts and recovery.
+M5 denotes the checkout. BASE denotes the previous build. PACKS and PROFILE denote private inputs.
+WORK denotes the calibration directory, TRIAL the diagnostic builds, EVAL the scripts and OUT the runs.
+The first GPU partition manifest covers the failed test. gpu.json uses its replacement from prefill_final.
+The other eight partitions use the original recorded tests.
+
+Diagnostic commands use the patches in diagnostics/ against the original prefill_batch_test.cpp at 4f298c98.
+Compile each patched fixture in place of that test with the same Ninja flags and libraries.
+logits: m5-diag with streamed KV. logits_resident: the same test with the resident limit set to zero.
+no_pool: m5-fixed without the worker pool. cap: m5-cap with 5400 GPU expert slots.
+paired: m5-cap with distinct suffixes and automatic sizing. See starts.jsonl for the exact arguments.
+The probes compare all 262144 logits after the prompt. They do not replace the suite's exact greedy checks.

@@ -3,6 +3,7 @@
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/kernels/iq_kernels.hpp"
 #include "models/mistral5/cpu_expert.hpp"
+#include "require_gpu.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
@@ -39,11 +40,6 @@ void check(bool ok, const char* what) {
         std::printf("FAIL %s\n", what);
         ++failures;
     }
-}
-
-bool have_cuda() {
-    int n = 0;
-    return cudaGetDeviceCount(&n) == cudaSuccess && n > 0;
 }
 
 struct Fixture {
@@ -898,10 +894,7 @@ void test_combined_wait_combine(Fixture& f, std::mt19937& rng) {
 }  // namespace
 
 int main() {
-    if (!have_cuda()) {
-        std::printf("SKIP no CUDA device\n");
-        return 0;
-    }
+    if (const int status = halo::test::require_gpu()) return status;
     Fixture f;
     if (!setup(f)) {
         std::printf("FAIL fixture setup\n");

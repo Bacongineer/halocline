@@ -5,6 +5,8 @@
 // stream, a consumer stream waits the done event before reading the restored state, and a later overwrite on the
 // consumer stream stays ordered after the copy.  It also reports the median device time of the copy that the
 // overlap hides.
+#include "require_gpu.hpp"
+
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -52,11 +54,7 @@ bool copy_side(cudaStream_t side, cudaEvent_t start, cudaEvent_t end, uint8_t* s
 }  // namespace
 
 int main() {
-    int devices = 0;
-    if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
-        std::printf("skip: no GPU\n");
-        return 77;
-    }
+    if (const int status = halo::test::require_gpu()) return status;
     cudaStream_t main_stream = nullptr, side = nullptr;
     cudaEvent_t src_ready = nullptr, done = nullptr, t_start = nullptr, t_end = nullptr;
     uint8_t *src_gdp = nullptr, *src_conv = nullptr, *dst_gdp = nullptr, *dst_conv = nullptr;

@@ -1,6 +1,7 @@
 // tests/models/mistral5/native_prompt_group_test.cpp - native prompt expert parity.
 #include "halo/kernels/iq_kernels.hpp"
 #include "halo/prefill/moe_mmq.hpp"
+#include "require_gpu.hpp"
 
 #include <cuda_runtime.h>
 
@@ -79,13 +80,7 @@ bool same_rows(const std::vector<float>& a, const std::vector<float>& b, size_t 
 }  // namespace
 
 int main() {
-    int devices = 0;
-    const auto status = cudaGetDeviceCount(&devices);
-    if (status == cudaErrorNoDevice || (status == cudaSuccess && devices == 0)) {
-        std::printf("skip: no GPU\n");
-        return 77;
-    }
-    check(status, "cudaGetDeviceCount");
+    if (const int status = halo::test::require_gpu()) return status;
     if (!mmq::built()) {
         std::printf("skip: MMQ not built\n");
         return 77;
