@@ -204,6 +204,15 @@ int main() {
         r.bs[0].stop = true;
         check(r.prompt_step() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2,
               "cancel only the reading slot without publishing unprocessed tokens");
+        r.in_lines.push_back("BSTOP 1");
+        check(r.dispatch() == Flow::next && r.dispatch() == Flow::next && !r.bs[1].active && r.windows == 1,
+              "a cancelled decoder must not start another window");
+        r.bs[0].active = true;
+        r.bs[0].produced = 3;
+        r.bs[0].t0 = Clock::now();
+        r.stdin_lost.store(true);
+        check(r.dispatch() == Flow::next && !r.bs[0].active && r.windows == 1,
+              "end of input stops decode before another window");
     }
     {
         halo::program::CommonOptions opts;

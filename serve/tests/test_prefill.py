@@ -158,6 +158,12 @@ class PrefillRequests(unittest.TestCase):
         tel.record(tel.sample())
         self.assertEqual(svc.metrics()['history']['prefill_tok_s_mean'], [None, 15360, 0])
 
+    def test_critical_ram_after_prefill_ends_the_request(self):
+        svc, gen = self.scheduled('BR 1 8192 500', 'BDONE 1 0 ram 0 0 0')
+        with self.assertRaisesRegex(EngineError, 'stopped the request because RAM is critical'):
+            list(gen)
+        self.assertFalse(svc.engine.slot_busy[1])
+
     def test_partial_cancellation_counts_only_read_rows(self):
         cancel = threading.Event()
         svc, gen = self.scheduled('BR 1 1536 250', cancel=cancel)

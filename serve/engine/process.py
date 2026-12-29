@@ -1458,7 +1458,7 @@ class ProcessEngine:
                             self.last["prompt_ms"] = read.ms
                         self._bdone_last(f)
                         if f[3] == "ram":
-                            raise EngineError("the engine stopped reading the prompt because RAM is critical")
+                            raise EngineError("the engine stopped the request because RAM is critical")
                         # the slot holds the prompt and every token fed (all but the last)
                         self._hold(slot, run_size + len(out) - gen0 - 1 if len(out) > gen0 else 0)
                         note(slot)

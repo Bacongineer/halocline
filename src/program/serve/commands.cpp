@@ -43,10 +43,21 @@ bool Runtime::prompt_step() {
     for (int b = 0; b < (int) bs.size(); ++b) {
         BSlot& sl = bs[(size_t) b];
         if (!sl.active) continue;
-        if (sl.decoding()) { decoding = true; continue; }
         if (sl.stop || critical || stdin_lost.load()) {
-            sl = BSlot{};
-            halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
+            const double ms = sl.decoding() ? std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count() : 0;
+            halo::protocol::emit("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced,
+                                 critical ? "ram" : "cancel", ms, (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
+            if (sl.decoding() && o.prompt_cache > 0 && !critical && !stdin_lost.load()) {
+                sl.active = sl.stop = false;
+                sl.cached = true;
+                sl.idle_busy = busy_now();
+                sl.guard.reset();
+            } else {
+                // A scheduled reader's ids include rows the session has not consumed.
+                sl = BSlot{};
+            }
+        } else if (sl.decoding()) {
+            decoding = true;
         } else {
             int64_t end = sl.p;
             for (const int64_t mark : {sl.read_root, sl.read_turn, sl.read_check})
@@ -99,14 +110,12 @@ Flow Runtime::dispatch() {
     if (batch_on()) {
         if (!try_next_line(line)) {
             const BusyClock busy(busy_s, busy_on, busy_from);
-            if (std::any_of(bs.begin(), bs.end(), [](const BSlot& s) { return s.read_at >= 0; })) {
-                if (!prompt_step()) {
-                    std::printf("ERR prompt batch: %s\n", err.c_str());
-                    return Flow::error;
-                }
-                if (std::none_of(bs.begin(), bs.end(), [](const BSlot& sl) { return sl.decoding(); })) return Flow::next;
+            if (!prompt_step()) {
+                std::printf("ERR prompt batch: %s\n", err.c_str());
+                return Flow::error;
             }
-            if (!next_batch_window()) return Flow::error;
+            if (std::any_of(bs.begin(), bs.end(), [](const BSlot& sl) { return sl.decoding(); }) && !next_batch_window())
+                return Flow::error;
             return Flow::next;
         }
     } else {
