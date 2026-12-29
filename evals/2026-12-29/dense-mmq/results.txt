@@ -1,0 +1,14 @@
+arm pp_tokens pp_ms pp_engine_tokens/s conv_tokens finish windows decode_ms ms/window passes/s mean_width
+A1 16676 4646 3589.32 1200 length 396 11609.6 29.3172 34.1097 4.18939
+B1 16676 4729 3526.33 1200 length 366 11942.7 32.6303 30.6463 5.20492
+B2 16676 4730.6 3525.13 1135 stop 380 11919.1 31.3661 31.8816 4.73421
+A2 16676 4661.6 3577.31 1200 length 396 11618 29.3384 34.085 4.18687
+
+build mean_pp_engine_tokens/s total_conv_ms windows ms/window passes/s
+A 3583.315 23227.6 792 29.3278 34.0974
+B 3525.730 23861.8 746 31.9863 31.2634
+
+Average the two prefill rates. Divide total decode time by total windows for ms/window.
+The depth label is 16384. The complete prompt includes the fixture and has 16676 tokens.
+Both B prefill samples fall below both A samples. The decode windows also took longer.
+Draft widths differ. B2 stopped before the cap. This does not isolate kernel cost.

@@ -1,0 +1,16 @@
+Linux x86-64, Ryzen 9 7950X3D. CPU affinity: 2-7,10-15.
+NVIDIA GeForce RTX 4090, 450 W. Release, sm_89, WERROR=ON. CUDA 13.5.79, GCC 16.2.1.
+Contributor measurements, not the maintainer’s reference machine.
+A211 is the merge base, P211 the reviewed branch. Qwen3.8-27B UD-Q4_K_XL, INT8 KV.
+Input SHA-256:
+Dense pack   94c5108818988986db57e6ac996785135f426b6ac4054b14d79b6e61ccb8b235
+
+A211 93fa64f4fbb897049e1126c33fff22696a6f6ce6 tree ee6dd2c7f63402028d5cef769be553006c7c9395
+A211 SHA-256 e11af8eb3e351bad1eda2ecd397246b2f9c17266ee2beb1e3f2a694119e414f6
+A211_BENCH SHA-256 b3ea392f203b2c16c0a8f14aabef623cc547dc4af6babefdd3e5e1dd35199019
+P211 b55dd1cb67d94aaee9b9956b6803fd3aa42421f7 tree 8761bbeebaba349067d314708c3a14f8c8b3e1a1
+P211 SHA-256 ab53d36cdee68def4cc5ea3ee20a08c95490703d54b69db12cc9c7fcede82dee
+P211_BENCH SHA-256 8674ee48865850f15e96207530ff4ec5ca0152c61b3bb1e6ee2a49041008ebc6
+
+starts.jsonl: UTC, load, resources and commands at admission. Load can affect host work and elapsed time.
+SRC names the source roots above. PACKS contains the model files. OUT is a fresh output directory.

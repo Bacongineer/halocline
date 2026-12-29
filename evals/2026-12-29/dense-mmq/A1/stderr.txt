@@ -1,0 +1,7 @@
+halocline-bench: starting SRC/a211/build/bin/halocline (log: OUT/dense211-dense-A1/engine.log)
+halocline-bench: loading 16.1 GiB: cuda0 0.0 / 16.1 GiB
+halocline-bench: loading cuda0 13.5 / 16.1 GiB (83%)
+halocline-bench: loading cuda0 16.1 / 16.1 GiB done (12 s)
+halocline-bench: engine ready in 13 s
+  run 1 conv    103.4 tok/s, 1200 tokens
+  run 1 pp16384 16676 tokens, 3589 t/s engine, 3572 t/s wall
