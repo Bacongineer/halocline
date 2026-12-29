@@ -420,8 +420,10 @@ class VisionPlan:
         if "clip.vision.rope_theta" in md and (
                 not _is_number(md["clip.vision.rope_theta"]) or abs(float(md["clip.vision.rope_theta"]) - 10000.0) > 1e-6):
             raise ConvertError("mmproj rope_theta does not match Pixtral")
-        if md.get("clip.projector.gelu_tanh_approximate") is not True:
-            raise ConvertError("mmproj must declare clip.projector.gelu_tanh_approximate=true")
+        # Unsloth's mmproj leaves the key out. The model's params.json sets projector_gelu_tanh_approximate to true and
+        # the engine has only the tanh form, so an absent key is that form; any other value is another projector.
+        if md.get("clip.projector.gelu_tanh_approximate", True) is not True:
+            raise ConvertError("mmproj clip.projector.gelu_tanh_approximate must be true")
         if "clip.vision.image_min_pixels" in md and md["clip.vision.image_min_pixels"] != 0:
             raise ConvertError("mmproj image_min_pixels must be 0")
         src = {t.name: t for t in self.gg.tensors}

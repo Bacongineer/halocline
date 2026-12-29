@@ -410,6 +410,11 @@ class VisionPlanTests(unittest.TestCase):
                 mock.patch.object(M, "_validate_tensor_ranges"):
             return M.VisionPlan(path)
 
+    def test_absent_gelu_flag_is_the_tanh_projector(self):
+        metadata = _mmproj_metadata()
+        del metadata["clip.projector.gelu_tanh_approximate"]
+        self.assertIs(self._plan(metadata).hparams["gelu_tanh_approximate"], True)
+
     def test_hf_layout_maps_to_pixtral_pack(self):
         vision = self._plan()
         self.assertEqual(len(vision.tensors), 276)
@@ -451,9 +456,6 @@ class VisionPlanTests(unittest.TestCase):
         bad_meta = _mmproj_metadata()
         bad_meta["general.architecture"] = "llama"
         cases.append(("wrong architecture", bad_meta, _mmproj_tensors(), "Pixtral clip projector"))
-        bad_meta = _mmproj_metadata()
-        del bad_meta["clip.projector.gelu_tanh_approximate"]
-        cases.append(("missing gelu flag", bad_meta, _mmproj_tensors(), "gelu_tanh_approximate"))
         bad_meta = _mmproj_metadata()
         bad_meta["clip.projector.gelu_tanh_approximate"] = False
         cases.append(("false gelu flag", bad_meta, _mmproj_tensors(), "gelu_tanh_approximate"))
