@@ -1,0 +1,40 @@
+Linux x86-64, Release, sm_89, WERROR=ON, BUILD_TESTING=ON.
+ninja -C build -j4
+[785/785] Linking CXX executable tools/vision/vision_cuda_parity
+Exit 0. No compiler warnings.
+
+The run captured each Python suite's output with a wrapper around the test environment's interpreter.
+Reproduce with PYTHON="$VIRTUAL_ENV/bin/python" tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+
+CPU: all 114 passed.
+Server: Ran 1193 tests in 482.603s
+
+OK (skipped=5)
+Tools: Ran 102 tests in 5.566s
+
+OK (skipped=1)
+Converter: Ran 178 tests in 9.112s
+
+OK (skipped=4)
+Migration: Ran 9 tests in 0.026s
+
+OK
+Long context: Ran 22 tests in 2.451s
+
+OK
+Depth KLD: Ran 10 tests in 0.002s
+
+OK

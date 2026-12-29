@@ -871,22 +871,22 @@ def make_handler(target: Service | Router):
         def _responses_prepare(self, req):
             responses_api.check_request(req)
             messages = responses_api.input_messages(req)
-            tools, names, skipped = responses_api.request_tools(req)
-            try:
-                tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
-            except ValueError as e:
-                raise ResponsesError(str(e), "tool_choice") from None
+            declared, names, skipped = responses_api.request_tools(req)
             kw = responses_api.template_kwargs(req)
             try:
-                check_format(responses_api.text_format(req))
+                response_format = responses_api.text_format(req)
+                structured = check_format(response_format)
             except ValueError as e:
                 raise ResponsesError(str(e).replace("response_format", "text.format"), "text.format") from None
             try:
-                self.svc.require_grammar(responses_api.text_format(req))
+                tools, force, prompt_tools = self._tool_inputs(req, declared, structured)
+            except ValueError as e:
+                raise ResponsesError(str(e), "tool_choice") from None
+            try:
+                self.svc.require_grammar(response_format)
             except ValueError as e:
                 raise ResponsesError(str(e).replace("response_format", "text.format"), "text.format") from None
-            req[GRAMMAR_KEY] = self.svc.grammar_for(tools, req.get("tool_choice"), req.get("tools"),
-                                               responses_api.text_format(req))
+            req[GRAMMAR_KEY] = self.svc.grammar_for(tools, req.get("tool_choice"), req.get("tools"), response_format)
             noted = self.svc.__dict__.setdefault("hosted_tools_noted", set())   # once per tool
             if set(skipped) - noted:
                 print(f"[server] warning: /v1/responses ignores hosted tools {', '.join(sorted(set(skipped) - noted))}", flush=True)
@@ -908,8 +908,8 @@ def make_handler(target: Service | Router):
             self._take_turn(bool(req.get("stream")))
             self.svc.load()
             try:
-                ids, thinking, max_new = self.svc.prepare(messages, tools, kw, req.get("max_output_tokens") or 0, force=force,
-                                                     image_access=self._image_access())
+                ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, req.get("max_output_tokens") or 0,
+                                                           force=force, image_access=self._image_access())
             except ResponsesError:
                 raise
             except ValueError as e:                          # too long for the context, or an image without vision
@@ -922,12 +922,15 @@ def make_handler(target: Service | Router):
                                           "reasoning.encrypted_content" in include, rid=self.live.id)
             return ids, thinking, tools, max_new, asm, req, force
 
-        def _openai_input(self, req):
-            messages, declared, kw = openai_to_messages(req)
+        def _tool_inputs(self, req, declared, structured):
             tools, force = forced_call(req.get("tool_choice"), declared, self.svc.dialect.forced_opening)
             # Keep the declarations in a structured prompt even when the answer cannot call tools.
-            structured = check_format(req.get("response_format"))
-            return messages, tools, kw, force, declared if structured else tools
+            return tools, force, declared if structured else tools
+
+        def _openai_input(self, req):
+            messages, declared, kw = openai_to_messages(req)
+            tools, force, prompt_tools = self._tool_inputs(req, declared, check_format(req.get("response_format")))
+            return messages, tools, kw, force, prompt_tools
 
         def _count_chat_tokens(self, req):
             """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
@@ -967,21 +970,24 @@ def make_handler(target: Service | Router):
                 raise ValueError("tokens: an id outside the model's vocabulary") from None
             self._json(200, {"content": text})
 
+        def _anthropic_input(self, req):
+            messages, declared, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
+            response_format = anthropic_format(req)
+            tools, force, prompt_tools = self._tool_inputs(req, declared, response_format is not None)
+            return messages, tools, kw, force, prompt_tools, response_format
+
         def _count_tokens(self, req):
             """Anthropic's token count: the rendered, tokenized prompt, without running the model. Media is priced as
             in `_count_chat_tokens`: cached inline images at their recorded rows, everything else at the most its
             encoder can charge for one."""
-            messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
-            tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
+            messages, _, kw, _, prompt_tools, _ = self._anthropic_input(req)
             stop_strings(req)                                 # same 400 as the request itself
-            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
+            count = len(self.svc.encode_prompt(messages, prompt_tools, kw)) + self.svc.media_reserve(messages)
             self._json(200, {"input_tokens": count})
 
         def _anthropic(self, req):
-            messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
-            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # "any" / {"type": "tool", "name": N}
+            messages, tools, kw, force, prompt_tools, response_format = self._anthropic_input(req)
             max_new = int(req.get("max_tokens") or 0)                  # 0/-1: the rest of the context
-            response_format = anthropic_format(req)            # structured outputs
             try:
                 self.svc.require_grammar(response_format)
             except ValueError as e:
@@ -994,8 +1000,8 @@ def make_handler(target: Service | Router):
             self._open_live("msg_" + uuid.uuid4().hex[:24], req)
             self._take_turn(bool(req.get("stream")))
             self.svc.load()
-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
-                                                 image_access=self._image_access())
+            ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
+                                                       image_access=self._image_access())
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             events = primed(anthropic_events(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
