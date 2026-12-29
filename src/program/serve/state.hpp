@@ -283,7 +283,6 @@ public:
     virtual bool save_prompt(int slot, ConvCheckpoint& checkpoint) = 0;
     virtual int64_t prompt_stride() const { return 0; }
     bool prompt_step();
-    bool prompt_pending = false;
     std::vector<PromptSlice> reads;
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the

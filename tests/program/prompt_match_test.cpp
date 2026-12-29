@@ -51,7 +51,13 @@ struct Cpu final : Runtime {
     int init_before_input() override { std::abort(); }
     int init_after_input() override { std::abort(); }
     void print_info() override { std::abort(); }
-    bool next_batch_window() override { std::abort(); }
+    int windows = 0;
+    bool next_batch_window() override {
+        check(std::any_of(bs.begin(), bs.end(), [](const auto& sl) { return sl.decoding(); }),
+              "a window needs a decoder");
+        ++windows;
+        return true;
+    }
     void script_command(const std::string&) override { std::abort(); }
     void probe_command(const std::string&, std::string&) override { std::abort(); }
     bool vram_command(const std::string&, std::string&, bool, std::string*) override { std::abort(); }
@@ -190,9 +196,8 @@ int main() {
         r.bs[0].read_root = 2;
         check(r.prompt_step() && r.passes == 1 && r.bs[0].read_at == 2 && r.bs[1].read_at == 4,
               "share one pass and redistribute rows at the root checkpoint");
-        check(r.prompt_pending, "keep reading until the scheduled prompts drain");
-        check(r.prompt_step() && r.passes == 2 && r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
-        check(!r.prompt_pending, "decode resumes after all reads drain");
+        check(r.dispatch() == Flow::next && r.passes == 2 && r.windows == 1 &&
+              r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
         check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) &&
               r.consumed[1] == Ids(longer.begin(), longer.end() - 1), "preserve both prompts in order");
         r.bs[0].read_at = 0;
@@ -212,22 +217,21 @@ int main() {
         r.bs.resize(4);
         r.consumed.resize(4);
         r.budget = 16384;
-        r.bs[0].active = true;
-        r.bs[0].produced = 128;
         BoundaryRead(r).enqueue(1, Ids(32769, 1));
         BoundaryRead(r).enqueue(2, Ids(32769, 2));
-        check(r.prompt_step() && r.passes == 1 && r.bs[1].read_at == 8192 &&
-              r.bs[2].read_at == 8192 && r.prompt_pending,
-              "prefill-first uses the full budget until scheduled reads drain");
-        check(r.prompt_step() && r.passes == 2 && r.bs[1].read_at == 16384 &&
-              r.bs[2].read_at == 16384 && r.prompt_pending,
-              "prefill-first continues draining reads");
-        check(r.prompt_step() && r.passes == 3 && r.bs[1].read_at == 24576 &&
-              r.bs[2].read_at == 24576 && r.prompt_pending,
-              "prefill-first keeps draining under decode pressure");
-        check(r.prompt_step() && r.passes == 4 && !r.prompt_pending &&
-              r.bs[1].decoding() && r.bs[2].decoding(),
-              "decode resumes after all reads drain");
+        check(r.dispatch() == Flow::next && r.windows == 0 && r.bs[1].read_at == 8192 && r.bs[2].read_at == 8192,
+              "a burst can take the full budget");
+        r.bs[0].active = true;
+        check(r.dispatch() == Flow::next && r.windows == 1 && r.bs[1].read_at == 8704 && r.bs[2].read_at == 8704,
+              "one bounded read before the first decode window");
+        r.bs[0].produced = 128;
+        check(r.dispatch() == Flow::next && r.windows == 2 && r.bs[1].read_at == 9216 && r.bs[2].read_at == 9216,
+              "a running stream advances after each shared pass");
+        r.bs[0].active = false;
+        check(r.dispatch() == Flow::next && r.windows == 2 && r.bs[1].read_at == 17408 && r.bs[2].read_at == 17408,
+              "restore the full budget when decode ends");
+        check(r.dispatch() == Flow::next && r.dispatch() == Flow::next && r.passes == 6 && r.windows == 3 &&
+              r.bs[1].decoding() && r.bs[2].decoding(), "resume decode as soon as readers finish");
     }
     {
         halo::program::CommonOptions opts;

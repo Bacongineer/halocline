@@ -26,12 +26,14 @@ The first decode window consumes the last prompt token.
 The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
 
 Each prompt receives part of the row budget. This can delay the first reply in a burst.
-Scheduled prompt reads drain before decode windows. Decoding slots wait until all scheduled reads finish.
-After all scheduled reads finish, active slots run decode-only windows.
+While any slot can decode, the scheduler reads at most 1,024 prompt rows in total before the next decode window.
+This limits work, not elapsed time. Smaller passes can increase the time to finish the group.
+When no slot can decode, scheduled reads use the full available budget.
 Prompt boundaries can change rounding and the choice between nearly equal tokens.
 Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
 Media and scoring requests keep their inline paths.
-`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Flash-Next; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode. Dense Qwen does not support short reads.
+On Flash-Next, `--short-read N` reads a fresh text part of at most N tokens through inline decode windows.
+It does not evict or preempt a decoding slot. Dense Qwen does not support short reads.
 
 ### Session affinity
 

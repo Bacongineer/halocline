@@ -37,13 +37,13 @@ std::vector<ImgKey> Runtime::imgs_below(const std::vector<ImgKey>& all, int64_t 
 bool Runtime::batch_on() { for (const BSlot& b : bs) if (b.active) return true; return false; }
 
 bool Runtime::prompt_step() {
-    prompt_pending = false;
+    bool decoding = false;
     const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
     reads.clear();
     for (int b = 0; b < (int) bs.size(); ++b) {
         BSlot& sl = bs[(size_t) b];
         if (!sl.active) continue;
-        if (sl.decoding()) continue;
+        if (sl.decoding()) { decoding = true; continue; }
         if (sl.stop || critical || stdin_lost.load()) {
             sl = BSlot{};
             halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
@@ -58,6 +58,8 @@ bool Runtime::prompt_step() {
     // Short parts give their unused rows to longer ones. Every prompt advances before the next round.
     std::sort(reads.begin(), reads.end(), [](const auto& a, const auto& b) { return a.rows < b.rows; });
     int left = (int) reads.size(), budget = prompt_batch_rows();
+    // Bound the whole pass, not each prompt. A burst can still use the full model budget.
+    if (decoding) budget = std::min(budget, 1024);
     if (budget < left) { err = "insufficient prompt rows for the active slots"; return false; }
     int total = 0;
     for (auto& part : reads) {
@@ -89,9 +91,6 @@ bool Runtime::prompt_step() {
         }
     }
     if (reads.size() > 1) halo::log::info("halo batch", "prefill %zu slots, %d rows", reads.size(), total);
-    prompt_pending = std::any_of(bs.begin(), bs.end(), [](const BSlot& sl) {
-        return sl.active && sl.read_at >= 0;
-    });
     halo::core::progress_beat();
     return true;
 }
@@ -105,7 +104,7 @@ Flow Runtime::dispatch() {
                     std::printf("ERR prompt batch: %s\n", err.c_str());
                     return Flow::error;
                 }
-                if (prompt_pending) return Flow::next;
+                if (std::none_of(bs.begin(), bs.end(), [](const BSlot& sl) { return sl.decoding(); })) return Flow::next;
             }
             if (!next_batch_window()) return Flow::error;
             return Flow::next;
