@@ -28,6 +28,7 @@ std::vector<std::string> split(const std::string& str, const std::string& delimi
 class Builder {
     const JsonValue& root_;
     SchemaDocument& doc_;
+    SchemaBudget& budget_;
     // the targets built here, moved into doc_ once the whole schema is built
     std::map<std::string, SchemaPtr> refs_;
     // ref nodes get their target once every $ref is built, a cycle would otherwise need it too early
@@ -92,6 +93,14 @@ class Builder {
         return *target;
     }
 
+    /// About the bytes a copy of `v` takes.
+    static size_t copy_bytes(const JsonValue& v) {
+        size_t n = sizeof(JsonValue) + v.s.size();
+        for (const auto& item : v.items) n += copy_bytes(item);
+        for (const auto& [key, value] : v.members) n += key.size() + copy_bytes(value);
+        return n;
+    }
+
     // the schema `false` (also through $ref links): no value satisfies it
     bool is_never(const JsonValue& schema) {
         const JsonValue* cur = &schema;
@@ -154,6 +163,7 @@ class Builder {
 
     SchemaPtr object_variant(const JsonValue& parent, const JsonValue& alt,
                              const std::unordered_set<std::string>& exclusive, const std::string& path) {
+        budget_.built();
         if (!alt.is_true() && !alt.is(Type::Object)) fail(path, "expected an object schema");
         if (const auto* type = alt.get("type"); type && type->is(Type::String) && type->s != "object") return nullptr;
         const auto* common = parent.get("properties");
@@ -215,12 +225,15 @@ class Builder {
         node->kind = kind;
         std::unordered_set<std::string> exclusive;
         if (parent && parent->contains("oneOf")) exclusive = exclusive_fields(alts);
+        const auto* repeated = parent ? parent->get("properties") : nullptr;
+        const size_t repeated_bytes = repeated ? copy_bytes(*repeated) : 0;
         size_t i = 0;
         for (const auto& alt : alts.items) {
             const std::string alt_path = path + "/" + std::to_string(i++);
             // an alternative that is `false` never matches; for allOf it makes the whole schema unsatisfiable
             if (kind == SchemaNode::AnyOf && is_never(alt)) continue;
             if (parent) {
+                budget_.copied(repeated_bytes);
                 const auto* ref = alt.get("$ref");
                 if (ref && ref->s.compare(0, 2, "#/") != 0) fail(alt_path, "expected a local reference");
                 const auto& branch = ref ? resolve_ref(ref->s, alt_path) : alt;
@@ -353,6 +366,7 @@ class Builder {
     }
 
     SchemaPtr build_node(const JsonValue& schema, const std::string& path) {
+        budget_.built();
         // a boolean schema: `true` is the empty schema, `false` has no valid value
         if (schema.type == Type::Bool) {
             if (!schema.b) fail(path, "the schema false has no valid value");
@@ -375,7 +389,9 @@ class Builder {
             if (type.items.empty()) fail(path, "type must not be empty");
             auto node = simple(SchemaNode::AnyOf);
             size_t i = 0;
+            const size_t schema_bytes = copy_bytes(schema);
             for (const auto& t : type.items) {
+                budget_.copied(schema_bytes);
                 JsonValue alt = schema;
                 alt.set("type", t);
                 node->children.push_back(build_node(alt, path + "/type/" + std::to_string(i++)));
@@ -431,7 +447,7 @@ class Builder {
     }
 
 public:
-    Builder(const JsonValue& root, SchemaDocument& doc) : root_(root), doc_(doc) {}
+    Builder(const JsonValue& root, SchemaDocument& doc, SchemaBudget& budget) : root_(root), doc_(doc), budget_(budget) {}
 
     SchemaPtr build(const JsonValue& node) {
         auto out = build_node(node, "#");
@@ -443,9 +459,10 @@ public:
 
 }  // namespace
 
-SchemaDocument build_schema_document(const JsonValue& schema, const JsonValue* root) {
+SchemaDocument build_schema_document(const JsonValue& schema, const JsonValue* root, SchemaBudget* budget) {
     SchemaDocument doc;
-    doc.root = Builder(root ? *root : schema, doc).build(schema);
+    SchemaBudget own;
+    doc.root = Builder(root ? *root : schema, doc, budget ? *budget : own).build(schema);
     return doc;
 }
 

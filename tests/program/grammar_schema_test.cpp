@@ -543,8 +543,77 @@ static void test_mistral_tools() {
     set_tool_form(saved);
 }
 
+// Schemas whose grammar would double with every level, or grow with a power of the alternatives, are refused at once
+// with one line for the client; what a schema of a few levels writes is untouched.
+static bool too_large(const std::string& schema) {
+    std::string err;
+    const std::string g = json_schema_to_gbnf(schema, err);
+    return g.empty() && err.find("too large") != std::string::npos && err.find('\n') == std::string::npos;
+}
+
+static bool tool_too_large(const std::string& params) {
+    std::string err;
+    const std::string g = tool_call_gbnf(R"([{"type":"function","function":{"name":"f","parameters":)" + params + "}}]", {}, err);
+    return g.empty() && err.find("too large") != std::string::npos && err.find('\n') == std::string::npos;
+}
+
+static std::string nested_any_of(int depth) {   // properties beside an anyOf are repeated in each alternative
+    std::string s = R"({"type":"string"})";
+    for (int i = 0; i < depth; ++i)
+        s = R"({"type":"object","properties":{"a":)" + s + R"(},"anyOf":[{"required":["a"]},{"required":[]}]})";
+    return s;
+}
+
+static std::string nested_all_of(int depth) {   // two references to one object, whose property has two references ...
+    std::string defs = R"("o0":{"type":"object","properties":{"z":{"type":"string"}}})", two;
+    for (int i = 0; i < depth; ++i) {
+        const std::string ref = R"({"$ref":"#/$defs/o)" + std::to_string(i) + "\"}";
+        two = R"({"allOf":[)" + ref + "," + ref + "]}";
+        defs += R"(,"o)" + std::to_string(i + 1) + R"(":{"type":"object","properties":{"p":)" + two + "}}";
+    }
+    return R"({"type":"object","properties":{"q":)" + two + R"(},"$defs":{)" + defs + "}}";
+}
+
+static std::string self_union(int alternatives) {   // a union of references to itself
+    std::string alts;
+    for (int i = 0; i < alternatives; ++i) alts += std::string(i ? "," : "") + R"({"$ref":"#/$defs/u"})";
+    return R"({"oneOf":[{"$ref":"#/$defs/u"}],"$defs":{"u":{"oneOf":[)" + alts + "]}}}";
+}
+
+static void test_schema_growth() {
+    auto g = build(nested_any_of(3));
+    CHECK(g && ok(g, R"({"a":{"a":{"a":"x"}}})") && ok(g, "{}") && !ok(g, R"({"b":1})"));
+    CHECK(build(nested_any_of(10)) != nullptr);
+    CHECK(build(nested_all_of(3)) != nullptr);
+    // depths the unlimited converter still finishes, then ones it would not
+    const bool any = too_large(nested_any_of(14)), all = too_large(nested_all_of(19)), self = tool_too_large(self_union(5));
+    CHECK(any && tool_too_large(R"({"type":"object","properties":{"p":)" + nested_any_of(14) + "}}"));
+    CHECK(all);
+    CHECK(self);
+    if (any) CHECK(too_large(nested_any_of(60)));
+    if (all) CHECK(too_large(nested_all_of(60)));
+    if (self) CHECK(tool_too_large(self_union(100)));
+    // one long text repeated in many alternatives: the copies count, not only the nodes
+    std::string many = R"({"type":"object","properties":{"a":{"type":"string","description":")" + std::string(200000, 'x') +
+                       R"("}},"anyOf":[{"required":["a"]})";
+    for (int i = 0; i < 3000; ++i) many += R"(,{"required":["a"]})";
+    CHECK(too_large(many + "]}"));
+    {   // the Mistral form converts the whole parameters schema, and a request's tools share one limit
+        const ToolForm saved = tool_form();
+        set_tool_form(halo::program::mistral5_tool_form());
+        CHECK(tool_too_large(nested_any_of(14)));
+        std::string tools, err;
+        for (int i = 0; i < 40; ++i)
+            tools += std::string(i ? "," : "") + R"({"type":"function","function":{"name":"f)" + std::to_string(i) +
+                     R"(","parameters":)" + nested_any_of(10) + "}}";
+        CHECK(tool_call_gbnf("[" + tools + "]", {}, err).empty() && err.find("too large") != std::string::npos);
+        set_tool_form(saved);
+    }
+}
+
 int main() {
     set_test_tool_form();
+    test_schema_growth();
     test_request();
     test_scalars();
     test_enum_const();
