@@ -54,6 +54,7 @@ void QfnRequest::decode_state_begin() {
     sfx_ok = 0;
     cv = &runtime_.ver;
     n_chain = 0;                       // drafts the last chain produced
+    if (runtime_.o.draft_costs == "fixed" && runtime_.policy) runtime_.policy->reset();
 }
 
 void QfnRequest::decode_stats_begin() {
@@ -156,8 +157,8 @@ inline void QfnRequest::spawn_adapt(bool early) {
 inline void QfnRequest::tier_before(int T, int e0, bool from_sfx) {
     // Decide the adaptive step before the window changes its routing counts.
     adapt_ok = true;
-    do_adapt = !runtime_.drive.d.usage.empty() && ((runtime_.rounds + 1) % runtime_.o.adapt_every) == 0 &&
-               runtime_.xq_stage == 0;
+    do_adapt = !runtime_.all_experts_resident && !runtime_.drive.d.usage.empty() &&
+               ((runtime_.rounds + 1) % runtime_.o.adapt_every) == 0 && runtime_.xq_stage == 0;
     adapt_early = false;
     adapt_go.store(0, std::memory_order_relaxed);   // 1 go, 2 dropped (the window failed)
     (void) T;

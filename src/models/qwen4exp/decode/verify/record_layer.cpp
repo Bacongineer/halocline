@@ -69,13 +69,13 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                     cudaEventRecord(v_.ev_fork_, cs);
                     cudaStreamWaitEvent(pside, v_.ev_fork_, 0);
                     bf16_gemv_fp32_mmvf_multi(v_.ple_, N, ss.ple.w.value_bf16,
-                                              v_.z_, N, N, N, n, pside);
+                                              v_.ple_val_, N, N, N, n, pside);
                     cudaEventRecord(v_.ev_join_, pside);
                 }
                 ple_key_rows(v_.ple_, n, ss.ple.w, v_.xn_, v_.ple_q8_, cs);
                 if (ple_fork) cudaStreamWaitEvent(cs, v_.ev_join_, 0);
                 else bf16_gemv_fp32_mmvf_multi(v_.ple_, N, ss.ple.w.value_bf16,
-                                               v_.z_, N, N, N, n, cs);
+                                               v_.ple_val_, N, N, N, n, cs);
             } catch (const std::exception& e) {
                 err = std::string("verify PLE multi: ") + e.what();
                 return false;
@@ -84,8 +84,13 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         PleWindowArgs pa;
         pa.R = Rt(0); pa.block_out = v_.bo_; pa.inject = v_.inj2_;
         pa.key = ple_side ? v_.ple_key_ : v_.xn_;
-        pa.value = ple_side ? v_.ple_val_ : v_.z_;
-        pa.history = v_.batch_rec_ ? v_.ple_work_ : ss.ple.hist; pa.segs = v_.batch_rec_ ? v_.segb_ : nullptr;
+        pa.value = v_.ple_val_;
+        if (v_.batch_rec_) {
+            pa.segs = v_.segb_;
+            pa.slot_history = v_.d_ple_slots_;
+        } else {
+            pa.history = ss.ple.hist;
+        }
         pa.hist_snap = v_.hist_snap_; pa.scratch = v_.ple_win_; pa.T = n;
         try {
             native_ple_window(pa, ss.ple.w, cs);
@@ -107,7 +112,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             a.inject_out = inj_out + t * HC; a.mixed = v_.mixed_ + t * N;
         }
         // compute capability 8.9: one persistent kernel with these bits; it needs every SM, so no side branch beside it
-        if (!v_.prof_on_ && !v_.batch_rec_ && !ple_open && !lz_open && hc_read_ada_supported(fa, n)) {
+        if (!v_.batch_rec_ && !ple_open && !lz_open && hc_read_ada_supported(fa, n)) {
             if (l2a_open) {
                 cudaStreamWaitEvent(cs, v_.l2a_join_, 0);
                 l2a_open = false;
@@ -115,8 +120,8 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             hc_read_ada(fa, n, cs);
             return;
         }
-        fused_gr_read_multi(fa, n, v_.xn_, cs, v_.prof_on_ ? v_.prof_ : nullptr,
-                            (int) (l * kProfPer + (half == 0 ? 27 : 30)));
+        fused_gr_read_multi(fa, n, v_.xn_, cs, (v_.prof_on_ && half == 0) ? v_.prof_ : nullptr,
+                            (int) (l * kProfPer + 27));
     };
     // the hc read writes no q8_1 rows on sm_89 (only the removed sm_120 read did)
     constexpr bool read_q8 = false;
@@ -158,6 +163,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         PdlScope ps(pdl);   // after the out projection's kernel
         gr_read_group(1, true, v_.inj_, v_.inj2_);
     }
+    stamp(l, 30);   // end of hc-read1, before the router
     if (sh_fork) {
         cudaEventRecord(v_.ev_fork_, cs);
         cudaStreamWaitEvent(sh_stream, v_.ev_fork_, 0);
@@ -179,6 +185,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         mb.logits = v_.logits_ + t * NE; mb.ids = v_.ids_ + t * K; mb.weights = v_.w_ + t * K;
         if (!moe_route(wt, g, l, K, mb, v_.mixed_ + t * N, cs, err, nullptr)) return false;
     }
+    stamp(l, 31);   // end of the router, before the plan and route kernels
     if (dm && (v_.route_prior_ > 0.0f || v_.route_tail_skip_ > 0) && n * (int) K <= kDmCap) {   // opt-in routing changes
         ResidentTabs held;
         held.add(v_.dm_->res0 + l * g.n_expert);

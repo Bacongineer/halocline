@@ -53,8 +53,8 @@ int QfnRuntime::capture_windows() {
         halo::log::error("halo serve", "capturing the verify windows failed: %s", err.c_str());
         return 1;
     }
-    // the solo windows of every slot session, so a lone request in any slot runs the solo path in place
-    if (o.serve && slot0_is_solo && o.batch > 1) {
+    // Streamed slots capture extra solo widths on demand when a lone request runs in place.
+    if (o.serve && slot0_is_solo && o.batch > 1 && ss.qsa_states[ss.qsa_primary()].kv_mode != 1) {
         const auto tw = Clock::now();
         size_t free0 = 0, total0 = 0;
         cudaMemGetInfo(&free0, &total0);
@@ -107,7 +107,8 @@ int QfnRuntime::capture_windows() {
 
     rounds = 0;
     sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
-    policy.emplace(S);   // MTP or lookup window, learned over the whole process
+    policy.emplace(S, 0.03, o.draft_costs == "fixed" ? halo::spec::DraftCosts::SparseFixed
+                                                      : halo::spec::DraftCosts::Measured);   // MTP or lookup window
     // The vision path (--vision): GENI <max_new> <embeddings file> <id,id,...> carries images and videos.  The
     // file is one or more halocline-vision records (int32 'SVE1', n, nx, ny, n_embd, then n x n_embd floats) in prompt
     // order, one per picture and one per two-frame video group; each record's rows go to its run of <|image_pad|> or

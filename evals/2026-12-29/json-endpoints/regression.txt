@@ -1,0 +1,180 @@
+Same serve/tests/test_grammar.py on both trees. Use this PR’s tests with each server.
+python3 -m unittest -v serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix serve.tests.test_grammar.GrammarOn.test_plain_prompts_omit_disabled_tools
+
+main 1bb99ad3
+test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+
+  test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_schema') ... FAIL
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+  test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_object') ... FAIL
+test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+
+  test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_schema') ... FAIL
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+  test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_object') ... FAIL
+test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+
+  test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) (check='prompt') ... FAIL
+  test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) (check='count_tokens') ... FAIL
+test_plain_prompts_omit_disabled_tools (serve.tests.test_grammar.GrammarOn.test_plain_prompts_omit_disabled_tools) ... [server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+ok
+
+======================================================================
+FAIL: test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_schema')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 240, in test_disabled_calls_keep_the_json_prompt_prefix
+    tok = ByteTokenizer()
+            ~~~~~~~~~~~^^
+AssertionError: Lists differ: [256,[1006 chars] 46, 257, 10, 256, 117, 115, 101, 114, 10, 104[71 chars], 10] != [256,[1006 chars] 46, 10, 10, 35, 32, 84, 111, 111, 108, 115, 1[4567 chars], 10]
+
+First differing element 215:
+257
+10
+
+Second list contains 975 additional elements.
+First extra element 240:
+115
+
+Diff is 9274 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_object')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 240, in test_disabled_calls_keep_the_json_prompt_prefix
+    tok = ByteTokenizer()
+            ~~~~~~~~~~~^^
+AssertionError: Lists differ: [256,[1006 chars] 46, 257, 10, 256, 117, 115, 101, 114, 10, 104[71 chars], 10] != [256,[1006 chars] 46, 10, 10, 35, 32, 84, 111, 111, 108, 115, 1[4567 chars], 10]
+
+First differing element 215:
+257
+10
+
+Second list contains 975 additional elements.
+First extra element 240:
+115
+
+Diff is 9274 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_schema')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 259, in test_responses_disabled_calls_keep_the_json_prompt_prefix
+    self.assertEqual(grammar_words(None), [])
+            ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [256,[1006 chars] 46, 257, 10, 256, 117, 115, 101, 114, 10, 104[71 chars], 10] != [256,[1006 chars] 46, 10, 10, 35, 32, 84, 111, 111, 108, 115, 1[4567 chars], 10]
+
+First differing element 215:
+257
+10
+
+Second list contains 975 additional elements.
+First extra element 240:
+115
+
+Diff is 9274 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) (fmt='json_object')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 259, in test_responses_disabled_calls_keep_the_json_prompt_prefix
+    self.assertEqual(grammar_words(None), [])
+            ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [256,[1006 chars] 46, 257, 10, 256, 117, 115, 101, 114, 10, 104[71 chars], 10] != [256,[1006 chars] 46, 10, 10, 35, 32, 84, 111, 111, 108, 115, 1[4567 chars], 10]
+
+First differing element 215:
+257
+10
+
+Second list contains 975 additional elements.
+First extra element 240:
+115
+
+Diff is 9274 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) (check='prompt')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 278, in test_anthropic_disabled_calls_keep_the_json_prompt_prefix
+    return s.getsockname()[1]
+        ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [256,[1006 chars] 46, 257, 10, 256, 117, 115, 101, 114, 10, 104[71 chars], 10] != [256,[1006 chars] 46, 10, 10, 35, 32, 84, 111, 111, 108, 115, 1[4567 chars], 10]
+
+First differing element 215:
+257
+10
+
+Second list contains 975 additional elements.
+First extra element 240:
+115
+
+Diff is 9274 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) (check='count_tokens')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_grammar.py", line 280, in test_anthropic_disabled_calls_keep_the_json_prompt_prefix
+AssertionError: 240 != 1215
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.584s
+
+FAILED (failures=6)
+
+This branch after merging 1bb99ad3
+test_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+ok
+test_responses_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_responses_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+ok
+test_anthropic_disabled_calls_keep_the_json_prompt_prefix (serve.tests.test_grammar.GrammarOn.test_anthropic_disabled_calls_keep_the_json_prompt_prefix) ... [server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+ok
+test_plain_prompts_omit_disabled_tools (serve.tests.test_grammar.GrammarOn.test_plain_prompts_omit_disabled_tools) ... [server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.582s
+
+OK
