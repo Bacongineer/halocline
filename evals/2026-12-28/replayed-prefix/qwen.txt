@@ -1,0 +1,32 @@
+Model: Qwen3.8-27B Q4_K_XL, dense, int8 KV. Greedy generation.
+A: 7556bf5bbea5e621d5be37094930460f606e30ae  SHA-256 c6ea2ed92c28145b1d0b1c14ec3eadcfc4acc19e72246ce2f9541ca8ebd47d0a
+B: this change on A, source diff SHA-256 46482945a3466ab3097830de1a5b7e4801cdee76cd894ef25a9f332fa1671cf1
+B: executable SHA-256 7607e5dc977da5eebe76eff6a49a7f73a1ae297e9747fb215ab2a6091b735da4
+GPU: NVIDIA GeForce RTX 4090 (sm_89), power limit 450 W.
+Run each arm with a fresh engine in A1 B1 B2 A2 order:
+python3 evals/2026-12-28/replayed-prefix/qwen.py ENGINE PACK
+Each run has a cold split input, an equivalent retry and a normal continuation.
+This is a cache regression fixture, not a general throughput comparison.
+
+arm case canonical physical held reused fresh prefill_ms decode_ms output finish
+A1 split 1118 1118 0 0 1118 575.2 450.0 64 stop
+A1 normal 1117 1117 1181 0 1117 327.4 450.9 64 stop
+A1 follow 1273 1273 1180 1180 93 66.0 449.1 64 stop
+B1 split 1118 1118 0 0 1118 323.3 450.0 64 stop
+B1 normal 1117 1118 1181 1111 7 32.9 451.1 64 stop
+B1 follow 1273 1274 1181 1181 93 66.7 449.3 64 stop
+B2 split 1118 1118 0 0 1118 501.2 449.9 64 stop
+B2 normal 1117 1118 1181 1111 7 32.9 450.7 64 stop
+B2 follow 1273 1274 1181 1181 93 66.8 449.2 64 stop
+A2 split 1118 1118 0 0 1118 379.6 450.3 64 stop
+A2 normal 1117 1117 1181 0 1117 325.9 451.8 64 stop
+A2 follow 1273 1273 1180 1180 93 66.2 449.1 64 stop
+
+All output ID lists matched the expected sequence, including the stop token.
+SHA-256 of the decimal list: df53f0f426e2b9248a732e89845deed33508ad372a0c634e0b2b160623433f2f
+
+arm temperature_C free_gpu_MiB free_RAM_MiB load_1_5_15
+A1 45.22 23334 59366 0.55224609375 1.06591796875 3.55419921875
+B1 47.85 23334 59244 0.78173828125 1.0966796875 3.537109375
+B2 48.53 23334 59252 0.73486328125 1.076171875 3.50439453125
+A2 50.3 23334 59317 0.75634765625 1.07470703125 3.49072265625

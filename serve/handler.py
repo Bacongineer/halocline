@@ -25,9 +25,10 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_l
 from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
+from serve.api import score as score_api
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
-from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
+from serve.security import from_network, host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
 from serve.router import Router
 from serve.service import LOG_FIRST_LINES, LOG_MAX_LINES, QUEUE_BEAT_S, REQUESTS_SHOWN, Service, _debug_req
@@ -39,7 +40,7 @@ CONTROL_BODY_MAX = 64 << 10                 # the unused body of /load and /unlo
 # A refusal's drain holds the connection this long for a body that stops arriving, as _control_body does.
 DRAIN_BODY_S = 2.0
 # What this server offers beyond the OpenAI, Anthropic and llama.cpp APIs, listed under /props "halo"
-CAPABILITIES = ["answer_now", "logprobs", "documents"]
+CAPABILITIES = ["answer_now", "logprobs", "documents", "score"]
 TURN_POLL_S = 0.5                           # how soon a request waiting for its turn notices its client left
 
 
@@ -316,16 +317,27 @@ def make_handler(target: Service | Router):
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
             if key_matches(given, svc.api_key):
                 return True
-            if svc.key_grace and not given:
+            if not given and not self._needs_key():
                 peer = self.client_address[0]
                 if peer not in svc.keyless_warned:          # once per client address, not once per request
                     svc.keyless_warned.add(peer)
-                    print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
-                          f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
+                    print(f"[server] warning: {peer} sent no API key; programs on this machine pass without it "
+                          f"through 0.5.x. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
                 return True
             self._drain_body()
+            if svc.key_grace and not given:
+                peer = "network " + self.client_address[0]
+                if peer not in svc.keyless_warned:
+                    svc.keyless_warned.add(peer)
+                    print(f"[server] error: refused a request with no API key from the network or a proxy (peer "
+                          f"{self.client_address[0]}). Send the key in {svc.key_source}, or start with --no-api-key",
+                          flush=True)
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
+
+        def _needs_key(self) -> bool:
+            """Whether this request must carry the key: in grace, only one from this machine passes without it."""
+            return bool(svc.api_key) and (not svc.key_grace or from_network(self.client_address, self.headers))
 
         def do_GET(self):
             path = self.path.split("?")[0].rstrip("/")
@@ -400,7 +412,7 @@ def make_handler(target: Service | Router):
                 shown = router.shown()
                 load = shown.load_progress()
                 self._json(200, {"status": "ok", "max_context": shown.engine.max_context, "model": shown.model,
-                                 "images": shown.vision is not None, "api_key": bool(svc.api_key) and not svc.key_grace,
+                                 "images": shown.vision is not None, "api_key": self._needs_key(),
                                  "loaded": shown.loaded(), "loading": shown.loading, "service": "halo",
                                  "percent": load.get("percent") if load else None, "swap": router.swap_status()})
             elif path == "/status":
@@ -531,7 +543,7 @@ def make_handler(target: Service | Router):
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer routes name no model: the shown one's tokenizer, as /props describes it
-                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize") else \
+                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize", "/v1/score") else \
                     router.service_for(requested)
                 if self.svc is None:
                     self._unknown_model(path, requested)
@@ -550,6 +562,8 @@ def make_handler(target: Service | Router):
                         self._anthropic(req)
                     elif path == "/v1/messages/count_tokens":
                         self._count_tokens(req)
+                    elif path == "/v1/score":
+                        self._score(req)
                     elif path == "/tokenize":
                         self._tokenize(req)
                     elif path == "/detokenize":
@@ -715,8 +729,7 @@ def make_handler(target: Service | Router):
                 self._json(404, responses_error_body(text, "invalid_request_error", "model", "model_not_found"))
 
         def _openai(self, req):
-            messages, tools, kw, force = self._openai_input(req)
-            check_format(req.get("response_format"))
+            messages, tools, kw, force, prompt_tools = self._openai_input(req)
             self.svc.require_grammar(req.get("response_format"))
             checked_sampling(req)                             # a sampling value out of range is a 400 likewise
             self._open_live("chatcmpl-" + uuid.uuid4().hex[:24], req)
@@ -729,8 +742,8 @@ def make_handler(target: Service | Router):
             max_new = int(req.get("max_completion_tokens") or req.get("max_tokens") or 0)   # 0/-1: the rest of the context
             self.svc.reasoning_budget(req)                         # a bad value is a 400 before streaming
             stop_strings(req)                                 # likewise a bad stop
-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
-                                                 image_access=self._image_access())
+            ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
+                                                       image_access=self._image_access())
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             chunks = primed(openai_chunks(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
@@ -755,6 +768,19 @@ def make_handler(target: Service | Router):
             except ValueError as e:                          # engine ERR after the stream started: no 400 now
                 err = {"error": {"type": "server_error", "message": str(e)}}
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+
+        def _score(self, req):
+            """POST /v1/score: teacher-forced logprobs of a continuation, nothing generated."""
+            score_api.check(req)
+            self._take_turn(False)
+            self.svc.load()
+            ids, prompt_n, cont_n, thinking = score_api.prepare(self.svc, req)
+            cont_ids = ids[prompt_n:]
+            top_k = req.get("top_k", 0)
+            cancel = self._client_cancel()
+            positions = self.svc.score(ids, prompt_n, top_k, cancel)
+            self._json(200, score_api.response(self.svc, positions, prompt_n, cont_n, cont_ids, top_k,
+                                               req["apply_chat_template"], thinking))
 
         def _responses(self, req):
             """POST /v1/responses (serve/api/responses.py); after the stream starts, errors are response.failed."""
@@ -845,22 +871,22 @@ def make_handler(target: Service | Router):
         def _responses_prepare(self, req):
             responses_api.check_request(req)
             messages = responses_api.input_messages(req)
-            tools, names, skipped = responses_api.request_tools(req)
-            try:
-                tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
-            except ValueError as e:
-                raise ResponsesError(str(e), "tool_choice") from None
+            declared, names, skipped = responses_api.request_tools(req)
             kw = responses_api.template_kwargs(req)
             try:
-                check_format(responses_api.text_format(req))
+                response_format = responses_api.text_format(req)
+                structured = check_format(response_format)
             except ValueError as e:
                 raise ResponsesError(str(e).replace("response_format", "text.format"), "text.format") from None
             try:
-                self.svc.require_grammar(responses_api.text_format(req))
+                tools, force, prompt_tools = self._tool_inputs(req, declared, structured)
+            except ValueError as e:
+                raise ResponsesError(str(e), "tool_choice") from None
+            try:
+                self.svc.require_grammar(response_format)
             except ValueError as e:
                 raise ResponsesError(str(e).replace("response_format", "text.format"), "text.format") from None
-            req[GRAMMAR_KEY] = self.svc.grammar_for(tools, req.get("tool_choice"), req.get("tools"),
-                                               responses_api.text_format(req))
+            req[GRAMMAR_KEY] = self.svc.grammar_for(tools, req.get("tool_choice"), req.get("tools"), response_format)
             noted = self.svc.__dict__.setdefault("hosted_tools_noted", set())   # once per tool
             if set(skipped) - noted:
                 print(f"[server] warning: /v1/responses ignores hosted tools {', '.join(sorted(set(skipped) - noted))}", flush=True)
@@ -882,8 +908,8 @@ def make_handler(target: Service | Router):
             self._take_turn(bool(req.get("stream")))
             self.svc.load()
             try:
-                ids, thinking, max_new = self.svc.prepare(messages, tools, kw, req.get("max_output_tokens") or 0, force=force,
-                                                     image_access=self._image_access())
+                ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, req.get("max_output_tokens") or 0,
+                                                           force=force, image_access=self._image_access())
             except ResponsesError:
                 raise
             except ValueError as e:                          # too long for the context, or an image without vision
@@ -896,10 +922,15 @@ def make_handler(target: Service | Router):
                                           "reasoning.encrypted_content" in include, rid=self.live.id)
             return ids, thinking, tools, max_new, asm, req, force
 
+        def _tool_inputs(self, req, declared, structured):
+            tools, force = forced_call(req.get("tool_choice"), declared, self.svc.dialect.forced_opening)
+            # Keep the declarations in a structured prompt even when the answer cannot call tools.
+            return tools, force, declared if structured else tools
+
         def _openai_input(self, req):
-            messages, tools, kw = openai_to_messages(req)
-            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
-            return messages, tools, kw, force
+            messages, declared, kw = openai_to_messages(req)
+            tools, force, prompt_tools = self._tool_inputs(req, declared, check_format(req.get("response_format")))
+            return messages, tools, kw, force, prompt_tools
 
         def _count_chat_tokens(self, req):
             """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
@@ -910,11 +941,10 @@ def make_handler(target: Service | Router):
             refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and
             not the generation's sampling, grammar or logprob options. `output_max` is the room the prompt leaves for
             the answer, the same arithmetic the completion's own overflow check applies."""
-            messages, tools, kw, _ = self._openai_input(req)   # the head the completion parses; force is unused here
-            check_format(req.get("response_format"))
+            messages, _, kw, _, prompt_tools = self._openai_input(req)
             self.svc.reasoning_budget(req)
             stop_strings(req)
-            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
+            count = len(self.svc.encode_prompt(messages, prompt_tools, kw)) + self.svc.media_reserve(messages)
             context = self.svc.engine.max_context
             self._json(200, {"input_tokens": count, "context_max": context,
                              "output_max": max(0, context - CTX_SLACK - count)})
@@ -940,21 +970,24 @@ def make_handler(target: Service | Router):
                 raise ValueError("tokens: an id outside the model's vocabulary") from None
             self._json(200, {"content": text})
 
+        def _anthropic_input(self, req):
+            messages, declared, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
+            response_format = anthropic_format(req)
+            tools, force, prompt_tools = self._tool_inputs(req, declared, response_format is not None)
+            return messages, tools, kw, force, prompt_tools, response_format
+
         def _count_tokens(self, req):
             """Anthropic's token count: the rendered, tokenized prompt, without running the model. Media is priced as
             in `_count_chat_tokens`: cached inline images at their recorded rows, everything else at the most its
             encoder can charge for one."""
-            messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
-            tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
+            messages, _, kw, _, prompt_tools, _ = self._anthropic_input(req)
             stop_strings(req)                                 # same 400 as the request itself
-            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
+            count = len(self.svc.encode_prompt(messages, prompt_tools, kw)) + self.svc.media_reserve(messages)
             self._json(200, {"input_tokens": count})
 
         def _anthropic(self, req):
-            messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
-            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # "any" / {"type": "tool", "name": N}
+            messages, tools, kw, force, prompt_tools, response_format = self._anthropic_input(req)
             max_new = int(req.get("max_tokens") or 0)                  # 0/-1: the rest of the context
-            response_format = anthropic_format(req)            # structured outputs
             try:
                 self.svc.require_grammar(response_format)
             except ValueError as e:
@@ -967,8 +1000,8 @@ def make_handler(target: Service | Router):
             self._open_live("msg_" + uuid.uuid4().hex[:24], req)
             self._take_turn(bool(req.get("stream")))
             self.svc.load()
-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
-                                                 image_access=self._image_access())
+            ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
+                                                       image_access=self._image_access())
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             events = primed(anthropic_events(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,

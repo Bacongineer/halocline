@@ -10,7 +10,10 @@ start-up load ends the server. Requests wait during a load and get a 503 if it f
 
 ## Concurrent requests: `--parallel N`
 
-`--parallel N` (1 to 8) serves N requests at once in batch slots. Further requests wait in arrival order. `--max-context` is shared:
+`--parallel N` (1 to 8) serves up to N requests in batch slots.
+Requests take the engine controls in queue order. A heartbeat keeps the request's place. A yielded read rejoins at the back.
+Slot selection is separate. A cache hit can pass the oldest slot waiter only within the overtake limit.
+`--max-context` is shared:
 each slot holds `max-context / N` tokens (`--parallel 4 --max-context 262144` gives four slots of 65,536; a slot never gets
 under 256). A request longer than its slot is refused with a 400 that names the length. `--slot-full-context` gives every
 slot the whole `--max-context`, at N times the KV cache.
@@ -80,6 +83,16 @@ answer text, so the detail's Content section says exactly that. `/metrics` also 
 `requests_kept`, each GPU's `clock_sm_mhz` and `clock_mem_mhz`, `hardware.disk_write_mb`, and per request `queue_s`,
 `load_s` and `timings`.
 
+Each `/metrics` request row reports `canonical_prompt_tokens` for comparison with API usage.
+It is `null` if the engine never counted the text. `prompt_tokens` counts the physical tokens the engine processed.
+The two values can differ when a cached reply encodes the same text with different token boundaries.
+
+2026-12-22: a **Connect** tab holds the server's address, the model name, settings to copy for OpenAI and Anthropic
+clients, the APIs and features the server reports, the sampling defaults and links for help. A label with a dotted line
+opens what the figure is and its unit, by hover, tap or keyboard focus. The Experts block names the share read over PCIe
+`PCIe`; it said `Peer` before, from the time of two cards. When the server stops answering, both pages say so, dim the
+last figures and give their time.
+
 ## Conversations on disk: `--conversation-cache-disk-mib`
 
 Off at 0. With a budget, conversations of at least 8,192 tokens (4,096 on the dense path) are written to `conversations` in the model's cache folder when they leave
@@ -126,6 +139,10 @@ Halocline refuses settings that would leave the machine without memory, and neve
   memory pressure). `--ram-reserve-mib 0` turns the guard off.
 - Experts left in the file show in the start log's `INFO spill_experts=... spill_bytes=...` line and in the stats page's
   Experts block (`N experts on SSD (X GiB)`), which turns amber.
+- With experts in the file, greedy output can change between two starts. The free RAM at start decides which experts stay in
+  the file, and placement changes rounding. Three Flash-Next starts with the same `--expert-cache 1700` left 2,268, 2,227
+  and 2,213 experts there (`evals/2026-12-22/expert-split-kld`). To repeat a run, keep every expert in VRAM or RAM and pin
+  `--expert-cache` with `--adapt-swaps 0`.
 - The disk tier's RAM floor is the reserve plus a GiB.
 - `--resident-budget-gib` that would leave less than the floor is refused with the largest safe value.
 

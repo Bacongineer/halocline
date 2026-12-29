@@ -1,0 +1,71 @@
+Base: 7556bf5bbea5e621d5be37094930460f606e30ae
+
+Use the Python environment from requirements-test.txt.
+On the base, use this change’s serve/tests/test_restart_waiters.py only. Run the same command on the change.
+
+python -m unittest -v serve.tests.test_restart_waiters.RestartWaiters.test_new_arrival_cannot_pass_a_waiter_between_heartbeats serve.tests.test_restart_waiters.RestartWaiters.test_cancelled_head_does_not_take_control
+
+Base
+test_new_arrival_cannot_pass_a_waiter_between_heartbeats (serve.tests.test_restart_waiters.RestartWaiters.test_new_arrival_cannot_pass_a_waiter_between_heartbeats) ... FAIL
+test_cancelled_head_does_not_take_control (serve.tests.test_restart_waiters.RestartWaiters.test_cancelled_head_does_not_take_control) ... FAIL
+
+======================================================================
+FAIL: test_new_arrival_cannot_pass_a_waiter_between_heartbeats (serve.tests.test_restart_waiters.RestartWaiters.test_new_arrival_cannot_pass_a_waiter_between_heartbeats)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_restart_waiters.py", line 77, in test_new_arrival_cannot_pass_a_waiter_between_heartbeats
+    self.assertIsNone(next(new, 'ended'), 'new arrival took control ahead of the paused waiter')
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'ended' is not None : new arrival took control ahead of the paused waiter
+
+======================================================================
+FAIL: test_cancelled_head_does_not_take_control (serve.tests.test_restart_waiters.RestartWaiters.test_cancelled_head_does_not_take_control)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_restart_waiters.py", line 97, in test_cancelled_head_does_not_take_control
+    self.assertFalse(end.exception.value)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True is not false
+
+----------------------------------------------------------------------
+Ran 2 tests in 2.116s
+
+FAILED (failures=2)
+
+Change
+test_new_arrival_cannot_pass_a_waiter_between_heartbeats (serve.tests.test_restart_waiters.RestartWaiters.test_new_arrival_cannot_pass_a_waiter_between_heartbeats) ... ok
+test_cancelled_head_does_not_take_control (serve.tests.test_restart_waiters.RestartWaiters.test_cancelled_head_does_not_take_control) ... [server] s1 done  pp=42/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 2.621s
+
+OK
+
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON -DWERROR=ON -DPython3_EXECUTABLE="$PYTHON"
+ninja -C build -j5
+[785/785] Linking CXX executable tools/vision/vision_cuda_parity
+
+PYTHON="$PYTHON" tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+
+server: Ran 1188 tests in 476.372s OK (skipped=5)
+tools: Ran 102 tests in 4.048s OK (skipped=1)
+converter: Ran 178 tests in 3.324s OK (skipped=4)
+migration: Ran 9 tests in 0.021s OK
+long-context: Ran 22 tests in 1.915s OK
+depth KLD: Ran 10 tests in 0.002s OK
+CPU: 113 passed (112 ordinary passes, one required regular expression).
+No engine or CUDA changes. No GPU or quality run.

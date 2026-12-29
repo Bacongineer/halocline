@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from serve.engine.errors import EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
+from serve.engine.errors import ClientGone, EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
 from serve.engine.mock import Engine
 from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, OutputParser, effort_kwargs, images_of, mark_think_literals,
                             media_of, unmark_think_literals)
@@ -1273,6 +1273,33 @@ class Service:
                 print(line, flush=True)
         return now
 
+    def score(self, ids, prompt_len, top_k, cancel=None):
+        """Teacher-forced scoring through the engine, serialized like one turn; returns the engine's position dicts."""
+        if not hasattr(self.engine, "score"):
+            raise ValueError("scoring is not supported by this engine")
+        par = bool(getattr(self.engine, "batch", 0))
+        turn = contextlib.ExitStack()
+        try:
+            if not par:
+                got = False
+                while not got:
+                    got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
+                    if got:
+                        turn.callback(self.fifo.release)
+                    elif cancel is not None and cancel.is_set():
+                        raise ClientGone()
+            with turn:
+                with (self.fifo if par else contextlib.nullcontext()):
+                    self.ensure_loaded()
+                self.last_request_at = time.time()
+                lock = getattr(self.engine, "ctl", None)
+                with (lock if lock is not None else contextlib.nullcontext()):
+                    return [p for p in self.engine.score(ids, prompt_len, top_k,
+                                                         cancel if cancel is not None else threading.Event())
+                            if p is not None]
+        finally:
+            turn.close()
+
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, session=None,
             live=None) -> Iterator[tuple[str, object]]:
         """Yield ("event", Event) as text arrives, ("ping", None) as heartbeat, then ("done", {...}).
@@ -1693,7 +1720,9 @@ class Service:
                             self.history.append({
                                 "id": f"r_{self.requests_done:04d}", "path": path, "slot": slot,
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
-                                "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
+                                "prompt_tokens": seen,
+                                "canonical_prompt_tokens": ids.n if isinstance(ids, PromptText) else len(ids),
+                                "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
                                 "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
                                 if n and last.get("generated") and last.get("decode_ms") else None,

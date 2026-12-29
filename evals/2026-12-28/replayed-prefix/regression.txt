@@ -1,0 +1,151 @@
+Before - build/prefix_anchor_test
+ok   the model's pieces stand for the prompt's token with the same bytes
+ok   the prompt becomes the held ids, then its own tokens from the boundary
+ok   two newlines the model wrote stand for the tokenizer's one token
+ok   as many tokens but other ids is still a respelling
+ok   the held ids replace the prompt's tokens of the same bytes
+ok   other bytes: the prompt is as it is
+ok   a prompt token across the held ids' end: the prompt is as it is
+ok   a held conversation that is the prompt's start changes nothing
+ok   a held conversation is never the whole prompt
+ok   nor longer than it
+ok   held ids that spell fewer tokens than they are meet a prompt that goes on past them
+ok   the held ids must end before the prompt's last token
+ok   nothing shared before the reply: another conversation
+ok   without a tokenizer table only a prefix meets
+ok   an id without bytes (a picture's): the prompt is as it is
+ok   a prompt id without bytes: the prompt is as it is
+ok   an old split survives a long exact suffix
+ok   two different spellings across turns
+FAIL aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   an old split survives a long exact suffix
+FAIL two different spellings across turns
+FAIL aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+FAIL an old split survives a long exact suffix
+FAIL two different spellings across turns
+FAIL aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+FAIL an old split survives a long exact suffix
+FAIL two different spellings across turns
+FAIL aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   the slot with the conversation meets the prompt, the other does not
+ok   a longer prompt that leaves max_new room is taken
+ok   a longer prompt that leaves no max_new room is not
+ok   validate the slot even when the prompt does not grow
+ok   clipping can leave a single answer token
+ok   clipping cannot consume the last answer token
+ok   a shorter spelling cannot enlarge an explicit cap
+ok   an automatic allowance uses the shorter spelling's room
+
+Before - build/prompt_match_test
+FAIL: a changed reply still meets the respelled checkpoint
+PT 8 8 8 8
+RESUME 0
+FAIL: physical prompt length
+FAIL: restore the same checkpoint advertised by slot matching
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 48 8 48
+RESUME 2
+PT 8 3 8 48
+RESUME 2
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 3 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 1 8 1
+RESUME 2
+REUSED 0
+REUSED 0
+
+After - build/prefix_anchor_test
+ok   the model's pieces stand for the prompt's token with the same bytes
+ok   the prompt becomes the held ids, then its own tokens from the boundary
+ok   two newlines the model wrote stand for the tokenizer's one token
+ok   as many tokens but other ids is still a respelling
+ok   the held ids replace the prompt's tokens of the same bytes
+ok   other bytes: the prompt is as it is
+ok   a prompt token across the held ids' end: the prompt is as it is
+ok   a held conversation that is the prompt's start changes nothing
+ok   a held conversation is never the whole prompt
+ok   nor longer than it
+ok   held ids that spell fewer tokens than they are meet a prompt that goes on past them
+ok   the held ids must end before the prompt's last token
+ok   nothing shared before the reply: another conversation
+ok   without a tokenizer table only a prefix meets
+ok   an id without bytes (a picture's): the prompt is as it is
+ok   a prompt id without bytes: the prompt is as it is
+ok   an old split survives a long exact suffix
+ok   two different spellings across turns
+ok   aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   an old split survives a long exact suffix
+ok   two different spellings across turns
+ok   aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   an old split survives a long exact suffix
+ok   two different spellings across turns
+ok   aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   an old split survives a long exact suffix
+ok   two different spellings across turns
+ok   aligned runs do not look up token bytes
+ok   different bytes after a long matching run are not reusable
+ok   the slot with the conversation meets the prompt, the other does not
+ok   a longer prompt that leaves max_new room is taken
+ok   a longer prompt that leaves no max_new room is not
+ok   validate the slot even when the prompt does not grow
+ok   clipping can leave a single answer token
+ok   clipping cannot consume the last answer token
+ok   a shorter spelling cannot enlarge an explicit cap
+ok   an automatic allowance uses the shorter spelling's room
+
+After - build/prompt_match_test
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 8 9 8
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 48 8 48
+RESUME 2
+PT 8 3 8 48
+RESUME 2
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 3 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 1 8 1
+RESUME 2
+REUSED 0
+REUSED 0
