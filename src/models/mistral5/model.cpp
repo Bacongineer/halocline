@@ -1272,7 +1272,9 @@ bool Model::load_expert_profile(std::string& err) {
 
 bool Model::prefill_profile_cache(std::string& err) {
     if (!load_expert_profile(err)) return false;
-    if (profile_ranked.empty() || !expert_cache.valid()) return true;
+    // Without a profile, the resident RAM plan still leaves the planned VRAM set out of RAM: fill it by router bias, or
+    // each of these experts is read from the file at its first use.
+    if (!expert_cache.valid() || (profile_ranked.empty() && !resident_requested)) return true;
     std::vector<uint8_t> seen((size_t) std::max(planned_cache_layers, 0) * kExperts, 0);
     std::vector<int> remaining((size_t) planned_cache_layers, 0);
     for (int l = 0; l < planned_cache_layers; ++l) {
