@@ -1,0 +1,144 @@
+GPU gate with the dense Qwen pack (HALO_QWEN35_PACK). NVIDIA GeForce RTX 4090, 450 W.
+Each selection is listed below. Use one test name per line, including skipped cases.
+ctest --test-dir build -L gpu --tests-from-file SELECTION -j1 --no-tests=error --output-on-failure --output-junit result.xml
+133 selected, 131 passed, 2 skipped, 0 failed.
+The selection includes iq_parity_fixtures, a CPU setup fixture for iq_parity.
+Engine SHA-256: 7607e5dc977da5eebe76eff6a49a7f73a1ae297e9747fb215ab2a6091b735da4
+
+[dense]
+PASS qwen35_checkpoint_round_trip
+PASS qwen35_mtp_cache_test
+PASS qwen35_draft_head_test
+PASS adapter_builtin_test
+PASS qsa_prompt_attn_parity
+PASS qsa_topk_active_parity
+PASS host_registration_test
+PASS direct_upload_test
+PASS checkpoint_transfer_test
+PASS conversation_snapshot_test
+PASS native_dense_ple_key_test
+PASS expert_cache_per_layer_test
+PASS expert_cache_segmented_test
+PASS file_expert_homes_test
+PASS file_expert_repin_test
+PASS kv_arena_test
+PASS dense_ops_parity
+PASS nvfp4_planes_test
+PASS gdn_seg_split_parity
+PASS window_gemm_parity
+SKIP window_gemm_two_gpu two GPUs needed; skipped
+PASS narrow_bf16_parity
+PASS gqa_attn_parity
+PASS gqa_k8v4_parity
+PASS gqa_far_parity
+SKIP generate_prompt_test SKIP: model pack unavailable
+PASS iq_parity_fixtures
+PASS iq_parity
+PASS mmvq_multi_parity
+PASS dec_gdn_parity
+PASS dec_gdn_parity_a3b
+PASS route_tail_skip_parity
+PASS route_prior_parity
+PASS pair_snapshot_parity
+PASS dense_tc_parity
+PASS dec_commit_parity
+PASS dec_commit_finisher
+PASS dec_commit_lazy
+[common]
+PASS iq_multi_parity
+PASS gdn_chunk_parity
+PASS hc8_parity
+PASS native_grouped_parity
+PASS native_grouped_parity_glue
+PASS mixed_gu_parity
+PASS shared_expert_parity
+PASS dm_route_ada_parity
+PASS hc_fused_ada_parity
+PASS hc8_up_b16_parity
+PASS hc_read_ada_parity
+PASS hc_read_ada_parity_a3b
+PASS mid_chain_parity
+PASS mid_chain_parity_a3b
+PASS gr_parity
+PASS gdn_parity
+PASS s2_gemv_q8_parity
+PASS sampler_parity
+PASS sampler_split_parity
+PASS sampler_drawn_parity
+PASS logprobs_parity
+PASS rope_parity
+PASS quantize_act_parity
+PASS route_window_parity
+PASS router_top10_parity
+PASS native_router_topk_parity
+PASS s_gemv_parity
+PASS elementwise_parity
+PASS bf16_gemv_parity
+PASS s_gemv_q8k_parity
+PASS qsa_parity
+PASS qsa_scores_parity
+PASS qsa_indexer_16x256_parity
+PASS qsa_topk_parity
+PASS kv_q8_parity
+PASS qsa_dec_attn_parity
+PASS qsa_decode_attn_groups_parity
+PASS qsa_dec_fused_parity
+PASS qsa_seg_parity
+PASS ple_win_parity
+PASS ple_key_rows_parity
+PASS q5k_head_parity
+PASS q80_proxy_parity
+PASS q80_proxy_parity_a3b
+[mixed]
+PASS q80_vhead_parity
+PASS q80_vhead_parity_a3b
+PASS q6k_head_parity
+PASS q6k_vhead_parity
+PASS kv_stream_parity
+PASS kv_hybrid_parity
+PASS kv_q4_parity
+PASS cvec_parity
+PASS s2_expert_grouped_parity
+PASS device_memory_test
+PASS ple_reader_selftest
+PASS cuda_device_selftest
+PASS router_dot_parity
+PASS fp8_gemm_test
+PASS e4m3_producers_test
+PASS bf16_chunk_test
+PASS prefill_fused_moe_test
+PASS prefill_fused_iq_test
+PASS prefill_cpu_share_test
+PASS prefill_route_count_test
+PASS prefill_layout_nvfp4
+PASS prefill_layout_mixed
+PASS prefill_layout_kquant
+PASS prefill_layout_q2
+PASS prefill_layout_fused_iq
+PASS prefill_fused_refusal_test
+[experts]
+PASS prefill_mmq_iq1s_test
+PASS prefill_mmq_kq_test
+PASS prefill_mmq_nvfp4_test
+PASS prefill_hc_up_mix_test
+PASS fp4_dense_tma_test
+PASS silu_parity
+PASS iq1s_parity
+PASS dec_moe_parity_nvfp4
+PASS dec_moe_parity_kq
+PASS dec_moe_parity_a3b
+PASS native_expert_parity_q4_K_q5_1
+PASS native_expert_parity_q4_K_q8_0
+PASS native_expert_parity_q5_K_q8_0
+PASS native_expert_parity_q6_K_q8_0
+PASS native_expert_parity_q8_0_q8_0
+PASS native_expert_parity_q4_K_q5_0
+PASS native_expert_parity_q5_0_q8_0
+PASS native_expert_parity_q2_K_q8_0
+PASS native_expert_parity_q3_K_q8_0
+PASS native_expert_parity_q5_1_min
+PASS native_expert_parity_q5_0_offset
+PASS native_expert_parity_bf16_embd
+PASS native_expert_parity_q6k_embd
+PASS native_expert_parity_q8_embd_hot
+PASS native_expert_parity_nvfp4

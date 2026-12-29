@@ -18,6 +18,17 @@ default, then the engine's. `/props` reports what is in effect. An out-of-range 
 Also read: `max_tokens` / `max_completion_tokens` (`0` or `-1` = the rest of the context), `stop`, `logit_bias`, `reasoning_effort`,
 `enable_thinking`, `reasoning_budget_tokens` (`0` = no thinking budget). Anthropic's `thinking.budget_tokens` is the same budget.
 
+Disabling calls keeps the tool declarations in the prompt for these JSON formats:
+
+| Endpoint | `tool_choice` | Format |
+| --- | --- | --- |
+| Chat Completions | `"none"` | `response_format.type`: `json_schema` or `json_object` |
+| Responses | `"none"` | `text.format.type`: `json_schema` or `json_object` |
+| Messages | `{"type":"none"}` | `output_config.format.type`: `json_schema` |
+
+This preserves the prefix when switching to JSON output. Both `count_tokens` endpoints include these declarations.
+They leave less room for the answer. Omit `tools` to exclude them. With calls disabled, plain text prompts omit the declarations.
+
 llama.cpp clients also work: `POST /tokenize` (`content`, `parse_special`) and `/detokenize` (`tokens`) use the model's tokenizer, `/props` reports `chat_template_caps` for the model (tool calls, parallel calls, reasoning effort,
 system role, preserve reasoning), `chat_template_kwargs.preserve_reasoning` keeps earlier turns' thinking in the prompt, and
 `reasoning_budget` is read on the chat endpoint: `0` is thinking off, `-1` is no cap at the highest effort, and N > 0 is an N-token
@@ -51,6 +62,29 @@ without them.
 - Tokens the server writes itself (the close of a thinking budget) have none.
 - 2026-12-06: every close the server writes is also named in the usage (`thinking_closed`, below), so a client need not
   infer it from a missing logprobs entry.
+
+## Score a given text: `POST /v1/score`
+
+Since 0.5.4. The server reads a prompt and returns the log-probability of each token of a `continuation` you supply. It
+generates nothing, and it does not store the text in the conversation cache.
+
+```json
+{"apply_chat_template": true, "prompt": "What is the capital of France?", "enable_thinking": false,
+ "continuation": "Paris", "top_k": 5}
+```
+
+| Field | Value |
+| --- | --- |
+| `apply_chat_template` | Required. `true` renders the prompt with the model's chat template; `false` reads `prompt` as raw text. |
+| `prompt` or `messages` | Exactly one. `messages` needs `apply_chat_template: true` and holds text only. |
+| `continuation` | Required. The text to score. |
+| `top_k` | 0 to 256 likeliest tokens for each position. Default 0. |
+| `enable_thinking`, `reasoning_effort`, `preserve_thinking`, `chat_template_kwargs`, `tools` | As in Chat Completions. Only with `apply_chat_template: true`. |
+
+An unknown field gets a 400. The answer has one entry in `positions` for each continuation token, `{token_id, token,
+logprob, top_logprobs}`, and `usage` with `prompt_tokens` and `continuation_tokens`. On Flash-Next and the A3B the values
+match the quality gate's to its last printed digit
+([score-parity](../../evals/2026-12-22/score-parity/)). The 27B was not checked.
 
 ## Thinking
 

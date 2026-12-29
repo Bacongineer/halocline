@@ -12,6 +12,12 @@
   <code>status: pre-alpha</code> &nbsp; <code>target: sm_89 only</code> &nbsp; <code>models: Qwen4 family</code> &nbsp; <code>licence: MIT</code>
 </p>
 
+<p align="center">
+  <a href="https://github.com/sponsors/T-Crypt"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
+  <a href="https://ko-fi.com/tcrypt"><img src="assets/donate/kofi.svg" height="44" alt="Support on Ko-fi"></a>
+  <a href="https://discord.gg/CkAG4sW58G"><img src="assets/donate/discord.svg" height="44" alt="Join the Discord"></a>
+</p>
+
 ## What it is
 
 Halocline is an inference engine for one GPU and one model family: NVIDIA's Ada generation (compute capability 8.9)
@@ -133,8 +139,8 @@ Without `--port`, the server listens on 8080.
 ## Serve and use
 
 OpenAI and Anthropic clients use `http://127.0.0.1:8093/v1`. The same address in a browser shows the stats page. The
-server binds to loopback by default and makes an API key in `~/.config/halo/api.key` on its first start. In this
-release a client without the key still gets an answer, with a warning; the next release requires it. Read
+server binds to loopback by default and makes an API key in `~/.config/halo/api.key` on its first start. Since 0.5.4 a
+request from the network needs the key; a program on the same machine still passes without it, with a warning. Read
 [API key](docs/configuration/index.md#api-key) before you expose the server or pass `--no-api-key`.
 
 One server process serves one model file. `--parallel N` serves up to 8 requests at once; the shared context is split
@@ -172,7 +178,7 @@ are in `gates/`.
 
 ## Branches
 
-`main` is the default install and the branch this README describes. Four research branches add other weights. Install
+`main` is the default install and the branch this README describes. Seven research branches add other weights. Install
 none, one or more, alone or beside `main`. Only `main` is supported; the others are published for people to build and
 test on their own. Each branch keeps its own docs, configs and data under `branches/<name>/`, and its README lists its
 model, weights and the engine changes it needs.
@@ -184,6 +190,9 @@ model, weights and the engine changes it needs.
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's Cyber 27B, byte-identical, at 262,144 tokens. | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini, a 26B model from Thinking Machines, on its own forward. | experimental |
 | [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models, starting with HauhauCS's Qwen3.8-27B Uncensored Aggressive. | research |
+| [`halo-mistral`](https://github.com/T-Crypt/halocline/tree/halo-mistral) | Mistral 5 Nano Preview (95B, 6.7B active) on its own forward. | research |
+| [`halo-deep`](https://github.com/T-Crypt/halocline/tree/halo-deep) | The DeepSeek-V4.1-Flash adapter, opt-in with `HALO_MODELS`. Its guide is `docs/models/deepseek41.md` on that branch. | research |
+| [`halo-nvidia`](https://github.com/T-Crypt/halocline/tree/halo-nvidia) | NVIDIA Nemotron-Cascade 30B-A3B on its own forward. | research |
 
 Each branch builds from its own clone and serves on its own port. `main` uses 8092 and 8093; the research branches use
 8094 to 8099. Without `--port`, `halocline serve` listens on 8080.

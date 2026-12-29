@@ -1,0 +1,92 @@
+Before
+test_requests_have_an_id_and_the_path (serve.tests.test_metrics.Http.test_requests_have_an_id_and_the_path) ... [server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 12102 tokens, output cap 16136 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+FAIL
+test_client_count_is_canonical_while_the_engine_states_occupancy (serve.tests.test_text_service.CappedReasoningPass.test_client_count_is_canonical_while_the_engine_states_occupancy) ... [server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=4/3c 0.0s  tg=37 136851.2t/s  ttft=0.0s  end=stop
+FAIL
+
+======================================================================
+FAIL: test_requests_have_an_id_and_the_path (serve.tests.test_metrics.Http.test_requests_have_an_id_and_the_path)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_metrics.py", line 143, in test_requests_have_an_id_and_the_path
+    self.assertEqual(set(rows[0]), {"id", "path", "slot", "time", "duration_s", "finish", "prompt_tokens", "reused",
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                    "canonical_prompt_tokens", "output_tokens", "decode_tok_s", "prompt_ms", "hit_rate",
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                    "pcie_share", "ssd_share", "drafts_offered", "drafts_accepted", "ttft_s", "draft_len",
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                    "queue_s", "load_s", "timings"})
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Items in the second set but not the first:
+'canonical_prompt_tokens'
+
+======================================================================
+FAIL: test_client_count_is_canonical_while_the_engine_states_occupancy (serve.tests.test_text_service.CappedReasoningPass.test_client_count_is_canonical_while_the_engine_states_occupancy)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_text_service.py", line 218, in test_client_count_is_canonical_while_the_engine_states_occupancy
+    self.assertEqual(row.get("canonical_prompt_tokens"), self.done["prompt_tokens"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: None != 2
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.570s
+
+FAILED (failures=2)
+
+Before
+test_uncounted_text_does_not_report_the_display_estimate_as_canonical (serve.tests.test_text_service.TextService.test_uncounted_text_does_not_report_the_display_estimate_as_canonical) ... FAIL
+
+======================================================================
+FAIL: test_uncounted_text_does_not_report_the_display_estimate_as_canonical (serve.tests.test_text_service.TextService.test_uncounted_text_does_not_report_the_display_estimate_as_canonical)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_text_service.py", line 91, in test_uncounted_text_does_not_report_the_display_estimate_as_canonical
+    self.assertIn("canonical_prompt_tokens", row)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'canonical_prompt_tokens' not found in {'id': 'r_0001', 'path': '/v1/chat/completions', 'slot': 0, 'time': 1798495047.3228788, 'duration_s': 0.0, 'finish': 'error', 'prompt_tokens': 74, 'reused': None, 'output_tokens': 0, 'prompt_ms': None, 'decode_tok_s': None, 'hit_rate': None, 'pcie_share': None, 'ssd_share': None, 'drafts_offered': None, 'drafts_accepted': None, 'ttft_s': None, 'draft_len': None, 'queue_s': 0.001, 'load_s': 0.0, 'timings': None}
+
+----------------------------------------------------------------------
+Ran 1 test in 0.561s
+
+FAILED (failures=1)
+
+After
+test_requests_have_an_id_and_the_path (serve.tests.test_metrics.Http.test_requests_have_an_id_and_the_path) ... [server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 12102 tokens, output cap 16136 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+ok
+test_client_count_is_canonical_while_the_engine_states_occupancy (serve.tests.test_text_service.CappedReasoningPass.test_client_count_is_canonical_while_the_engine_states_occupancy) ... [server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=4/3c 0.0s  tg=37 125354.8t/s  ttft=0.0s  end=stop
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.580s
+
+OK
+
+After
+test_uncounted_text_does_not_report_the_display_estimate_as_canonical (serve.tests.test_text_service.TextService.test_uncounted_text_does_not_report_the_display_estimate_as_canonical) ... [server] error: engine reported failed before counting
+[server] s1 done  pp=74/0c  tg=0  end=error
+ok
+test_usage_carries_the_engines_count_and_the_text_is_what_the_template_rendered (serve.tests.test_text_service.TextService.test_usage_carries_the_engines_count_and_the_text_is_what_the_template_rendered) ... [server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=8  ttft=0.0s  end=length
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.546s
+
+OK
