@@ -18,6 +18,17 @@ default, then the engine's. `/props` reports what is in effect. An out-of-range 
 Also read: `max_tokens` / `max_completion_tokens` (`0` or `-1` = the rest of the context), `stop`, `logit_bias`, `reasoning_effort`,
 `enable_thinking`, `reasoning_budget_tokens` (`0` = no thinking budget). Anthropic's `thinking.budget_tokens` is the same budget.
 
+Disabling calls keeps the tool declarations in the prompt for these JSON formats:
+
+| Endpoint | `tool_choice` | Format |
+| --- | --- | --- |
+| Chat Completions | `"none"` | `response_format.type`: `json_schema` or `json_object` |
+| Responses | `"none"` | `text.format.type`: `json_schema` or `json_object` |
+| Messages | `{"type":"none"}` | `output_config.format.type`: `json_schema` |
+
+This preserves the prefix when switching to JSON output. Both `count_tokens` endpoints include these declarations.
+They leave less room for the answer. Omit `tools` to exclude them. With calls disabled, plain text prompts omit the declarations.
+
 llama.cpp clients also work: `POST /tokenize` (`content`, `parse_special`) and `/detokenize` (`tokens`) use the model's tokenizer, `/props` reports `chat_template_caps` for the model (tool calls, parallel calls, reasoning effort,
 system role, preserve reasoning), `chat_template_kwargs.preserve_reasoning` keeps earlier turns' thinking in the prompt, and
 `reasoning_budget` is read on the chat endpoint: `0` is thinking off, `-1` is no cap at the highest effort, and N > 0 is an N-token

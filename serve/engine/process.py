@@ -43,6 +43,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY, engine_key as grammar_key
@@ -461,9 +462,7 @@ class ProcessEngine:
         self.slot_thread: list[int | None] = [None] * self.batch
         # admission state outlives engine processes: restart() re-runs this while requests wait on it
         if "ctl" not in self.__dict__:
-            self.waiting = 0                            # requests waiting for ctl
-            self.wait_lens: list[list[int]] = []        # their prompt lengths
-            self.ctl_epoch = 0                          # times ctl was taken
+            self.control_queue: deque[tuple[object, int]] = deque()
             self.ctl = threading.Lock()                 # one admission or solo request at a time
             self.admission = AdmissionQueue()           # requests waiting for a free slot
             self.prompt_lock = threading.Lock()         # one held prompt asked at a time: its answers come in order
@@ -1069,29 +1068,31 @@ class ProcessEngine:
 
     YIELDS_MAX = 2   # times one prompt read may give way to a shorter waiting one
 
-    def _take_control(self, cancel, plen: int, after_epoch: int | None = None):
-        """Wait for the control lines, yielding None heartbeats; False when cancelled. `after_epoch`: let requests
-        already waiting go first."""
-        entry = [plen]
+    @property
+    def waiting(self) -> int:
+        return len(self.control_queue)
+
+    def _take_control(self, cancel, plen: int):
+        """Only the head contends for ctl. A heartbeat keeps its place and a yielded read rejoins at the back."""
+        entry = (object(), plen)
         with self.slot_cv:
-            self.waiting += 1
-            self.wait_lens.append(entry)
+            self.control_queue.append(entry)
         beat = time.monotonic()
         try:
             while True:
                 if not self.alive() and not getattr(self, "starting", False):
                     # engine gone and not restarting: end now rather than wait for lines nobody will answer
                     raise EngineDied("the engine stopped while this request waited; it was not sent")
+                if cancel.is_set():
+                    return False
                 with self.slot_cv:
-                    turn = after_epoch is None or self.ctl_epoch > after_epoch or self.waiting <= 1
-                if turn and self.ctl.acquire(timeout=0.5):
-                    if self.alive():
-                        break
-                    self.ctl.release()                  # died or restarting while acquiring: not this request's engine
-                    turn = False
-                if not turn:
-                    with self.slot_cv:
+                    turn = self.control_queue[0] is entry and not getattr(self, "starting", False)
+                    if not turn:
                         self.slot_cv.wait(timeout=0.5)
+                if turn and self.ctl.acquire(timeout=0.5):
+                    if self.alive() and not cancel.is_set():
+                        break
+                    self.ctl.release()
                 if cancel.is_set():
                     return False
                 if time.monotonic() - beat >= 10.0:     # heartbeat every 10 s
@@ -1099,12 +1100,8 @@ class ProcessEngine:
                     yield None
         finally:
             with self.slot_cv:
-                self.waiting = max(0, self.waiting - 1)
-                if entry in self.wait_lens:
-                    self.wait_lens.remove(entry)
-        with self.slot_cv:
-            self.ctl_epoch += 1
-            self.slot_cv.notify_all()
+                self.control_queue.remove(entry)
+                self.slot_cv.notify_all()
         return True
 
     SOLO_AGAIN_MAX = 2      # times a request alone in a slot returns to the solo path
@@ -1124,7 +1121,7 @@ class ProcessEngine:
         will run in, and the one the read waits in if it holds none yet)."""
         with self.slot_cv:
             return (sum(1 for b in self.slot_busy if not b) >= free and
-                    any(e[0] * 2 <= plen for e in self.wait_lens))
+                    any(length * 2 <= plen for _, length in self.control_queue))
 
     def generate_batched(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None):
         """--batch: run solo (GEN) while alone, move to a batch slot (BGEN) when others arrive, and return to solo
@@ -1209,7 +1206,7 @@ class ProcessEngine:
         holding, born = True, self.gen                  # born: engine generation holding the control lines
         slot, gen0, reserved = None, None, None
         last_slot = None                     # last slot sent to the engine, even after release
-        solo_slot, run0, run_size, ctl_epoch = None, 0, 0, 0
+        solo_slot, run0, run_size = None, 0, 0
         phase = "none"            # solo -> admit -> slot; "none" once the engine is done with it
         stop_sent = False
         yields, solo_again = 0, 0
@@ -1342,9 +1339,7 @@ class ProcessEngine:
                         yields += 1
                         self.ctl.release()
                         holding = False
-                        with self.slot_cv:
-                            ctl_epoch = self.ctl_epoch
-                        ok = yield from self._take_control(cancel, size(), after_epoch=ctl_epoch)
+                        ok = yield from self._take_control(cancel, size())
                         if not ok:
                             return
                         holding, born = True, self.gen
