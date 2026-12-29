@@ -131,6 +131,14 @@ The converter maps F32 and BF16 `hc_head_read.weight` factors to BF16 logits. Re
 Without `--force`, publication requires hard links and never replaces an existing file.
 `tools/convert/mistral5_gguf.py --verify` checks the new pack before publication.
 
+The converter also takes a split main GGUF and MXFP4 target experts (2026-12-29), the form of Unsloth's UD-Q8_K_XL
+files. Pass shard 1; the others are found beside it, and a missing shard or `split.*` keys that disagree stop the
+conversion. When all 28 target layers are MXFP4, `experts` holds uniform 3,342,336-byte blobs in the plane layout of a
+checkpoint pack, `meta.native_experts` is absent, and `experts.layout` (still JSON `version` 2) and
+`mistral5.moe.expert_format` say `mxfp4_e2m1_ue8m0`. A source that mixes MXFP4 and IQ target matrices is refused,
+because the loader takes MXFP4 beside IQ only for the MTP layer. The BF16 trunk is stored exactly, but the engine's
+default `--trunk bf16x` is not: use `--trunk bf16x-lossless` or `--trunk bf16` to keep every weight bit.
+
 ## Drafters
 
 ### The MTP layer
