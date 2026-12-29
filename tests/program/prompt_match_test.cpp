@@ -51,7 +51,7 @@ struct Read final : Request {
     Flow set_sampling() override { std::abort(); }
     Flow read_to(int64_t) override { std::abort(); }
     bool release_room() override { return true; }
-    bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0}; }
+    bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0} || c.ids == split; }
     int64_t short_pass(bool clip) {
         runtime_.line = std::string("GEN 3 request=48 ") + (clip ? "clip=1 " : "") + "0,0,5,6,0,0,0,0";
         check(parse() == Flow::proceed && prepare_prompt() == Flow::proceed, "short solo pass admitted");
@@ -68,6 +68,34 @@ struct Read final : Request {
         check(max_new == 1 && runtime_.admit_max_new == expected_cap, "BGEN settles the slot, not its first token");
         check(n + runtime_.admit_max_new + 8 <= runtime_.slot_context(0), "answer still fits");
         return resume;
+    }
+};
+
+struct BoundaryRead final : Request {
+    using Request::Request;
+    std::vector<int64_t> stops;
+    bool last_token = true;
+    Flow prepare_image() override { return Flow::proceed; }
+    Flow decode() override { std::abort(); }
+    Flow set_sampling() override { return Flow::proceed; }
+    Flow read_to(int64_t to) override {
+        stops.push_back(to);
+        at = to;
+        return Flow::proceed;
+    }
+    bool release_room() override { return true; }
+    bool checkpoint_mount(const ConvCheckpoint&) override { return true; }
+    bool turn_checkpoint_at_last_token() const override { return last_token; }
+    Flow boundaries() {
+        stops.clear();
+        ids = {0, 0, 9, 2, 5, 9, 3, 5};
+        n = (int64_t) ids.size();
+        resume = 0;
+        read_from = 0;
+        at = 0;
+        yielded_at = -1;
+        cancelled = false;
+        return read_prompt();
     }
 };
 
@@ -111,6 +139,29 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, 7, tables);
+        check(r.text_tokenizer.load(R"({"x":0,"a":1,"b":2,"c":3,"d":4,"ab":5,"cd":6})", "a b\nc d", "[]", err), "load bytes");
+        r.conversations.emplace(0, 0);
+        r.bs.resize(2);
+        auto& sl = r.bs[0];
+        sl.cached = true;
+        sl.ids = {0, 0, 1, 2, 1};
+        sl.checks.resize(1);
+        sl.checks.front().ids = split;
+        check(!r.slot_meets(prompt, false, 48)[0].match, "checkpoint growth must leave room for the answer");
+        check(r.slot_meets(prompt, false, 8)[0].match == 4, "a changed reply still meets the respelled checkpoint");
+        r.admit_slot = 0;
+        r.admit_max_new = 8;
+        check(Read(r).run(false, 9, 8) == 4, "restore the same checkpoint advertised by slot matching");
+    }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
     replay(2, longer, 6, "the longest prefix wins when both fit");
@@ -171,6 +222,26 @@ int main() {
         check(start[1].match == 2, "the exact start of the prompt still meets a media prompt");
         const auto full = scored(prompt, {}, true, true, 40);
         check(full[1].match == 0 && full[1].held == 8, "a held conversation is never the whole media prompt");
+    }
+    {   // A scanned turn boundary stays the checkpoint; a template without one falls back to the token before the
+        // generation prompt.
+        halo::program::CommonOptions opts;
+        opts.prompt_cache = 2;
+        opts.turn_token = 9;
+        opts.reply_role_token = -1;
+        opts.tail_role_token = -1;
+        opts.prompt_cache_root = 0;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        BoundaryRead read(r);
+        check(read.boundaries() == Flow::proceed && read.stops == std::vector<int64_t>({5, 7}),
+              "a scanned turn boundary is not overwritten by the last token");
+        r.o.turn_token = -1;
+        check(read.boundaries() == Flow::proceed && read.stops == std::vector<int64_t>({7}),
+              "a template without a turn token checkpoints before the last token");
     }
     return failures ? 1 : 0;
 }
