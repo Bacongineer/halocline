@@ -52,6 +52,12 @@ class Tensor:
         return n
 
 
+def _one_file_source(path, src):
+    """The part of model_sections.SourceModel a Plan reads, for a file of tensor bytes without a GGUF header."""
+    return types.SimpleNamespace(
+        paths=[path], abs_range=lambda name: (path, src[name].offset, src[name].expected_bytes()))
+
+
 _TYPE_IDS = {name: type_id for type_id, name in gguf_reader.GGML_TYPES.items()}
 
 
@@ -774,7 +780,7 @@ class PlanFixtureBase(unittest.TestCase):
         plan = object.__new__(M.Plan)
         plan.gguf_path = path
         plan.mtp_path = None
-        plan.gg = types.SimpleNamespace(path=path, data_start=0)
+        plan.source = _one_file_source(path, src)
         plan.mtp = None
         plan.mtp_src = {}
         plan.mtp_consumed = set()
@@ -997,8 +1003,8 @@ class TensorContractTests(PlanFixtureBase):
                 path.write_bytes(data)
                 t = Tensor("blk.0.attn_k.weight", shape, "IQ3_XXS", 18, offset=0)
                 plan = object.__new__(M.Plan)
-                plan.gg = types.SimpleNamespace(path=path, data_start=0)
                 plan.src = {t.name: t}
+                plan.source = _one_file_source(path, plan.src)
                 plan.tensors = []
                 plan.by_name = {}
                 plan.consumed = set()
@@ -1065,10 +1071,10 @@ class TensorContractTests(PlanFixtureBase):
         path = Path(tmp.name) / "experts.bin"
         path.write_bytes(data)
         plan = object.__new__(M.Plan)
-        plan.gg = types.SimpleNamespace(path=path, data_start=0)
         up = Tensor("up", [1], "BF16", 30, offset=0)
         down = Tensor("down", [1], "BF16", 30, offset=up_total)
         plan.src = {"up": up, "down": down}
+        plan.source = _one_file_source(path, plan.src)
         plan.experts = [M.ExpertLayer(
             0, 3, 5, "up", "down", "IQ3_XXS", 18, up_per, "IQ3_S", 21, down_per, 0)]
         chunks = list(plan.experts_chunks())
@@ -1310,7 +1316,6 @@ class MtpPlanTests(PlanFixtureBase):
         plan = object.__new__(M.Plan)
         plan.gguf_path = path
         plan.mtp_path = mtp_path
-        plan.gg = types.SimpleNamespace(path=path, data_start=0)
         plan.mtp = types.SimpleNamespace(path=mtp_path, metadata=_mtp_metadata(), data_start=0)
         plan.mtp_src = _mtp_tensors()
         plan.mtp_consumed = set()
@@ -1318,6 +1323,7 @@ class MtpPlanTests(PlanFixtureBase):
         plan.meta = _full_metadata()
         plan.blocks, plan.pattern = M.blocks_from_metadata(_blocks_metadata())
         plan.src = _source_tensors()
+        plan.source = _one_file_source(path, plan.src)
         plan.tensors = []
         plan.by_name = {}
         plan.experts = []
@@ -1452,6 +1458,232 @@ class MtpPlanTests(PlanFixtureBase):
         plan.mtp_src["token_embd.weight"] = _tensor("token_embd.weight", [3072, 262144], "BF16")
         with self.assertRaises(M.ConvertError):
             plan._build_mtp()
+
+
+def _gguf_value(value):
+    if isinstance(value, bool):
+        return 7, struct.pack("<?", value)
+    if isinstance(value, int):
+        return 10, struct.pack("<Q", value)
+    if isinstance(value, float):
+        return 12, struct.pack("<d", value)
+    if isinstance(value, str):
+        return 8, M5._gguf_str(value)
+    kind = _gguf_value(value[0])[0]
+    return 9, struct.pack("<IQ", kind, len(value)) + b"".join(_gguf_value(v)[1] for v in value)
+
+
+def _write_gguf(path, metadata, tensors, data):
+    """A GGUF of full-size tensors as a sparse file: `data` holds {tensor name: leading bytes}, the rest reads as zero."""
+    out = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(metadata)))
+    for key, value in metadata.items():
+        kind, raw = _gguf_value(value)
+        out += M5._gguf_str(key) + struct.pack("<I", kind) + raw
+    at, offsets = 0, {}
+    for t in tensors:
+        offsets[t.name] = at
+        shape = t.shape + [1] * (4 - len(t.shape))      # as Unsloth's files store every tensor
+        out += M5._gguf_str(t.name) + struct.pack("<I4Q", 4, *shape)
+        out += struct.pack("<IQ", t.type_id, at)
+        at += (t.expected_bytes() + 31) // 32 * 32
+    start = (len(out) + 31) // 32 * 32
+    with open(path, "wb") as f:
+        f.write(out)
+        for name, offset in offsets.items():
+            if name in data:
+                f.seek(start + offset)
+                f.write(data[name])
+        f.truncate(start + at)
+
+
+E2M1 = np.array([0, .5, 1, 1.5, 2, 3, 4, 6, -0., -.5, -1, -1.5, -2, -3, -4, -6])
+
+
+def _decode_gguf_mxfp4(raw, rows, cols):
+    """llama.cpp's block: a scale exponent, then byte j holds value j (low nibble) and value j + 16 (high nibble)."""
+    raw = np.frombuffer(raw, np.uint8)
+    r, c = np.meshgrid(np.arange(rows), np.arange(cols), indexing="ij")
+    block = (r * (cols // 32) + c // 32) * 17
+    code = raw[block + 1 + c % 16] >> np.where(c % 32 < 16, 0, 4) & 15
+    return E2M1[code] * 2.0 ** (raw[block].astype(int) - 127)
+
+
+def _decode_pack_blob(blob):
+    """The engine's blob (mistral5.py's layout table): w1 codes, w1 scales, w2 codes, w2 scales; even value low nibble."""
+    blob = np.frombuffer(blob, np.uint8)
+    out, at = [], 0
+    for rows, cols in ((4096, 768), (768, 4096)):
+        r, c = np.meshgrid(np.arange(rows), np.arange(cols), indexing="ij")
+        code = blob[at + r * (cols // 2) + c // 2] >> (c % 2) * 4 & 15
+        at += rows * cols // 2
+        out.append(E2M1[code] * 2.0 ** (blob[at + r * (cols // 32) + c // 32].astype(int) - 127))
+        at += rows * cols // 32
+    assert at == len(blob)
+    return out
+
+
+class SplitMxfp4Tests(unittest.TestCase):
+    """Full-geometry sparse GGUF files opened through Plan itself; two experts per layer are read."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.info = _small_token_info()
+        patcher = mock.patch.object(M, "tekken_info_from_metadata", return_value={**self.info, "total": 262144})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.rng = np.random.default_rng(5)
+
+    def shard(self, i, n=2):
+        return self.dir / f"model-{i:05d}-of-{n:05d}.gguf"
+
+    def random_matrix(self, t, experts=2):
+        raw = self.rng.integers(0, 256, t.expected_bytes() // 512 * experts, dtype=np.uint8)
+        if t.type_name == "MXFP4":
+            raw[::17] = self.rng.integers(110, 140, len(raw[::17]))
+        return raw.tobytes()
+
+    def write_split(self, expert_type="MXFP4", change=None):
+        """Two shards cut inside the first MoE layer: its w1 matrix ends shard 1, its w2 matrix starts shard 2."""
+        src = _source_tensors()
+        if expert_type is not None:
+            for name in src:
+                if "_exps." in name:
+                    src[name] = _tensor(name, src[name].shape, expert_type)
+        tensors = list(src.values())
+        cut = list(src).index("blk.3.ffn_down_exps.weight")
+        parts = [tensors[:cut], tensors[cut:]]
+        self.data = {name: self.random_matrix(src[name]) for name in (
+            "blk.3.ffn_up_exps.weight", "blk.3.ffn_down_exps.weight",
+            "blk.37.ffn_up_exps.weight", "blk.37.ffn_down_exps.weight")}
+        metas = [{"split.no": i, "split.count": 2, "split.tensors.count": len(tensors)} for i in range(2)]
+        if change is not None:
+            change(metas, parts)
+        _write_gguf(self.shard(1), {**_full_metadata(), **metas[0]}, parts[0], self.data)
+        _write_gguf(self.shard(2), metas[1], parts[1], self.data)
+        return src
+
+    def write_mtp(self):
+        tensors = _mtp_tensors()
+        self.mtp_data = {name: self.random_matrix(tensors[name])
+                         for name in ("blk.40.ffn_up_exps.weight", "blk.40.ffn_down_exps.weight")}
+        path = self.dir / "mtp.gguf"
+        _write_gguf(path, _mtp_metadata(), list(tensors.values()), self.mtp_data)
+        return path
+
+    @staticmethod
+    def blobs(plan, size):
+        """The blobs of the first two experts of every layer, in pack order."""
+        with mock.patch.object(M, "EXPECTED_N_EXPERT", 2):
+            data = b"".join(plan.experts_chunks())
+        assert len(data) % (2 * size) == 0
+        return [data[i:i + size] for i in range(0, len(data), size)]
+
+    def meta(self, plan):
+        offsets, gguf_bytes = OutputMetadataTests._aligned_offsets(plan)
+        with mock.patch.object(M, "_fingerprint", return_value="x"):
+            return M._new_meta(plan, offsets, gguf_bytes, "Split", {}, self.info, None)
+
+    def test_split_mxfp4_expert_values(self):
+        src = self.write_split()
+        plan = M.Plan(self.shard(1), self.write_mtp())
+        self.assertEqual({n: t.shape for n, t in plan.src.items()}, {n: t.shape for n, t in src.items()})
+        self.assertEqual(plan.by_name["norm.weight"].shape, [3072])
+        self.assertEqual(plan.by_name["mtp_linear.weight"].shape, [6144, 3072])
+        self.assertEqual({e.blob_bytes for e in plan.experts}, {3342336})
+        self.assertEqual(plan.expert_total, 29 * 512 * 3342336)
+        blobs = self.blobs(plan, 3342336)
+        self.assertEqual(len(blobs), 29 * 2)
+        for ordinal, block, data in ((0, 3, self.data), (27, 37, self.data), (28, 40, self.mtp_data)):
+            for expert in range(2):
+                w1, w2 = _decode_pack_blob(blobs[ordinal * 2 + expert])
+                for got, name, rows, cols in ((w1, "up", 4096, 768), (w2, "down", 768, 4096)):
+                    raw = data[f"blk.{block}.ffn_{name}_exps.weight"]
+                    per = rows * cols // 32 * 17
+                    want = _decode_gguf_mxfp4(raw[expert * per:(expert + 1) * per], rows, cols)
+                    self.assertTrue(np.array_equal(got, want), (ordinal, expert, name))
+                    self.assertGreater(np.count_nonzero(got), got.size // 2)
+
+    def test_split_mxfp4_metadata_is_the_uniform_pack(self):
+        self.write_split()
+        for mtp in (None, self.write_mtp()):
+            with self.subTest(mtp=mtp is not None):
+                plan = M.Plan(self.shard(1), mtp)
+                layers = 28 + (mtp is not None)
+                meta = self.meta(plan)
+                self.assertNotIn("native_experts", meta)
+                self.assertEqual(meta["experts"]["format"], "mxfp4_e2m1_ue8m0")
+                self.assertEqual(meta["experts"]["blob_bytes"], 3342336)
+                self.assertEqual(meta["experts"]["n_layers"], layers)
+                self.assertEqual(meta["experts"]["layer_blob_bytes"], [3342336] * layers)
+                self.assertEqual(meta["gguf_kv"]["mistral5.moe.expert_format"], "mxfp4_e2m1_ue8m0")
+                self.assertEqual(meta["gguf_kv"]["mistral5.moe.expert_blob_bytes"], 3342336)
+                self.assertEqual(meta["gguf_kv"]["mistral5.moe.expert_layer_count"], layers)
+                self.assertEqual([s["path"] for s in meta["sources"]][:2], [self.shard(1).name, self.shard(2).name])
+                self.assertEqual("mtp" in meta, mtp is not None)
+                layout = json.loads(M._experts_layout(plan))
+                self.assertEqual({e["format"] for e in layout["layers"]}, {"mxfp4_e2m1_ue8m0"})
+                self.assertEqual([e["offset"] for e in layout["layers"]],
+                                 [i * 512 * 3342336 for i in range(layers)])
+                self.assertEqual({tuple(e["byte_order"]) for e in layout["layers"]}, {M5.EXPERT_FIELDS})
+
+    def test_split_iq_route_keeps_source_bytes(self):
+        self.write_split(expert_type=None)
+        plan = M.Plan(self.shard(1))
+        first = plan.experts[0]
+        self.assertEqual((first.up_type, first.down_type), ("IQ3_XXS", "IQ2_XS"))
+        up, down = (self.data[f"blk.3.ffn_{n}_exps.weight"] for n in ("up", "down"))
+        with mock.patch.object(M, "EXPECTED_N_EXPERT", 2):
+            got = b"".join(plan.experts_chunks())
+        u, d = first.up_bytes, first.down_bytes
+        self.assertEqual(got[:2 * (u + d)], up[:u] + down[:d] + up[u:] + down[d:])
+        meta = self.meta(plan)
+        self.assertEqual([e["format"] for e in meta["native_experts"]], ["native_gguf_iq"] * 28)
+        self.assertEqual(meta["experts"]["format"], "native_gguf_iq")
+        self.assertNotIn("blob_bytes", meta["experts"])
+        self.assertEqual(meta["trunk"]["format"], "native_gguf_iq")
+
+    def test_incomplete_or_inconsistent_shards_rejected(self):
+        self.write_split()
+        self.shard(2).unlink()
+        with self.assertRaisesRegex(M.ConvertError, "missing model shards: .*model-00002-of-00002.gguf"):
+            M.Plan(self.shard(1))
+
+        def set_key(shard, key, value):
+            return lambda metas, parts: metas[shard].__setitem__(key, value)
+
+        def duplicate(metas, parts):
+            parts[1][-1] = parts[0][0]
+
+        for label, change, needle in (
+                ("shard count", set_key(1, "split.count", 3), "shard 2 of 2"),
+                ("shard number", set_key(1, "split.no", 0), "shard 2 of 2"),
+                ("tensor total differs", set_key(1, "split.tensors.count", 9), "shard 2 of 2"),
+                ("tensor lost", lambda metas, parts: parts[1].pop(), "split.tensors.count is"),
+                ("duplicate", duplicate, "duplicate tensor token_embd.weight")):
+            with self.subTest(label=label):
+                self.write_split(change=change)
+                with self.assertRaisesRegex(M.ConvertError, needle):
+                    M.Plan(self.shard(1))
+
+        self.write_split()
+        renamed = self.dir / "renamed.gguf"
+        self.shard(1).rename(renamed)
+        with self.assertRaisesRegex(M.ConvertError, "shard 1 of 2"):
+            M.Plan(renamed)
+
+    def test_mixed_target_expert_formats_rejected(self):
+        for name in ("blk.3.ffn_up_exps.weight", "blk.3.ffn_down_exps.weight", "blk.37.ffn_down_exps.weight"):
+            with self.subTest(iq_matrix=name):
+                def one_iq(metas, parts):
+                    for part in parts:
+                        for i, t in enumerate(part):
+                            if t.name == name:
+                                part[i] = _tensor(name, t.shape, "IQ4_XS")
+                self.write_split(change=one_iq)
+                with self.assertRaisesRegex(M.ConvertError, "55 of 56 target expert matrices are MXFP4.*" + name):
+                    M.Plan(self.shard(1))
 
 
 class TokenizerContractTests(unittest.TestCase):

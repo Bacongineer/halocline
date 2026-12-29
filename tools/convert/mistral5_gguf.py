@@ -7,6 +7,11 @@ GGUF contributes `mtp_*` dense tensors and an MXFP4 expert layer in the pack's e
 The pack therefore keeps the GGUF's size rather than expanding the trunk to BF16 or padding target
 experts to MXFP4 slots.
 
+A GGUF whose 28 target layers are all MXFP4 becomes a uniform MXFP4 pack, the expert section that
+mistral5.py writes from the checkpoint: every blob is 3,342,336 bytes in the plane layout, and
+`meta.native_experts` is absent.  The loader takes MXFP4 beside IQ only for the MTP layer, so a mix in
+the target layers is refused.  For a split GGUF pass shard 1; the other shards are found beside it.
+
     python3 tools/convert/mistral5_gguf.py --gguf MODEL.gguf --mtp-source MTP.gguf \
         --mmproj MMPROJ.gguf --out PACK.halo
 
@@ -40,6 +45,7 @@ from gguf_reader import BLOCK_GEOMETRY, GGUFFile  # noqa: E402
 from model_file import ModelWriter, Stream, TENSOR_ALIGN, check_pack  # noqa: E402
 import ggufq  # noqa: E402
 import mistral5 as M5  # noqa: E402
+import model_sections as S  # noqa: E402
 import tokenizer as tokmod  # noqa: E402
 
 
@@ -64,6 +70,8 @@ FINGERPRINT_BYTES = 64 << 20
 
 # Routed-expert encodings the native path computes with iq_mmvq.
 NATIVE_EXPERT_TYPES = {"IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_XS"}
+MXFP4_FORMAT = "mxfp4_e2m1_ue8m0"
+MXFP4_BYTE_ORDER = ["w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale"]
 # GGUF quantized matrix encodings the runtime's iq_mmvq + MMQ path reads.
 TRUNK_QUANT_TYPES = {
     "IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_NL", "IQ4_XS",
@@ -269,6 +277,16 @@ def _validate_tensor_ranges(path: Path, data_start: int, tensors: dict[str, obje
             raise ConvertError(f"{label} {t.name}: unsupported type {t.type_name}")
         if t.offset < 0 or t.offset > file_size - data_start or nbytes > file_size - data_start - t.offset:
             raise ConvertError(f"{label} tensor {t.name} extends past the end of {path}")
+
+
+def _by_name(tensors) -> dict[str, object]:
+    """name -> tensor, its shape without the trailing 1s that some writers pad every tensor to four dimensions with."""
+    out = {}
+    for t in tensors:
+        while len(t.shape) > 1 and t.shape[-1] == 1:
+            t.shape.pop()
+        out[t.name] = t
+    return out
 
 
 def _hyper_read(p: np.ndarray) -> np.ndarray:
@@ -516,6 +534,16 @@ def _mxfp4_plane_bytes(raw: bytes, rows: int, blocks: int) -> tuple[bytes, bytes
             np.ascontiguousarray(arr[:, :, 0]).tobytes())
 
 
+def _mxfp4_layer_chunks(up: tuple[Path, int], down: tuple[Path, int]):
+    """One layer's 512 plane-layout blobs from its two GGUF matrices, each a (file, absolute offset)."""
+    with open(up[0], "rb") as up_fh, open(down[0], "rb") as down_fh:
+        for e in range(EXPECTED_N_EXPERT):
+            for (path, off), fh, per, rows, blocks in ((up, up_fh, MXFP4_UP_BYTES, 4096, 24),
+                                                       (down, down_fh, MXFP4_DOWN_BYTES, 768, 128)):
+                raw = b"".join(_file_chunks(path, off + e * per, per, fh=fh))
+                yield from _mxfp4_plane_bytes(raw, rows, blocks)
+
+
 def _json_safe(v):
     if isinstance(v, float) and not math.isfinite(v):
         return repr(v)
@@ -761,15 +789,13 @@ class Plan:
         self.gguf_path = Path(gguf_path)
         self.mtp_path = Path(mtp_path) if mtp_path is not None else None
         self.mmproj_path = Path(mmproj_path) if mmproj_path is not None else None
-        if SPLIT_SHARD_RE.search(self.gguf_path.name):
-            raise ConvertError("a nemochonk GGUF is one file")
         try:
-            self.gg: GGUFFile = GGUFFile(self.gguf_path)
+            self.source = S.SourceModel(S.expand_shards(self.gguf_path))
+        except S.ConvertError as e:
+            raise ConvertError(str(e)) from None
         except (OSError, ValueError, KeyError, IndexError, OverflowError, struct.error) as e:
             raise ConvertError(f"{self.gguf_path}: {e}") from None
-        self.meta = self.gg.metadata
-        if any(key in self.meta for key in ("split.count", "split.no", "split.tensors.count")):
-            raise ConvertError("a nemochonk GGUF is one file")
+        self.meta = self.source.files[0].metadata
         self.tensors: list[OutTensor] = []
         self.by_name: dict[str, OutTensor] = {}
         self.experts: list[ExpertLayer] = []
@@ -781,10 +807,7 @@ class Plan:
         self.vision: VisionPlan | None = None
         self._validate_metadata()
         self.blocks, self.pattern = blocks_from_metadata(self.meta)
-        self.src = {t.name: t for t in self.gg.tensors}
-        if len(self.src) != len(self.gg.tensors):
-            raise ConvertError("duplicate tensor name in the source GGUF")
-        _validate_tensor_ranges(self.gguf_path, self.gg.data_start, self.src, "source")
+        self.src = _by_name(t for _, t, _ in self.source.where.values())
         if self.mtp_path is not None:
             if SPLIT_SHARD_RE.search(self.mtp_path.name):
                 raise ConvertError("a nemochonk MTP GGUF is one file")
@@ -792,7 +815,7 @@ class Plan:
                 self.mtp = GGUFFile(self.mtp_path)
             except (OSError, ValueError, KeyError, IndexError, OverflowError, struct.error) as e:
                 raise ConvertError(f"{self.mtp_path}: {e}") from None
-            self.mtp_src = {t.name: t for t in self.mtp.tensors}
+            self.mtp_src = _by_name(self.mtp.tensors)
             if len(self.mtp_src) != len(self.mtp.tensors):
                 raise ConvertError("duplicate tensor name in the MTP GGUF")
             _validate_tensor_ranges(self.mtp_path, self.mtp.data_start, self.mtp_src, "MTP")
@@ -805,8 +828,6 @@ class Plan:
 
     def _validate_metadata(self) -> None:
         md = self.meta
-        if "split.count" in md or "split.no" in md or "split.tensors.count" in md:
-            raise ConvertError("a nemochonk GGUF is one file")
         if md.get("general.architecture") != "nemochonk":
             raise ConvertError(f"general.architecture is {md.get('general.architecture')!r}, expected 'nemochonk'")
         want = {
@@ -927,8 +948,7 @@ class Plan:
 
     def _hyper(self, out_prefix: str, mix_name: str, read_name: str, write_name: str):
         mt = self._check(mix_name, [3, 3], {F32})
-        diag = np.frombuffer(_read_bytes(self.gg.path, self.gg.data_start + mt.offset, mt.expected_bytes()),
-                             dtype="<f4").reshape(3, 3)
+        diag = np.frombuffer(_read_bytes(*self.source.abs_range(mix_name)), dtype="<f4").reshape(3, 3)
         if np.max(np.abs(diag - np.diag(np.diag(diag)))) > 1e-7:
             raise ConvertError(f"{mix_name}: non-zero off-diagonal hyper-connection mixing is not supported")
         for src, suffix, op in (
@@ -1018,8 +1038,9 @@ class Plan:
                             p + "hc_ffn_write.weight")
                 self._add(fp + "shortcut_moe_reader.read_logit",
                           self._check(p + "hc_moe_read.weight", [3], {F32}), "hyper_read", shape=[3])
-                up = self._check(p + "ffn_up_exps.weight", [768, 4096, 512], NATIVE_EXPERT_TYPES)
-                dn = self._check(p + "ffn_down_exps.weight", [4096, 768, 512], NATIVE_EXPERT_TYPES)
+                expert_types = NATIVE_EXPERT_TYPES | {"MXFP4"}
+                up = self._check(p + "ffn_up_exps.weight", [768, 4096, 512], expert_types)
+                dn = self._check(p + "ffn_down_exps.weight", [4096, 768, 512], expert_types)
                 per_expert = []
                 for t, width, rows in ((up, 768, 4096), (dn, 4096, 768)):
                     geom = BLOCK_GEOMETRY[t.type_name]
@@ -1040,6 +1061,12 @@ class Plan:
 
         if moe_ord != EXPECTED_LAYERS:
             raise ConvertError(f"source has {moe_ord} MoE blocks, expected {EXPECTED_LAYERS}")
+        matrices = [(e.up_name, e.up_type) for e in self.experts] + [(e.down_name, e.down_type) for e in self.experts]
+        other = [(name, kind) for name, kind in matrices if kind != "MXFP4"]
+        if other and len(other) != len(matrices):
+            raise ConvertError(f"{len(matrices) - len(other)} of {len(matrices)} target expert matrices are MXFP4 and "
+                               f"{len(other)} are not (first: {other[0][0]}, {other[0][1]}); the engine loads target "
+                               "layers that are all MXFP4 or all IQ")
 
     def _build_mtp(self) -> None:
         assert self.mtp is not None and self.mtp_path is not None
@@ -1205,21 +1232,28 @@ class Plan:
         if self.mtp_expert is not None and "mtp_linear.weight" not in self.by_name:
             raise ConvertError("MTP conversion did not produce mtp_linear.weight")
 
+    @property
+    def uniform_mxfp4(self) -> bool:
+        """Every target layer is MXFP4 (_build refuses a mix)."""
+        return bool(self.experts) and self.experts[0].up_type == "MXFP4"
+
     def tensor_chunks(self, spec: OutTensor):
         is_mtp = spec.source_file == "mtp"
-        src_map = self.mtp_src if is_mtp else self.src
-        gg = self.mtp if is_mtp else self.gg
-        path = self.mtp_path if is_mtp else self.gg.path
-        if gg is None or path is None:
-            raise ConvertError(f"{spec.name}: missing MTP source file")
+        src_name = spec.source_names[0]
+        if is_mtp:
+            if self.mtp is None or self.mtp_path is None:
+                raise ConvertError(f"{spec.name}: missing MTP source file")
+            t = self.mtp_src[src_name]
+            path, base, size = self.mtp_path, self.mtp.data_start + t.offset, t.expected_bytes()
+        else:
+            t = self.src[src_name]
+            path, base, size = self.source.abs_range(src_name)
         if spec.op == "raw":
-            t = src_map[spec.source_names[0]]
-            yield from _file_chunks(path, gg.data_start + t.offset, t.expected_bytes())
+            yield from _file_chunks(path, base, size)
             return
         if spec.op.startswith("raw_rows_d"):
             if is_mtp:
                 raise ConvertError(f"{spec.name}: row permutation is not defined for MTP tensors")
-            t = self.src[spec.source_names[0]]
             group = int(spec.op[len("raw_rows_d"):])
             geom = BLOCK_GEOMETRY[t.type_name]
             n_in, rows = int(t.shape[0]), int(t.shape[1])
@@ -1227,14 +1261,12 @@ class Plan:
                 raise ConvertError(f"{t.name}: cannot permute {t.type_name} rows of shape {t.shape}")
             row_bytes = n_in // geom[0] * geom[1]
             order = _head_house_block_order(rows // group)
-            with open(self.gg.path, "rb") as fh:
-                base = self.gg.data_start + t.offset
+            with open(path, "rb") as fh:
                 for src_block in order:
                     off = base + src_block * group * row_bytes
-                    yield from _file_chunks(self.gg.path, off, group * row_bytes, fh=fh)
+                    yield from _file_chunks(path, off, group * row_bytes, fh=fh)
             return
-        t = src_map[spec.source_names[0]]
-        raw = _read_bytes(path, gg.data_start + t.offset, t.expected_bytes())
+        raw = _read_bytes(path, base, size)
         if spec.op == "f32_to_bf16":
             yield _bf16_bytes(np.frombuffer(raw, dtype="<f4"))
         elif spec.op == "hyper_read":
@@ -1256,35 +1288,29 @@ class Plan:
             raise ConvertError(f"unknown conversion op {spec.op!r}")
 
     def experts_chunks(self):
-        with open(self.gg.path, "rb") as fh:
-            for layer in self.experts:
-                up = self.src[layer.up_name]
-                dn = self.src[layer.down_name]
-                up_per, dn_per = layer.up_bytes, layer.down_bytes
-                for _e in range(EXPECTED_N_EXPERT):
-                    yield from _file_chunks(self.gg.path, self.gg.data_start + up.offset + _e * up_per,
-                                            up_per, fh=fh)
-                    yield from _file_chunks(self.gg.path, self.gg.data_start + dn.offset + _e * dn_per,
-                                            dn_per, fh=fh)
+        for layer in self.experts:
+            up_path, up_off, _ = self.source.abs_range(layer.up_name)
+            dn_path, dn_off, _ = self.source.abs_range(layer.down_name)
+            if layer.up_type == "MXFP4":
+                yield from _mxfp4_layer_chunks((up_path, up_off), (dn_path, dn_off))
+                continue
+            with open(up_path, "rb") as up_fh, open(dn_path, "rb") as dn_fh:
+                for e in range(EXPECTED_N_EXPERT):
+                    yield from _file_chunks(up_path, up_off + e * layer.up_bytes, layer.up_bytes, fh=up_fh)
+                    yield from _file_chunks(dn_path, dn_off + e * layer.down_bytes, layer.down_bytes, fh=dn_fh)
         mtp = getattr(self, "mtp_expert", None)
         if mtp is None:
             return
         if getattr(self, "mtp", None) is None or getattr(self, "mtp_path", None) is None:
             raise ConvertError("MTP expert bytes require the MTP GGUF")
-        up = self.mtp_src[mtp.up_name]
-        dn = self.mtp_src[mtp.down_name]
-        with open(self.mtp_path, "rb") as fh:
-            for e in range(EXPECTED_N_EXPERT):
-                for t, per, rows, blocks in ((up, mtp.up_bytes, 4096, 24),
-                                             (dn, mtp.down_bytes, 768, 128)):
-                    off = self.mtp.data_start + t.offset + e * per
-                    fh.seek(off)
-                    raw = fh.read(per)
-                    if len(raw) != per:
-                        raise ConvertError(f"MTP {t.name}: short read for expert {e}")
-                    codes, scales = _mxfp4_plane_bytes(raw, rows, blocks)
-                    yield codes
-                    yield scales
+        up_off, dn_off = (self.mtp.data_start + self.mtp_src[name].offset for name in (mtp.up_name, mtp.down_name))
+        yield from _mxfp4_layer_chunks((self.mtp_path, up_off), (self.mtp_path, dn_off))
+
+
+def _expert_format(plan: Plan) -> str:
+    if plan.uniform_mxfp4:
+        return MXFP4_FORMAT
+    return "mixed_native_iq_mxfp4" if getattr(plan, "mtp_expert", None) is not None else "native_gguf_iq"
 
 
 def _tensor_records(plan: Plan, offsets: list[int]) -> dict:
@@ -1303,13 +1329,15 @@ def _tensor_records(plan: Plan, offsets: list[int]) -> dict:
 
 def _experts_layout(plan: Plan) -> bytes:
     mtp = getattr(plan, "mtp_expert", None)
+    uniform = plan.uniform_mxfp4
     layers = [
         {
-            "ordinal": e.ordinal, "kind": "target", "format": "native_gguf_iq",
+            "ordinal": e.ordinal, "kind": "target", "format": MXFP4_FORMAT if uniform else "native_gguf_iq",
             "source_block": e.block, "pack_layer": e.pack_layer,
             "w1": {"tensor": e.up_name, "type": e.up_type, "type_id": e.up_type_id, "bytes": e.up_bytes},
             "w2": {"tensor": e.down_name, "type": e.down_type, "type_id": e.down_type_id,
                    "bytes": e.down_bytes},
+            **({"byte_order": MXFP4_BYTE_ORDER} if uniform else {}),
             "blob_bytes": e.blob_bytes, "offset": e.offset,
             "expert_offset_stride": e.blob_bytes,
         }
@@ -1317,17 +1345,17 @@ def _experts_layout(plan: Plan) -> bytes:
     ]
     if mtp is not None:
         layers.append({
-            "ordinal": mtp.ordinal, "kind": "mtp", "layer": 0, "format": "mxfp4_e2m1_ue8m0",
+            "ordinal": mtp.ordinal, "kind": "mtp", "layer": 0, "format": MXFP4_FORMAT,
             "source_block": MTP_LAYER,
             "w1": {"tensor": mtp.up_name, "type": "MXFP4", "type_id": 39, "bytes": mtp.up_bytes},
             "w2": {"tensor": mtp.down_name, "type": "MXFP4", "type_id": 39, "bytes": mtp.down_bytes},
-            "byte_order": ["w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scale"],
+            "byte_order": MXFP4_BYTE_ORDER,
             "blob_bytes": mtp.blob_bytes, "offset": mtp.offset,
             "expert_offset_stride": mtp.blob_bytes,
         })
     layout = {
         "version": 2,
-        "format": "mixed_native_iq_mxfp4" if mtp is not None else "native_gguf_iq",
+        "format": _expert_format(plan),
         "n_layers": len(plan.experts) + (1 if mtp is not None else 0),
         "n_expert": EXPECTED_N_EXPERT,
         "total_bytes": plan.expert_total,
@@ -1346,8 +1374,10 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
     kv = build_gguf_kv(md, plan.blocks, plan.pattern, token_info, chat_template)
     kv["general.name"] = name
     mtp = getattr(plan, "mtp_expert", None)
+    kv["mistral5.moe.expert_format"] = _expert_format(plan)
+    if plan.uniform_mxfp4:
+        kv["mistral5.moe.expert_blob_bytes"] = MXFP4_BLOB_BYTES
     if mtp is not None:
-        kv["mistral5.moe.expert_format"] = "mixed_native_iq_mxfp4"
         kv["mistral5.moe.expert_layer_count"] = len(plan.experts) + 1
         kv["mistral5.mtp.n_layers"] = 1
         kv["mistral5.mtp.is_moe"] = True
@@ -1365,8 +1395,8 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
         tok_meta[sec] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     lic = md.get("general.license", "other")
     lic_name = md.get("general.license.name", lic)
-    sources = [{"path": plan.gguf_path.name, "size": plan.gguf_path.stat().st_size,
-                "fingerprint_sha256_first_last_64mib_and_size": _fingerprint(plan.gguf_path)}]
+    sources = [{"path": p.name, "size": p.stat().st_size,
+                "fingerprint_sha256_first_last_64mib_and_size": _fingerprint(p)} for p in plan.source.paths]
     if mtp is not None and getattr(plan, "mtp_path", None) is not None:
         sources.append({"path": plan.mtp_path.name, "role": "mtp",
                         "size": plan.mtp_path.stat().st_size,
@@ -1387,7 +1417,7 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
         "experts_layout_version": 2,
         "experts": {
             "section": "experts", "layout_section": "experts.layout", "layout_version": 2,
-            "format": "mixed_native_iq_mxfp4" if mtp is not None else "native_gguf_iq",
+            "format": _expert_format(plan),
             "n_layers": len(plan.experts) + (1 if mtp is not None else 0),
             "target_layers": [e.pack_layer for e in plan.experts],
             "mtp_layers": [0] if mtp is not None else [],
@@ -1428,9 +1458,16 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
                 "w2_type": e.down_type, "w2_type_id": e.down_type_id, "w2_bytes": e.down_bytes,
             }
             for e in plan.experts
-        ] + ([{"ordinal": mtp.ordinal, "format": "mxfp4_e2m1_ue8m0",
+        ] + ([{"ordinal": mtp.ordinal, "format": MXFP4_FORMAT,
                "blob_bytes": mtp.blob_bytes}] if mtp is not None else []),
     }
+    if plan.uniform_mxfp4:
+        # The loader reads a pack without native_experts as one 3,342,336-byte blob size for every layer, the MTP
+        # layer included, and refuses an MXFP4 target entry in the list.
+        del meta["native_experts"]
+        meta["experts"]["blob_bytes"] = MXFP4_BLOB_BYTES
+        if not any(t.type_name in TRUNK_QUANT_TYPES for t in plan.tensors if t.source_file == "main"):
+            meta["trunk"] = {"format": "bf16"}
     if mtp is not None:
         meta["mtp"] = {
             "n_layers": 1, "is_moe": True, "shortcut_moe": True,
@@ -1456,7 +1493,9 @@ def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
         chat_template = str(chat_template)
     tok_sections = tokenizer_sections(plan.token_info, chat_template)
     gguf_len = sum(((-spec.nbytes) % TENSOR_ALIGN) + spec.nbytes for spec in plan.tensors)
-    print(f"source: {gguf} ({gguf.stat().st_size:,} bytes, {len(plan.src)} tensors)")
+    paths = plan.source.paths
+    print(f"source: {gguf} ({sum(p.stat().st_size for p in paths):,} bytes, {len(plan.src)} tensors"
+          + (f", {len(paths)} shards)" if len(paths) > 1 else ")"))
     if plan.mtp_path is not None:
         print(f"source MTP: {plan.mtp_path} ({plan.mtp_path.stat().st_size:,} bytes, {len(plan.mtp_src)} tensors)")
     if vision is not None:
@@ -1518,7 +1557,7 @@ def build(a, Job, fingerprint, die, export_tokenizer) -> None:
     """Entry point for `tools/convert/convert.py --gguf MODEL.gguf`."""
     del Job, fingerprint, export_tokenizer
     if len(a.gguf) != 1:
-        die("a nemochonk GGUF is one file")
+        die("give shard 1 of a split nemochonk GGUF as one --gguf; the other shards are found beside it")
     mtp = getattr(a, "mtp_source", None)
     if mtp and not Path(mtp).is_file():
         die(f"missing MTP GGUF: {mtp}")
@@ -1535,7 +1574,7 @@ def build(a, Job, fingerprint, die, export_tokenizer) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--gguf", required=True, help="NemoChonk GGUF file")
+    ap.add_argument("--gguf", required=True, help="NemoChonk GGUF file, or shard 1 of a split one")
     ap.add_argument("--mtp-source", help="companion NemoChonk MTP GGUF file")
     ap.add_argument("--mmproj", help="NemoChonk Pixtral BF16 mmproj GGUF file")
     ap.add_argument("--out", help="output .halo pack")

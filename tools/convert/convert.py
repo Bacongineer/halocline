@@ -14,12 +14,12 @@
          python3 tools/convert/gguf_qwen35.py verify MODEL.halo QWEN35.gguf)
     python3 tools/convert/convert.py --gguf NEMOCHONK.gguf [--mtp-source MTP.gguf] [--mmproj MMPROJ.gguf] --out MODEL.halo \\
         [--name NAME] [--force] [--dry-run]
-        (one NemoChonk GGUF, compact: quantized trunk and native IQ experts, plus optional companion MTP and mmproj
-         GGUFs; tools/convert/mistral5_gguf.py; no --sections-from, --no-vision or drafter)
+        (a NemoChonk GGUF or shard 1 of a split one, compact: trunk as stored and native IQ or all-MXFP4 experts, plus
+         optional companion MTP and mmproj GGUFs; tools/convert/mistral5_gguf.py; no --sections-from, --no-vision or drafter)
 
 Inputs
-  --gguf FILE        the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard,
-                     or one NemoChonk file
+  --gguf FILE        the model's GGUF: shard 1 of a split model (the others are found beside it), or --gguf
+                     per shard (not NemoChonk)
   --sections-from BASE.halo  with --gguf: the drafter, DSpark and vision sections are copied from BASE byte for byte
                      (BASE's vocabulary must be the GGUF's); replaces --mmproj, --mtp-*, --draft-vocab and --dspark. A
                      tensor with a section of its own (the Engram table) whose shard stops after its header is copied
@@ -782,8 +782,8 @@ def main():
                     help="with --checkpoint or --gguf: the drafter and vision projector come from this .halo; everything "
                          "else from the checkpoint or the GGUF")
     ap.add_argument("--gguf", action="append", metavar="FILE",
-                    help="the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard, "
-                         "or one NemoChonk file")
+                    help="the model's GGUF: shard 1 of a split model (the others are found beside it), or "
+                         "--gguf per shard (not NemoChonk)")
     ap.add_argument("--mmproj", help="vision projector GGUF (qwen: required unless --no-vision; NemoChonk: optional BF16 Pixtral)")
     ap.add_argument("--dspark", metavar="FILE", help="deepseek41: the DSpark drafter GGUF, stored whole as dspark/gguf")
     ap.add_argument("--into", metavar="PACK.halo", help="with --dspark: add it to this pack, whose other sections stay as they are")
@@ -871,7 +871,7 @@ def main():
         import gguf_qwen35
         gguf_qwen35.build(a, Job, fingerprint, die, export_tokenizer)
         return
-    if source_arch == "nemochonk":   # compact Mistral5 pack from one GGUF plus optional MTP and mmproj GGUFs
+    if source_arch == "nemochonk":   # compact Mistral5 pack from a GGUF plus optional MTP and mmproj GGUFs
         bad = [opt for opt, given in (
             ("--sections-from", a.sections_from),
             ("--mtp-dense", a.mtp_dense),
