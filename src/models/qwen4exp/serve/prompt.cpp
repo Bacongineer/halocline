@@ -217,7 +217,9 @@ bool QfnRequest::park_read(int64_t q, int ys, std::string& ye, int64_t chunk) {
         t.ple_token = (*rview).ple_token;
     }
     BSlot& sl = runtime_.bs[(size_t) ys];
+    const bool pending_stop = sl.stop;
     sl = BSlot{};
+    sl.stop = pending_stop;
     sl.ids = std::move(pre);
     sl.cached = true;
     sl.partial = true;

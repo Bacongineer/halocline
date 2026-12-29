@@ -1096,14 +1096,7 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
         slot_policy(b).observe_no_draft(1, ms);
     }
     if (fin != nullptr) {
-        std::printf("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced, fin,
-                    std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count(),
-                    (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
-        sl.active = false;
-        sl.stop = false;
-        sl.cached = o.prompt_cache > 0;
-        sl.idle_busy = busy_now();
-        sl.guard.reset();
+        finish_slot(b, fin);
     }
     std::fflush(stdout);
     return true;

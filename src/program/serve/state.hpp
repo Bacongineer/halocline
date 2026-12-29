@@ -332,8 +332,14 @@ public:
     bool halted();
     bool batch_on();
     bool try_next_line(std::string& out);
-    /// Takes a pending BYIELD slot and any BSTOP still in the input queue; other lines stay queued.
+    /// Takes a pending BYIELD slot and the BSTOPs in the input queue; other lines stay queued, and so does a BSTOP
+    /// behind the BGEN it is for.
     void take_batch_controls(int& yield_slot);
+    /// BSTOP `b`: ends the request that slot runs, holds the read of, or is being admitted to; an idle slot has none.
+    void stop_slot(int b);
+    /// Slot `b`'s request ended on `finish`: its BDONE line, and the slot idle with the conversation it holds. A stop
+    /// ends with the request it was sent for.
+    void finish_slot(int b, const char* finish);
 };
 
 }  // namespace halo::program::serve

@@ -67,8 +67,8 @@ struct Cpu final : Runtime {
     void probe_command(const std::string&, std::string&) override { std::abort(); }
     bool vram_command(const std::string&, std::string&, bool, std::string*) override { std::abort(); }
     void sleep_command(bool, std::string&) override { std::abort(); }
-    void between_requests(const std::string&) override { std::abort(); }
-    Flow run_request() override { std::abort(); }
+    void between_requests(const std::string&) override {}
+    Flow run_request() override;
     bool capture_admit(uint64_t, uint64_t) override { std::abort(); }
     bool copy_to_slot(int b, const Ids&, std::string&) override { return b == 0; }
     void enc_command(const std::string&) override { std::abort(); }
@@ -134,6 +134,64 @@ struct Read final : Request {
     }
 };
 
+Flow Cpu::run_request() {
+    Read(*this).admit(admit_slot, (int) admit_max_new);
+    return Flow::next;
+}
+
+// A BSTOP ends the request it was sent for, whenever it comes, and never the slot's next one.
+void slot_stops() {
+    halo::program::CommonOptions opts;
+    opts.batch = 2;
+    opts.prompt_cache = 2;
+    opts.max_context = 64;
+    halo::core::ModelFile file;
+    std::string err;
+    const int64_t vocab = 7;
+    std::optional<halo::program::grammar::PackVocab> tables;
+    Cpu r(opts, file, err, vocab, tables);
+    r.bs.resize(2);
+    auto& slot = r.bs[1];
+    const std::string begin = "BGEN 1 8 0,0,5,6,0,0,0,0";
+    const auto send = [&](const std::string& line) {
+        r.in_lines.push_back(line);
+        check(r.dispatch() == Flow::next, "the line is taken");
+    };
+    send(begin);
+    check(slot.active && !slot.stop, "a request starts without a stop");
+    send("BSTOP 1");
+    check(slot.active && slot.stop, "a stop reaches the running request");
+    r.finish_slot(1, "cancel");
+    check(!slot.active && slot.cached && !slot.stop, "a stop ends with its request");
+    send(begin);
+    check(slot.active && !slot.stop, "a cancelled request does not cancel the slot's next one");
+
+    r.finish_slot(1, "stop");
+    send("BSTOP 1");
+    check(!slot.stop, "a stop after BDONE finds no request");
+    r.in_lines.push_back("BSTOP 1");
+    int yield = -1;
+    r.take_batch_controls(yield);
+    check(!slot.stop && r.in_lines.empty(), "a stop after BDONE is dropped beside another read too");
+    slot.stop = true;
+    send(begin);
+    check(slot.active && !slot.stop, "admission starts without an earlier stop");
+    r.finish_slot(1, "stop");
+
+    r.in_lines.push_back(begin);
+    r.in_lines.push_back("BSTOP 1");
+    r.take_batch_controls(yield);
+    check(r.in_lines.size() == 2, "a stop stays behind the admission it is for");
+    check(r.dispatch() == Flow::next, "admit with the stop waiting");
+    check(slot.active && slot.stop && r.in_lines.empty(), "a stop during its own admission ends that request");
+    r.finish_slot(1, "cancel");
+
+    slot.partial = true;   // the slot holds a read that gave way
+    send("BSTOP 1");
+    send(begin);
+    check(slot.active && slot.stop, "a stop between a parked read and its return ends that request");
+}
+
 void replay(int spare, const Ids& other, int64_t expected, const char* label, bool clip = false, int64_t ctx = 64,
             bool solo = false) {
     halo::program::CommonOptions opts;
@@ -174,6 +232,7 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    slot_stops();
     {
         halo::program::CommonOptions opts;
         opts.batch = 2;

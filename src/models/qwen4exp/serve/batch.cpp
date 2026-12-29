@@ -52,15 +52,8 @@ bool QfnRuntime::batch_step() {
             if (!ov_active && ba_job) { ba_thr.join(); ba_job = false; }   // its copies land before the drain
             if (kv_fit(u, at + kKvGrowCells, ke, !ov_active, at + 2 * MR + 64)) continue;
             if (!ke.empty() && kv_short) {   // the expert cache's floor: this slot's reply ends here
-                BSlot& sl = bs[(size_t) b];
                 halo::log::warn("halo batch", "slot %d stopped at %lld cells: %s", b, (long long) at, ke.c_str());
-                std::printf("BDONE %d %lld length %.1f %lld %lld\n", b, (long long) sl.produced,
-                            std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count(),
-                            (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
-                sl.active = false;
-                sl.cached = o.prompt_cache > 0;   // its sessions hold sl.ids
-                sl.idle_busy = busy_now();
-                sl.guard.reset();
+                finish_slot(b, "length");
                 kv_wait[(size_t) b] = 1;
                 continue;
             }
@@ -342,13 +335,7 @@ bool QfnRuntime::batch_step() {
             std::printf("\n");
         }
         if (fin_of[sg] != nullptr) {
-            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
-            std::printf("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced, fin_of[sg], ms,
-                        (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
-            sl.active = false;
-            sl.cached = o.prompt_cache > 0;   // its sessions hold sl.ids for the next turn
-            sl.idle_busy = busy_now();
-            sl.guard.reset();
+            finish_slot(b, fin_of[sg]);
         } else {
             sl.x = outb[r0s[sg] + k - 1];
             sl.p += k;
