@@ -48,7 +48,6 @@ constexpr uint64_t kBlock = 1ull << 20;    // one hash per block
 constexpr uint64_t kStage = 8ull << 20;    // one write
 constexpr uint64_t kPiece = 4ull << 20;    // one read
 constexpr int kReaders = 8;                // reads in flight
-constexpr uint64_t kSpaceFloor = 4ull << 30;   // a write leaves this much of the volume free
 constexpr int64_t kBlockCells = 4096;      // K/V cells per block file
 constexpr int64_t kOrphanAge = 60;         // seconds: a younger unreferenced file may be another process's write
 constexpr uint32_t kLive = 0xFFFFFFFFu;
@@ -1214,12 +1213,12 @@ void ConversationStore::writer() {
         std::string why;
         uint64_t wrote = 0, whole = 0;
         const uint64_t free_bytes = halo::platform::disk_free_bytes(dir_);
-        const bool room = free_bytes >= job->bytes + kSpaceFloor;
+        const bool room = free_bytes >= job->bytes + space_floor_;
         const bool ok = room && write_job(*job, wrote, whole, why);
         if (!room)
             halo::log::warn("halo serve", "conversation cache: %s has %.1f GiB free, not written (%.1f GiB "
                               "image, %.0f GiB kept free)", dir_.c_str(), (double) free_bytes / 1073741824.0,
-                              (double) job->bytes / 1073741824.0, (double) kSpaceFloor / 1073741824.0);
+                              (double) job->bytes / 1073741824.0, (double) space_floor_ / 1073741824.0);
         else if (!ok)
             halo::log::warn("halo serve", "conversation cache: %s", why.c_str());
         std::lock_guard<std::mutex> lk(mu_);

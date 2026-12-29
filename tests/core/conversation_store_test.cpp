@@ -3,7 +3,8 @@
 // restart; inside a K/V block, on a block's edge and in the tail), refused when a payload byte of a shared block changed
 // or the identity differs, written again a turn on with only its new state, stored as of its last checkpoint when its
 // live end is a reply past it, the directory kept to its budget, and only a chat's root and last three turn-end states
-// written (a cut at a state not written goes back to the nearest one before it, refcounts of a shared root kept).
+// written (a cut at a state not written goes back to the nearest one before it, refcounts of a shared root kept). The
+// stores here keep no space free, so the test runs on a small volume.
 #include "halo/core/conversation_store.hpp"
 #include "halo/models/qwen4exp/kernels/qsa.hpp"
 #include "halo/platform/file.hpp"
@@ -203,6 +204,7 @@ void compressed_rows(const std::string& dir) {
     std::string err;
     {
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(1);
         CHECK(st.open(dir, 77, 1ull << 30, err));
         SavedConversation copy = src;
@@ -211,6 +213,7 @@ void compressed_rows(const std::string& dir) {
         CHECK(st.stats().written == 1);
     }
     ConversationStore st;   // a restart: only the files
+    st.set_space_floor(0);
     st.set_row_cells(1);
     CHECK(st.open(dir, 77, 1ull << 30, err));
     std::vector<int32_t> p(ids.begin(), ids.begin() + 4200);
@@ -242,6 +245,7 @@ int main() {
     const uint64_t id = 42;
     {
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         CHECK(st.open(dir, id, 1ull << 30, err));
@@ -276,6 +280,7 @@ int main() {
     {
         // a fresh store on the same directory: the index comes from the file (as after a restart)
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         CHECK(st.open(dir, id, 1ull << 30, err));
@@ -289,6 +294,7 @@ int main() {
         check_cut(got, src, 10000, src.live);
         // another identity sees nothing
         ConversationStore other;
+        other.set_space_floor(0);
         other.set_row_cells(4);
         CHECK(other.open(dir, id + 1, 1ull << 30, err));
         CHECK(other.best(p.data(), p.size(), {}, true).tokens == 0);
@@ -297,6 +303,7 @@ int main() {
         // the same conversation a turn on, with the bytes it had: only its new state and its tail are written; its live
         // end a reply past the turn's checkpoint, it is stored as of that checkpoint
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         CHECK(st.open(dir, id, 1ull << 30, err));
@@ -356,6 +363,7 @@ int main() {
     {
         // a fresh store again: the conversation stored as of its checkpoint reads back from the checkpoint's state file
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         CHECK(st.open(dir, id, 1ull << 30, err));
@@ -387,6 +395,7 @@ int main() {
             std::fclose(f);
         }
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         CHECK(st.open(dir, id, 1ull << 30, err));
@@ -404,6 +413,7 @@ int main() {
     {
         // the budget: a second conversation pushes the least recently used one out
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         std::string err;
         SavedConversation a = src;
@@ -433,6 +443,19 @@ int main() {
         CHECK(st.best(p.data(), p.size(), {}, true).tokens == 10000);   // as of its checkpoint, 300 tokens back
     }
     {
+        // a write leaves the floor of the volume free: with less room nothing is stored, and nothing stays queued
+        const std::string d1 = dir + "-full";
+        ConversationStore st;
+        st.set_row_cells(4);
+        st.set_space_floor(1ull << 62);
+        std::string err;
+        CHECK(st.open(d1, id, 1ull << 30, err));
+        CHECK(st.put(SavedConversation(src), 1ull << 30));
+        st.flush();
+        CHECK(st.stats().written == 0 && st.stats().files == 0 && st.queued_bytes() == 0 && dir_bytes(d1) == 0);
+        remove_dir(d1);
+    }
+    {
         // only the root and the last three turn ends are written; strides and older turn ends are not
         const std::string d2 = dir + "-keep";
         std::vector<int32_t> a(12000);
@@ -443,6 +466,7 @@ int main() {
         std::string err;
         {
             ConversationStore st;
+            st.set_space_floor(0);
             st.set_row_cells(4);
             CHECK(st.open(d2, id, 1ull << 30, err));
             SavedConversation copy = sa;
@@ -479,6 +503,7 @@ int main() {
         }
         {
             ConversationStore st;
+            st.set_space_floor(0);
             st.set_row_cells(4);   // after a restart the kinds come from the file
             CHECK(st.open(d2, id, 1ull << 30, err));
             std::vector<int32_t> p(a.begin(), a.begin() + 8200);
@@ -500,12 +525,14 @@ int main() {
         {
             SavedConversation first = sa;
             ConversationStore probe;
+            probe.set_space_floor(0);
             CHECK(probe.open(d3, id, 1ull << 30, err));
             CHECK(probe.put(std::move(first), 1ull << 30));
             probe.flush();
         }
         const uint64_t one = dir_bytes(d3);
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         CHECK(st.open(d3, id, one + one / 4, err));
         CHECK(st.stats().files == 1 && state_files(d3) == 4);
@@ -536,6 +563,7 @@ int main() {
         CHECK(plan.live_cut == 8000);
         std::string err;
         ConversationStore st;
+        st.set_space_floor(0);
         st.set_row_cells(4);
         CHECK(st.open(d, id, 1ull << 30, err));
         SavedConversation refused = full;
