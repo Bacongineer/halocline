@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from serve import frontend
-from serve.engine.errors import EngineError
 from serve.frontend import Event, ToolCall
 from serve.models import Dialect
 
@@ -701,24 +700,24 @@ class Mistral5Parser:
     def argument_chars(self):
         return self._arg_len
 
-    def check_tool_token(self, token, piece, was_call, events):
+    def tool_limit_hit(self, token, piece, was_call, events) -> bool:
         """Count generated tokens, never parser chunks, forced openings or reasoning."""
         if was_call or self.state == "call":
             self._tool_tokens += 1
             if self._tool_tokens > 32768:
-                raise EngineError("tool token limit exceeded")
+                return True
         if self._phase == "args":
             block = self._arg_tokens
             block.append(int(token))
             if len(block) == 1024:
                 for period in range(1, 65):
                     if block[period] == block[0] and block[period:] == block[:-period]:
-                        raise EngineError("repeated tool argument tokens")
+                        return True
                 del block[:512]
         if self._calls and self.state == "content" and not events and piece.isspace():
             self._separator += 1
             if self._separator >= 256:
-                raise EngineError("tool separator limit exceeded")
+                return True
         else:
             self._separator = 0
         for event in events:
@@ -726,12 +725,13 @@ class Mistral5Parser:
                 continue
             self._calls += 1
             if self._calls > 128:
-                raise EngineError("tool call limit exceeded")
+                return True
             call = event.call.name, event.call.arguments
             self._repeats = self._repeats + 1 if call == self._last_call else 1
             self._last_call = call
             if self._repeats >= 8:
-                raise EngineError("repeated tool call")
+                return True
+        return False
 
     # ---- helpers
     @staticmethod
