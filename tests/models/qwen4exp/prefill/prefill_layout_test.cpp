@@ -185,12 +185,16 @@ int main(int argc, char** argv) {
         if (!weight_case(true, 8192, 16640)) { std::puts("FAIL dense larger"); return 1; }
         return 0;
     }
+    const std::string mode = argc > 1 ? argv[1] : "nvfp4";
+    if (argc > 2 || (mode != "nvfp4" && mode != "mixed" && mode != "kquant" && mode != "q2" && mode != "fused_iq")) {
+        std::puts("expected one layout: nvfp4, mixed, kquant, q2 or fused_iq");
+        return 2;
+    }
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) {
         std::printf("no CUDA device: skipped\n");
         return 77;
     }
-    const std::string mode = argc > 1 ? argv[1] : "nvfp4";
     halo::core::ModelGeometry g;
     std::string err;
     if (!load_layout(mode, g.n_layers, err)) {
