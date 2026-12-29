@@ -68,6 +68,7 @@ class ConsoleCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
+        cls.httpd.server_close()
         cls.con.sup.shutdown()
         cls.con.col.stopping.set()
         cls.tmp.cleanup()
@@ -83,7 +84,8 @@ class ConsoleCase(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=120) as r:
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b"{}")
+            with e:
+                return e.code, json.loads(e.read() or b"{}")
 
     def state_of(self, name):
         return next(m["state"] for m in self.get("/api/state")["models"] if m["name"] == name)
@@ -120,6 +122,7 @@ class ConsoleCase(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError, msg=bad) as cm:
                 urllib.request.urlopen(self.base + bad, timeout=5)
             self.assertEqual(cm.exception.code, 404)
+            cm.exception.close()
 
     def test_3_control_refuses_other_sites(self):
         code, _ = self.post("/api/models/ModelA/load", headers={"Origin": "http://evil.example"})
@@ -335,6 +338,7 @@ class FakeBerth:
         for name in list(self.procs):
             self.stop(name)
         self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 # an engine that only knows its own slots: the mock engine takes no --parallel (an engine flag needs a model file)
@@ -384,6 +388,7 @@ class ParallelCase(unittest.TestCase):
         httpd = serve(self.con, "127.0.0.1", port)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{port}"
+        self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         self.addCleanup(self.con.col.stopping.set)
         self.addCleanup(self.con.sup.shutdown)
@@ -529,6 +534,7 @@ class KeyedEngineCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
+        cls.httpd.server_close()
         cls.con.sup.shutdown()
         cls.con.col.stopping.set()
         cls.tmp.cleanup()
@@ -718,6 +724,7 @@ class FailedStartCase(unittest.TestCase):
             while sup.state["A"] != "failed" and time.time() < end:
                 time.sleep(0.1)
             self.assertEqual(sup.errors.get("A"), "exited with code 78: needs 24310 MiB")
+            self.assertTrue(sup.runs["A"].proc.stdout.closed)
 
 
 class PageCase(unittest.TestCase):
@@ -813,7 +820,8 @@ class GatewayModeCase(unittest.TestCase):
                 else:                                 # a chat request: answered as the gateway would, by the engine
                     req = urllib.request.Request(f"http://127.0.0.1:{case.pe}{self.path}", data=json.dumps(body).encode(),
                                                  headers={"Content-Type": "application/json"})
-                    out = urllib.request.urlopen(req, timeout=60).read()
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        out = r.read()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
@@ -837,11 +845,13 @@ class GatewayModeCase(unittest.TestCase):
         for p in cls.procs.values():
             p.terminate(); p.wait(10)
         cls.httpd.shutdown(); cls.gw.shutdown()
+        cls.httpd.server_close(); cls.gw.server_close()
         cls.con.sup.stopping.set(); cls.con.col.stopping.set()
         cls.tmp.cleanup()
 
     def state(self):
-        return json.load(urllib.request.urlopen(self.base + "/api/state", timeout=10))["models"][0]
+        with urllib.request.urlopen(self.base + "/api/state", timeout=10) as r:
+            return json.load(r)["models"][0]
 
     def wait(self, want, timeout=60):
         end = time.time() + timeout
@@ -852,7 +862,8 @@ class GatewayModeCase(unittest.TestCase):
     def test_load_alias_request_and_stop(self):
         req = urllib.request.Request(self.base + "/api/models/Sparse/load", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
-        self.assertEqual(urllib.request.urlopen(req, timeout=10).status, 202)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(r.status, 202)
         self.wait("ready")
         self.assertEqual(self.calls[0], ("/v1/berth/switch", {"engine": "halocline", "model": "Sparse"}, "Bearer sekrit"))
         # an alias reaches the engine renamed (it answers only to its own name); berth saw only the switch
@@ -870,11 +881,13 @@ class GatewayModeCase(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=60) as r:
             self.assertEqual(r.status, 200)
         self.assertEqual([c[0] for c in self.calls], ["/v1/berth/switch"])
-        ids = {m["id"] for m in json.load(urllib.request.urlopen(self.base + "/v1/models", timeout=10))["data"]}
+        with urllib.request.urlopen(self.base + "/v1/models", timeout=10) as r:
+            ids = {m["id"] for m in json.load(r)["data"]}
         self.assertEqual(ids, {"Sparse", "router-halocline"})
         req = urllib.request.Request(self.base + "/api/models/Sparse/unload", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10)
+        with urllib.request.urlopen(req, timeout=10):
+            pass
         self.wait("unloaded")
         self.assertEqual(self.calls[-1][:2], ("/v1/berth/stop", {"engine": "halocline"}))
 
@@ -884,7 +897,8 @@ class GatewayModeCase(unittest.TestCase):
                                      data=json.dumps({"model": "Sparse", "max_tokens": 4,
                                                       "messages": [{"role": "user", "content": "hi"}]}).encode(),
                                      headers={"Content-Type": "application/json"})
-        self.assertEqual(urllib.request.urlopen(req, timeout=90).status, 200)
+        with urllib.request.urlopen(req, timeout=90) as r:
+            self.assertEqual(r.status, 200)
         self.assertEqual(self.calls[n][0], "/v1/berth/switch")
 
 
@@ -962,7 +976,9 @@ class EngineKeyCase(unittest.TestCase):
 
     def setUp(self):
         import tempfile
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
         self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir)})
         self.env.start()
         os.environ.pop("HALOCLINE_API_KEY", None)
