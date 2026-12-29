@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -24,9 +23,6 @@ struct HeldMeet {
     int64_t prompt_size(int64_t n) const { return n + held - resume; }
 };
 
-/// The held ids past the common prefix that may be respelled: a reply's worth.
-constexpr int64_t kRespellMax = 1 << 17;
-
 /// `bytes(id)` is the raw bytes a token stands for (empty when it has none). An exact prefix meets a prompt only when it is
 /// shorter than it: the prompt's last token always starts the first window. With `respell` false only an exact
 /// prefix meets the prompt.
@@ -35,22 +31,27 @@ HeldMeet meet_held(const int32_t* prompt, int64_t n, const int32_t* held, int64_
     if (h < 1 || n < 1) return {};
     const int64_t k = std::mismatch(held, held + std::min(h, n), prompt).first - held;
     if (k == h) return h < n ? HeldMeet{h, h, true} : HeldMeet{};
-    if (!respell || k == 0 || h - k > kRespellMax) return {};
-    std::string want;
-    for (int64_t i = k; i < h; ++i) {
-        const std::string_view b = bytes(held[i]);
-        if (b.empty()) return {};
-        want.append(b);
+    if (!respell || k == 0) return {};
+    // A split in an early reply can precede many turns. Compare only unaligned pieces,
+    // then skip matching ids again as soon as both cursors reach a token boundary.
+    int64_t i = k, j = k;
+    while (i < h && j < n) {
+        std::string_view a = bytes(held[i++]), b = bytes(prompt[j++]);
+        for (;;) {
+            if (a.empty() || b.empty()) return {};
+            const size_t take = std::min(a.size(), b.size());
+            if (a.compare(0, take, b, 0, take) != 0) return {};
+            a.remove_prefix(take);
+            b.remove_prefix(take);
+            if (a.empty() && b.empty()) break;
+            if (a.empty() && i < h) a = bytes(held[i++]);
+            if (b.empty() && j < n) b = bytes(prompt[j++]);
+        }
+        const int64_t run = std::mismatch(held + i, held + i + std::min(h - i, n - j), prompt + j).first - (held + i);
+        i += run;
+        j += run;
     }
-    size_t got = 0;
-    int64_t j = k;
-    while (got < want.size() && j < n) {
-        const std::string_view piece = bytes(prompt[j]);
-        if (piece.empty() || piece.size() > want.size() - got || want.compare(got, piece.size(), piece) != 0) return {};
-        got += piece.size();
-        ++j;
-    }
-    if (got != want.size() || j >= n) return {};
+    if (i != h || j >= n) return {};
     return {h, j, false};
 }
 

@@ -1,0 +1,36 @@
+Base 7556bf5bbea5e621d5be37094930460f606e30ae
+Release build: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DWERROR=ON -DBUILD_TESTING=ON
+-- The C compiler identification is GNU 16.2.1
+-- The CXX compiler identification is GNU 16.2.1
+-- The CUDA compiler identification is NVIDIA 13.5.79 with host compiler GNU 16.2.1
+-- halo: models qwen4exp;qwen35
+ninja -C build prefix_anchor_test prompt_match_test; exit 0
+[127/127] Linking CXX executable prompt_match_test
+ninja -C build (all targets); exit 0
+[658/658] Linking CXX executable tools/vision/vision_cuda_parity
+build/bin/halocline SHA-256: 7607e5dc977da5eebe76eff6a49a7f73a1ae297e9747fb215ab2a6091b735da4
+No CUDA files changed.
+
+PYTHON=python3 tools/verify.sh build (interpreter with requirements-test.txt, unit test output captured)
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+Exit 0.
+
+Server: Ran 1186 tests in 477.843s OK (skipped=5)
+Tools: Ran 102 tests in 5.519s OK (skipped=1)
+Converter: Ran 178 tests in 4.546s OK (skipped=4)
+Migration: Ran 9 tests in 0.026s OK
+Long-context: Ran 22 tests in 2.166s OK
+Depth: Ran 10 tests in 0.001s OK
+CPU: 113 registered, 113 passed.

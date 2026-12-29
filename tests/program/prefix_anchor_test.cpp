@@ -67,13 +67,23 @@ int main() {
     check(meet({10, 11, 3, 4}, {10, 11, 1, 2}, false).held == 0, "without a tokenizer table only a prefix meets");
     check(meet({10, 11, 3, 4}, {10, 11, 1, 12}).held == 0, "an id without bytes (a picture's): the prompt is as it is");
     check(meet({10, 11, 12, 4}, {10, 11, 1, 2}).held == 0, "a prompt id without bytes: the prompt is as it is");
-    {   // a reply of 1<<17 + 1 pieces is another conversation, not a reply sent back
-        Ids held = {10, 11}, prompt = {10, 11};
-        for (int i = 0; i < (1 << 17) + 1; ++i) held.push_back(5);
-        for (int i = 0; i < (1 << 17) + 1; ++i) prompt.push_back(5);
-        prompt[2] = 3;
+    for (const int gap : {131069, 131070, 131071, 262144}) {
+        Ids held = {10, 11, 1, 2}, prompt = {10, 11, 3};
+        held.insert(held.end(), gap, 6);
+        prompt.insert(prompt.end(), gap, 6);
         prompt.push_back(4);
-        check(meet(prompt, held).held == 0, "more than a reply's worth past the shared start: as it is");
+        auto m = meet(prompt, held);
+        check(m.respelled() && m.held == gap + 4 && m.resume == gap + 3, "an old split survives a long exact suffix");
+        held.push_back(7);
+        prompt.back() = 5;
+        prompt.insert(prompt.end(), {5, 4});
+        int visits = 0;
+        m = meet_held(prompt.data(), (int64_t) prompt.size(), held.data(), (int64_t) held.size(), true,
+                      [&](int32_t id) { ++visits; return bytes(id); });
+        check(m.respelled() && m.held == gap + 5 && m.resume == gap + 5, "two different spellings across turns");
+        check(visits == 6, "aligned runs do not look up token bytes");
+        held.back() = 1;
+        check(!meet(prompt, held).held, "different bytes after a long matching run are not reusable");
     }
     {   // the slot that holds the conversation is told from one that does not
         const Ids prompt = {10, 11, 3, 4, 5, 6};

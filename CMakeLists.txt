@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures" FORCE)
 endif()
-project(halocline VERSION 0.5.3 LANGUAGES C CXX CUDA)
+project(halocline VERSION 0.5.4 LANGUAGES C CXX CUDA)
 add_compile_definitions(HALO_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
@@ -468,6 +468,13 @@ if(BUILD_TESTING)
     target_link_libraries(conversation_transfer_test PRIVATE model_qwen4exp_engine)
     halo_cpu_test(NAME conversation_transfer_test COMMAND conversation_transfer_test)
     set_tests_properties(conversation_transfer_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
+  add_executable(full_replay_test tests/models/qwen4exp/full_replay_test.cpp)
+  target_link_options(full_replay_test PRIVATE
+    -Wl,--wrap=cudaStreamCreate -Wl,--wrap=cudaStreamBeginCapture -Wl,--wrap=cudaStreamEndCapture
+    -Wl,--wrap=cudaStreamDestroy -Wl,--wrap=cudaGraphDestroy)
+  target_link_libraries(full_replay_test PRIVATE model_qwen4exp)
+  halo_cpu_test(NAME full_replay_test COMMAND full_replay_test)
+  set_tests_properties(full_replay_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 30)
   add_executable(conversation_snapshot_test tests/core/conversation_snapshot_test.cpp)
   target_link_libraries(conversation_snapshot_test PRIVATE model_qwen4exp_engine)
   halo_gpu_test(NAME conversation_snapshot_test COMMAND conversation_snapshot_test)
@@ -824,6 +831,9 @@ if(NOT _iq_python STREQUAL "")
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   # the sampling-distribution gate (tools/sampling_dist): against a fake OpenAI endpoint on loopback, host only
   halo_cpu_test(NAME sampling_dist_tests COMMAND ${_iq_python} -m unittest discover -s tools/sampling_dist -p "test_*.py"
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  # the ABBA gate (tools/abba_gate.py) against a stand-in bench, and the commit an archive build names, host only
+  halo_cpu_test(NAME abba_gate_tests COMMAND ${_iq_python} -m unittest tools.test_abba_gate
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   # the draft vocabulary builder (tools/draft_vocab): the ranking, the id file, the provenance (no pack, no regex)
   halo_cpu_test(NAME draft_vocab_tests COMMAND ${_iq_python} -m unittest discover -s tools/draft_vocab -p "test_*.py"
@@ -1603,10 +1613,16 @@ if(BUILD_TESTING)
   target_link_libraries(prefill_route_count_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
   halo_gpu_test(NAME prefill_route_count_test COMMAND prefill_route_count_test)
   set_tests_properties(prefill_route_count_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  # the wait choice and bounds table of the grouped gather, with host CUDA stubs
+  halo_cpu_test(NAME prefill_gather_schedule_test
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/prefill/prefill_gather_schedule_test.py ${CMAKE_CXX_COMPILER})
+  set_tests_properties(prefill_gather_schedule_test PROPERTIES TIMEOUT 60)
   # the prompt path's buffer layout against its sizing (no device memory), once per expert layout
   add_executable(prefill_layout_test tests/models/qwen4exp/prefill/prefill_layout_test.cpp)
+  target_include_directories(prefill_layout_test PRIVATE src/models/qwen4exp/prefill)
   target_link_libraries(prefill_layout_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
-  foreach(_mode nvfp4 mixed kquant q2)
+  halo_cpu_test(NAME prefill_weight_scratch COMMAND prefill_layout_test weights)
+  foreach(_mode nvfp4 mixed kquant q2 fused_iq)
     halo_gpu_test(NAME prefill_layout_${_mode} COMMAND prefill_layout_test ${_mode})
     set_tests_properties(prefill_layout_${_mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   endforeach()
