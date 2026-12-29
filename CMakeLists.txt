@@ -988,6 +988,11 @@ target_link_libraries(community_row_test PRIVATE engine_session platform warning
 halo_cpu_test(NAME community_row_test COMMAND community_row_test)
 set_tests_properties(community_row_test PROPERTIES TIMEOUT 60)
 if(Python3_Interpreter_FOUND)
+  if(HALO_MODEL_MISTRAL5)
+    halo_cpu_test(NAME mistral5_adapt_swap_test
+      COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/mistral5/adapt_swap_test.py ${CMAKE_CXX_COMPILER})
+    set_tests_properties(mistral5_adapt_swap_test PROPERTIES TIMEOUT 60)
+  endif()
   if(HALO_MODEL_QWEN4EXP)
   halo_gpu_test(NAME generate_prompt_test
                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/program/generate_prompt_test.py

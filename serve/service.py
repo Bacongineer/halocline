@@ -1341,14 +1341,13 @@ class Service:
         return now
 
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, session=None,
-            live=None, stream_tools=True) -> Iterator[tuple[str, object]]:
+            live=None) -> Iterator[tuple[str, object]]:
         """Yield ("event", Event) as text arrives, ("ping", None) as heartbeat, then ("done", {...}).
         `force`: the opening of the call the reply must make (see prepare). `live` (serve.live.LiveRequest): the state
         this updates, and the answer-now signal that closes the thinking at its next clean point. A request with
         logprobs also gets ("logprobs", (channel, entry, index)) for each generated token ahead of the events of its
         text: channel "reasoning", "content" or "tool" (call `index`'s tokens), entry in OpenAI's shape
-        (serve/api/logprobs.py). `stream_tools=False` emits a call only as its whole `tool_call` event; a call cut
-        before completion becomes content."""
+        (serve/api/logprobs.py). The dialect determines whether to emit arguments before the call is complete."""
         if live is not None:
             live.thinking = bool(thinking)
         budget = self.reasoning_budget(sampling) if thinking else None
@@ -1357,8 +1356,9 @@ class Service:
         if self.sampling_defaults:     # the request's own fields win
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
-        parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
-        check_tool = getattr(parser, "check_tool_token", None)
+        parser = self.dialect.parser(thinking, tools, stream_tools=self.dialect.stream_tool_args)
+        check_tool = getattr(parser, "tool_limit_hit", None)
+        tool_limited = False
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
@@ -1570,6 +1570,11 @@ class Service:
                                 if stops is not None:
                                     evs = cut(evs)
                                 state = parser.state
+                                if check_tool and (state == "call" or state0 == "call" or (state == "content" and not evs)):
+                                    if check_tool(t, piece, state0 == "call", evs):
+                                        tool_limited = True
+                                        finish = "length"
+                                        break
                                 if lines is not None and piece and state0 == "reasoning" and state == "reasoning":
                                     line_hit = lines.feed(piece) or line_hit
                                 if lp_channels is not None:
@@ -1631,8 +1636,6 @@ class Service:
                                         if isinstance(run_last, dict) and run_last is not engine_last0 \
                                                 and run_last.get("reused") is not None:
                                             st["reused"] = min(int(run_last["reused"]), len(ids))
-                                if check_tool and (state == "call" or state0 == "call" or (state == "content" and not evs)):
-                                    check_tool(t, piece, state0 == "call", evs)
                                 if meta:
                                     last_print = self._progress(last_print, st=st, now=now)
                                 for ev in evs:
@@ -1881,10 +1884,11 @@ class Service:
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
-        last_evs = cut(parser.finish())
+        # A limit can interrupt JSON. Do not flush buffered arguments as assistant text.
+        last_evs = [] if tool_limited else cut(parser.finish())
         if lp_channels is not None:
-            if stops is not None and stops.hit is not None:
-                lp_channels.pending.clear()             # the stop string's tokens: not in the answer
+            if tool_limited or (stops is not None and stops.hit is not None):
+                lp_channels.pending.clear()             # suppressed tokens have no visible channel
             for item in lp_channels.finish(last_evs):
                 yield "logprobs", item
         for ev in last_evs:

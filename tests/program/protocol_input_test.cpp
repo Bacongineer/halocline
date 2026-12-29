@@ -29,6 +29,7 @@ struct Event {
     std::string kind;
     std::string text;
     std::vector<int32_t> ids;
+    uint64_t input_seq = 0;
 };
 struct EncodeCall {
     std::string payload;
@@ -138,7 +139,7 @@ halo::protocol::InputReader::Callbacks Harness::callbacks() {
         return 0;
     };
     cb.stop_requested = [this] { return reader_stopped.load(); };
-    cb.stop = [this] { push({"stop", "", {}}); };
+    cb.stop = [this](uint64_t before) { push({"stop", "", {}, before}); };
     cb.encode = [this](std::string_view payload, bool parse_special,
                        const std::vector<halo::program::Tokenizer::Span>& spans, std::vector<int32_t>& ids,
                        std::string& err) {
@@ -174,7 +175,7 @@ halo::protocol::InputReader::Callbacks Harness::callbacks() {
     };
     cb.prompt_ids = [this](const std::string& line) { push({"prompt_ids", line, {}}); };
     cb.write_stdout = [this](const std::string& line) { push({"stdout", line, {}}); };
-    cb.queue_line = [this](std::string&& line) { push({"line", std::move(line), {}}); };
+    cb.queue_line = [this](uint64_t seq, std::string&& line) { push({"line", std::move(line), {}, seq}); };
     cb.input_ended = [this] { push({"ended", "", {}}); };
     return cb;
 }
@@ -275,7 +276,7 @@ void control_lines_order_behind_gent() {
     check(h.wait_event("line", "VRAM"), "plain line before tokenization queues at once");
     h.feed("GENT 4 8\nslowgent");
     check(h.wait_started("slowgent"), "slow GENT reaches the tokenizer worker");
-    h.feed("PMATCH 1 4\nBSTOP 0\nSTOP\n");
+    h.feed("PMATCH 1 4\nBSTOP 0\nSTOP\nGEN 1 0,1\n");
     check(h.wait_event("stop"), "STOP handled during a long GENT tokenization");
     check(h.count_events("line") == 1, "no later control line passes a pending rewritten GENT line");
     h.unblock("slowgent");
@@ -287,9 +288,11 @@ void control_lines_order_behind_gent() {
     for (const Event& e : ev) order.push_back({e.kind, e.text});
     const std::vector<std::pair<std::string, std::string>> want = {
         {"line", "VRAM"}, {"stop", ""}, {"hold_gent", "1"}, {"line", "GEN 4 @1"},
-        {"line", "PMATCH 1 4"}, {"line", "BSTOP 0"}, {"ended", ""},
+        {"line", "PMATCH 1 4"}, {"line", "BSTOP 0"}, {"line", "GEN 1 0,1"}, {"ended", ""},
     };
     check(order == want, "control lines stay behind the rewritten GENT line in input order");
+    check(order == want && ev[3].input_seq < ev[1].input_seq && ev[6].input_seq == ev[1].input_seq,
+          "STOP covers the blocked GENT but not the next GEN");
     std::lock_guard<std::mutex> lk(h.mu);
     check(h.encodes.size() == 1 && h.encodes[0].payload == "slowgent" && h.encodes[0].parse_special,
           "GENT tokenized once with parse_special");

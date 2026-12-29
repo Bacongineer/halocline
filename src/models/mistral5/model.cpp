@@ -925,7 +925,6 @@ struct Model {
     std::vector<EvictedSlot> vrefill_pending;  ///< copies in flight into mapped slots marked kPendingExpertSlot
     std::vector<AdaptJob> adapt_jobs_;
     cudaStream_t adapt_stream_ = nullptr;
-    cudaEvent_t adapt_done_ = nullptr;
     cudaStream_t refill_stream_ = nullptr;
     std::thread refill_thread_;
     std::atomic<bool> refill_done_{true};
@@ -1090,8 +1089,7 @@ struct Model {
     bool refill_evicted_slots_async(std::string& err);
     bool finish_pending_refills(std::string& err);
     bool poll_pending_refills(std::string& err);
-    bool finish_adapt_swaps(std::string& err);
-    bool poll_adapt_swaps(std::string& err);
+    bool finish_adapt_swaps(std::string& err, bool wait);
     int layer_owned_slots(int64_t layer) const {
         int n = 0;
         for (size_t s = 0; s < slot_expert.size(); ++s)
@@ -1124,7 +1122,6 @@ struct Model {
             (void) cudaStreamSynchronize(adapt_stream_);
             cudaStreamDestroy(adapt_stream_);
         }
-        if (adapt_done_ != nullptr) cudaEventDestroy(adapt_done_);
         for (cudaEvent_t e : shared.pcie_events)
             if (e != nullptr) cudaEventDestroy(e);
         for (void* p : shared.device) if (p != nullptr) cudaFree(p);
@@ -1772,7 +1769,7 @@ bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill, bool 
 }
 
 void Model::queue_proactive_swaps() {
-    if (adapt_stream_ == nullptr || adapt_done_ == nullptr || expert_usage.empty() || adapt_swaps_left_ <= 0) return;
+    if (adapt_stream_ == nullptr || expert_usage.empty() || adapt_swaps_left_ <= 0) return;
     const int cache_layers = std::min(planned_cache_layers, (int) (expert_usage.size() / kExperts));
     using Cand = AdaptCandidate;
     using Victim = AdaptVictim;
@@ -1861,24 +1858,24 @@ void Model::queue_proactive_swaps() {
     const auto t0 = std::chrono::steady_clock::now();
     for (const SwapPlan& p : plans) {
         if (cudaMemcpyAsync(p.dst, p.src, (size_t) expert_blob_bytes(p.c.layer), cudaMemcpyHostToDevice,
-                            adapt_stream_) != cudaSuccess ||
-            cudaEventRecord(adapt_done_, adapt_stream_) != cudaSuccess) {
+                            adapt_stream_) != cudaSuccess) {
             (void) cudaStreamSynchronize(adapt_stream_);
             (void) cudaGetLastError();
             if (p.save_old) expert_source.spare_return(p.v.layer, p.old_off);
             continue;
         }
-        const bool release_new = expert_source.has_resident(p.c.layer, p.c.expert);
+        // Once the upload is queued, the old mapping is invalid even if completion later fails.
         expert_cache.evict(p.v.layer, p.v.expert);
         slot_expert[(size_t) p.v.slot] = kPendingExpertSlot;
         slot_layer[(size_t) p.v.slot] = p.c.layer;
+        const bool release_new = expert_source.has_resident(p.c.layer, p.c.expert);
         adapt_jobs_.push_back({p.c.layer, p.c.expert, p.v.slot, p.v.layer, p.v.expert, p.old_off, p.save_old, release_new});
     }
     adapt_host_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
-bool Model::finish_adapt_swaps(std::string& err) {
+bool Model::finish_adapt_swaps(std::string& err, bool wait) {
     if (adapt_jobs_.empty()) return true;
     const auto t0 = std::chrono::steady_clock::now();
     if (adapt_stream_ == nullptr) {
@@ -1886,8 +1883,14 @@ bool Model::finish_adapt_swaps(std::string& err) {
         err = "mistral5: adaptive expert swap stream is missing";
         return false;
     }
-    const cudaError_t synced = cudaStreamSynchronize(adapt_stream_);
+    // Only adaptive transfers use this stream. Its tail covers every outstanding job.
+    const cudaError_t synced = wait ? cudaStreamSynchronize(adapt_stream_) : cudaStreamQuery(adapt_stream_);
+    if (!wait && synced == cudaErrorNotReady) {
+        (void) cudaGetLastError();
+        return true;
+    }
     if (synced != cudaSuccess) {
+        if (!wait) (void) cudaStreamSynchronize(adapt_stream_);
         for (const AdaptJob& job : adapt_jobs_) {
             if (job.save_old) expert_source.spare_return(job.old_layer, job.old_off);
             if (job.slot >= 0 && (size_t) job.slot < slot_expert.size() &&
@@ -1933,23 +1936,8 @@ bool Model::finish_adapt_swaps(std::string& err) {
     return true;
 }
 
-bool Model::poll_adapt_swaps(std::string& err) {
-    if (adapt_jobs_.empty()) return true;
-    if (adapt_done_ == nullptr) return finish_adapt_swaps(err);
-    const cudaError_t ready = cudaEventQuery(adapt_done_);
-    if (ready == cudaErrorNotReady) {
-        (void) cudaGetLastError();
-        return true;
-    }
-    if (ready != cudaSuccess) {
-        (void) cudaStreamSynchronize(adapt_stream_);
-        (void) cudaGetLastError();
-    }
-    return finish_adapt_swaps(err);
-}
-
 bool Model::finish_pending_refills(std::string& err) {
-    if (!finish_adapt_swaps(err)) return false;
+    if (!finish_adapt_swaps(err, true)) return false;
     if (vrefill_pending.empty()) return true;
     if (refill_thread_.joinable()) refill_thread_.join();
     if (refill_stream_ != nullptr && cudaStreamSynchronize(refill_stream_) != cudaSuccess) {
@@ -1993,7 +1981,7 @@ bool Model::finish_pending_refills(std::string& err) {
 }
 
 bool Model::poll_pending_refills(std::string& err) {
-    if (!poll_adapt_swaps(err)) return false;
+    if (!finish_adapt_swaps(err, false)) return false;
     if (vrefill_pending.empty()) return true;
     if (!refill_done_.load(std::memory_order_acquire)) return true;
     return finish_pending_refills(err);
@@ -4019,8 +4007,7 @@ public:
             }
         }
         if (m_->adapt_enabled() && m_->adapt_stream_ == nullptr) {
-            if (cudaStreamCreateWithFlags(&m_->adapt_stream_, cudaStreamNonBlocking) != cudaSuccess ||
-                cudaEventCreateWithFlags(&m_->adapt_done_, cudaEventDisableTiming) != cudaSuccess) {
+            if (cudaStreamCreateWithFlags(&m_->adapt_stream_, cudaStreamNonBlocking) != cudaSuccess) {
                 (void) cudaGetLastError();
                 err = "mistral5: cannot create the adaptive expert swap stream";
                 return false;

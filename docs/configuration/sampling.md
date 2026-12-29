@@ -141,7 +141,10 @@ The server stops the reply on any of these conditions, even with `--no-grammar`:
 
 These limits can reject intentional repetition or large batches. They do not limit reasoning or ordinary answers.
 Split large requests into smaller batches. A lower request token limit still applies.
-The server reports a generation error, not a successful tool finish. Discard calls from a failed reply.
+The server reports `length` for Chat Completions, `max_tokens` for Messages and `incomplete` for Responses.
+These limits do not indicate an engine error. Do not execute tool calls from an incomplete reply.
+All three APIs wait for a complete Mistral call before sending its arguments and token log probabilities.
+This can delay the first tool event. Check the slot for progress while the call is in progress.
 
 ## The model file's defaults
 

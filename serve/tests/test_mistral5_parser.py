@@ -144,23 +144,9 @@ class Calls(unittest.TestCase):
 class OpenAIStreamContract(unittest.TestCase):
     def chunks(self, text):
         from serve.api.openai import openai_chunks
-        parser = Mistral5Parser(thinking=True, tools=SCHEMA, stream_tools=False)
-        events = parser.feed(text) + parser.finish()
-
-        class FakeDialect:
-            stream_openai_tool_args = False
-
-        class FakeService:
-            model = "m"
-            dialect = FakeDialect()
-
-            def run(self_, *args, **options):
-                self.assertEqual(options.get("stream_tools"), False)
-                for event in events:
-                    yield "event", event
-                yield "done", {"finish": "stop", "completion_tokens": 7}
-
-        return list(openai_chunks(FakeService(), {}, [1], True, SCHEMA, 64, None))
+        from serve.tests.test_tool_generation import service
+        import threading
+        return list(openai_chunks(service(text), {}, [1], True, SCHEMA, 1024, threading.Event()))
 
     def test_unterminated_call_streams_as_content(self):
         text = '[THINK]plan[/THINK][TOOL_CALLS]add[ARGS]{"a": 1, "b": '

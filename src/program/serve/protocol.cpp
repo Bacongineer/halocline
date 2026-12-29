@@ -94,7 +94,7 @@ struct InputReader::Impl {
             pending_lines.emplace(seq, PendingLine{has_line, has_line ? std::move(line) : std::string{}});
             return;
         }
-        if (has_line && cb.queue_line) cb.queue_line(std::move(line));
+        if (has_line && cb.queue_line) cb.queue_line(seq, std::move(line));
         ++next_line_seq;
         for (;;) {
             const auto it = pending_lines.find(next_line_seq);
@@ -104,7 +104,7 @@ struct InputReader::Impl {
             std::string next = std::move(it->second.line);
             pending_lines.erase(it);
             pending_line_bytes -= n;
-            if (has && cb.queue_line) cb.queue_line(std::move(next));
+            if (has && cb.queue_line) cb.queue_line(next_line_seq, std::move(next));
             ++next_line_seq;
         }
         cv.notify_all();
@@ -230,7 +230,7 @@ struct InputReader::Impl {
         while (getline_fd(line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line == "STOP") {
-                if (cb.stop) cb.stop();
+                if (cb.stop) cb.stop(next_seq);
                 continue;
             }
             if (line.rfind("PROMPTI", 0) == 0) {
@@ -397,10 +397,7 @@ void Runtime::report_conversations(long long restored, double restored_ms) {
 bool Runtime::next_line(std::string& out) {
     std::unique_lock<std::mutex> lk(in_mu);
     in_cv.wait(lk, [&] { return !in_lines.empty() || in_eof; });
-    if (in_lines.empty()) return false;
-    out = std::move(in_lines.front());
-    in_lines.pop_front();
-    return true;
+    return pop_line(out);
 }
 
 // the same, waiting at most `ms`: 1 a line, 0 none came, -1 the input ended
@@ -408,14 +405,24 @@ int Runtime::next_line_within(std::string& out, int ms) {
     std::unique_lock<std::mutex> lk(in_mu);
     if (!in_cv.wait_for(lk, std::chrono::milliseconds(ms), [&] { return !in_lines.empty() || in_eof; }))
         return 0;
-    if (in_lines.empty()) return -1;
-    out = std::move(in_lines.front());
+    return pop_line(out) ? 1 : -1;
+}
+
+bool Runtime::pop_line(std::string& out) {
+    if (in_lines.empty()) return false;
+    InputLine item = std::move(in_lines.front());
     in_lines.pop_front();
-    return 1;
+    current_seq.store(item.seq);
+    out = std::move(item.text);
+    return true;
+}
+
+bool Runtime::stopped() const {
+    return stdin_lost.load() || current_seq.load() < stop_before.load();
 }
 
 bool Runtime::halted() {
-    if (stop_req.load() || stdin_lost.load()) return true;
+    if (stopped()) return true;
     if (halo::platform::ram_guard_level() != halo::platform::RamLevel::Critical) return false;
     ram_stop.store(true);
     return true;
@@ -423,10 +430,7 @@ bool Runtime::halted() {
 
 bool Runtime::try_next_line(std::string& out) {
     std::lock_guard<std::mutex> lk(in_mu);
-    if (in_lines.empty()) return false;
-    out = std::move(in_lines.front());
-    in_lines.pop_front();
-    return true;
+    return pop_line(out);
 }
 
 int Runtime::init_protocol() {
@@ -463,12 +467,13 @@ int Runtime::init_protocol() {
     }
 
     gent_seq = 0;
-    stop_req.store(false);
+    stop_before.store(0);
+    current_seq.store(0);
     stdin_lost.store(false);   // set once at EOF: the peer is gone, so no request keeps running
 
     in_eof = false;
     // stdin is read on its own thread, so a STOP line reaches a request that is still running (the client went
-    // away, or pressed Esc): the flag is checked between prompt chunks and between verify windows.
+    // away, or pressed Esc): the cutoff is checked between prompt chunks and between verify windows.
     reader_stop_.store(false);
     reader_ = std::thread([this] {
         // read(2) on the descriptor, not std::cin: glibc's exit() flushes every stdio stream and waits for
@@ -483,7 +488,7 @@ int Runtime::init_protocol() {
             return (std::ptrdiff_t) halo::platform::pipe_read(0, dst, n);
         };
         cb.stop_requested = [this] { return reader_stop_.load(); };
-        cb.stop = [this] { stop_req.store(true); };
+        cb.stop = [this](uint64_t before) { stop_before.store(before); };
         cb.encode = [this](std::string_view payload, bool parse_special,
                            const std::vector<halo::program::Tokenizer::Span>& spans, std::vector<int32_t>& ids,
                            std::string& terr) {
@@ -501,14 +506,13 @@ int Runtime::init_protocol() {
         };
         cb.prompt_ids = [this](const std::string& line) { take_prompt_ids(line); };
         cb.write_stdout = [](const std::string& line) { halo::protocol::emit_text(line); };
-        cb.queue_line = [this](std::string&& line) {
+        cb.queue_line = [this](uint64_t seq, std::string&& line) {
             std::lock_guard<std::mutex> lk(in_mu);
-            in_lines.push_back(std::move(line));
+            in_lines.push_back(InputLine{seq, std::move(line)});
             in_cv.notify_one();
         };
         cb.input_ended = [this] {
             stdin_lost.store(true);
-            stop_req.store(true);
             std::lock_guard<std::mutex> lk(in_mu);
             in_eof = true;
             in_cv.notify_one();

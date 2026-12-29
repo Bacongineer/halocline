@@ -57,19 +57,19 @@ void Runtime::take_batch_controls(int& yield_slot) {
     std::lock_guard<std::mutex> lk(in_mu);
     std::vector<int> admitted;   // slots a BGEN still in the queue is for
     for (auto it = in_lines.begin(); it != in_lines.end();) {
-        if (it->rfind("BGEN ", 0) == 0 || it->rfind("BGENI ", 0) == 0) {
-            admitted.push_back(std::atoi(it->c_str() + it->find(' ')));
+        if (it->text.rfind("BGEN ", 0) == 0 || it->text.rfind("BGENI ", 0) == 0) {
+            admitted.push_back(std::atoi(it->text.c_str() + it->text.find(' ')));
             ++it;
-        } else if (it->rfind("BSTOP ", 0) == 0) {
-            const int b = std::atoi(it->c_str() + 6);
+        } else if (it->text.rfind("BSTOP ", 0) == 0) {
+            const int b = std::atoi(it->text.c_str() + 6);
             if (std::find(admitted.begin(), admitted.end(), b) != admitted.end()) {
                 ++it;
                 continue;
             }
             stop_slot(b);
             it = in_lines.erase(it);
-        } else if (it->rfind("BYIELD ", 0) == 0) {
-            if (yield_slot < 0) yield_slot = std::atoi(it->c_str() + 7);
+        } else if (it->text.rfind("BYIELD ", 0) == 0) {
+            if (yield_slot < 0) yield_slot = std::atoi(it->text.c_str() + 7);
             it = in_lines.erase(it);
         } else {
             ++it;
