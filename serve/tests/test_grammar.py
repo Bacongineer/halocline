@@ -9,6 +9,7 @@ import types
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from serve.api.grammar import engine_key  # noqa: E402
@@ -223,6 +224,72 @@ class GrammarOn(Fixture, unittest.TestCase):
     def test_json_format_with_tool_choice_none_is_the_format(self):
         g = self.chat(tools=[TOOL], tool_choice="none", response_format=self.json_schema())
         self.assertEqual(g, {"kind": "json_schema", "schema": SCHEMA})
+
+    def test_disabled_calls_keep_the_json_prompt_prefix(self):
+        body = {"model": "halo", "messages": [{"role": "user", "content": "hi"}], "tools": [TOOL]}
+        self.sent("/v1/chat/completions", body)
+        expected = self.engine.requests[-1][0]
+        for fmt, grammar in [(self.json_schema(), {"kind": "json_schema", "schema": SCHEMA}),
+                             ({"type": "json_object"}, {"kind": "json_object"})]:
+            with self.subTest(fmt=fmt["type"]):
+                req = dict(body, tool_choice="none", response_format=fmt)
+                with mock.patch.object(self.svc, "run", wraps=self.svc.run) as run:
+                    self.assertEqual(self.sent("/v1/chat/completions", req), grammar)
+                run.assert_called_once()
+                self.assertIsNone(run.call_args.args[2])
+                self.assertEqual(self.engine.requests[-1][0], expected)
+                count = urllib.request.Request(self.base + "/v1/chat/completions/count_tokens",
+                                               data=json.dumps(req).encode(), headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(count, timeout=30) as response:
+                    self.assertEqual(json.load(response)["input_tokens"], len(expected))
+
+    def test_responses_disabled_calls_keep_the_json_prompt_prefix(self):
+        body = {"model": "halo", "input": "hi", "tools": [{"type": "function", **FN}]}
+        self.sent("/v1/responses", body)
+        expected = self.engine.requests[-1][0]
+        for fmt, grammar in [({"type": "json_schema", "name": "s", "schema": SCHEMA},
+                              {"kind": "json_schema", "schema": SCHEMA}),
+                             ({"type": "json_object"}, {"kind": "json_object"})]:
+            with self.subTest(fmt=fmt["type"]):
+                req = dict(body, tool_choice="none", text={"format": fmt})
+                with mock.patch.object(self.svc, "run", wraps=self.svc.run) as run:
+                    self.assertEqual(self.sent("/v1/responses", req), grammar)
+                run.assert_called_once()
+                self.assertIsNone(run.call_args.args[2])
+                self.assertEqual(self.engine.requests[-1][0], expected)
+
+    def test_anthropic_disabled_calls_keep_the_json_prompt_prefix(self):
+        body = self.anthropic(tools=[{"name": "get_weather", "description": "weather",
+                                      "input_schema": FN["parameters"]}])
+        self.sent("/v1/messages", body)
+        expected = self.engine.requests[-1][0]
+        req = dict(body, tool_choice={"type": "none"},
+                   output_config={"format": {"type": "json_schema", "schema": SCHEMA}})
+        with mock.patch.object(self.svc, "run", wraps=self.svc.run) as run:
+            self.assertEqual(self.sent("/v1/messages", req), {"kind": "json_schema", "schema": SCHEMA})
+        run.assert_called_once()
+        self.assertIsNone(run.call_args.args[2])
+        actual = self.engine.requests[-1][0]
+        count = urllib.request.Request(self.base + "/v1/messages/count_tokens",
+                                       data=json.dumps(req).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(count, timeout=30) as response:
+            counted = json.load(response)["input_tokens"]
+        with self.subTest(check="prompt"):
+            self.assertEqual(actual, expected)
+        with self.subTest(check="count_tokens"):
+            self.assertEqual(counted, len(expected))
+
+    def test_plain_prompts_omit_disabled_tools(self):
+        for path, body, choice, tools in [
+            ("/v1/responses", {"model": "halo", "input": "hi"}, "none", [{"type": "function", **FN}]),
+            ("/v1/messages", self.anthropic(), {"type": "none"},
+             [{"name": "get_weather", "input_schema": FN["parameters"]}]),
+        ]:
+            with self.subTest(path=path):
+                self.sent(path, body)
+                expected = self.engine.requests[-1][0]
+                self.assertIsNone(self.sent(path, dict(body, tools=tools, tool_choice=choice)))
+                self.assertEqual(self.engine.requests[-1][0], expected)
 
     def test_responses_json_answer_with_tools(self):
         req = urllib.request.Request(self.base + "/v1/responses", data=json.dumps(
