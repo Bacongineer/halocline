@@ -93,12 +93,12 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
             {   // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
                 std::lock_guard<std::mutex> lk(runtime_.in_mu);
                 for (auto it = runtime_.in_lines.begin(); it != runtime_.in_lines.end();) {
-                    if (it->rfind("BSTOP ", 0) == 0) {
-                        const int b = std::atoi(it->c_str() + 6);
+                    if (it->text.rfind("BSTOP ", 0) == 0) {
+                        const int b = std::atoi(it->text.c_str() + 6);
                         if (b >= 0 && b < (int) runtime_.bs.size()) runtime_.bs[(size_t) b].stop = true;
                         it = runtime_.in_lines.erase(it);
-                    } else if (it->rfind("BYIELD ", 0) == 0) {
-                        yield_req = std::atoi(it->c_str() + 7);
+                    } else if (it->text.rfind("BYIELD ", 0) == 0) {
+                        yield_req = std::atoi(it->text.c_str() + 7);
                         it = runtime_.in_lines.erase(it);
                     } else {
                         ++it;
@@ -161,12 +161,12 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
         {   // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
             std::lock_guard<std::mutex> lk(runtime_.in_mu);
             for (auto it = runtime_.in_lines.begin(); it != runtime_.in_lines.end();) {
-                if (it->rfind("BSTOP ", 0) == 0) {
-                    const int b = std::atoi(it->c_str() + 6);
+                if (it->text.rfind("BSTOP ", 0) == 0) {
+                    const int b = std::atoi(it->text.c_str() + 6);
                     if (b >= 0 && b < (int) runtime_.bs.size()) runtime_.bs[(size_t) b].stop = true;
                     it = runtime_.in_lines.erase(it);
-                } else if (it->rfind("BYIELD ", 0) == 0) {
-                    ys = std::atoi(it->c_str() + 7);
+                } else if (it->text.rfind("BYIELD ", 0) == 0) {
+                    ys = std::atoi(it->text.c_str() + 7);
                     it = runtime_.in_lines.erase(it);
                 } else {
                     ++it;

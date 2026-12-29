@@ -79,6 +79,7 @@ struct Cpu final : Runtime {
 
 struct Read final : Request {
     using Request::Request;
+    using Request::parse;
     Flow prepare_image() override { return Flow::proceed; }
     Flow decode() override { std::abort(); }
     Flow set_sampling() override { return Flow::proceed; }
@@ -176,6 +177,24 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 int main() {
     {
         halo::program::CommonOptions opts;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.stop_before.store(1);
+        r.gent_ids[1] = prompt;
+        r.in_lines.push_back({0, "GEN 4 @1"});
+        r.in_lines.push_back({1, "GEN 4 0,1"});
+        check(r.next_line(r.line) && Read(r).parse() == Flow::proceed, "parse the tokenized request");
+        check(r.halted(), "STOP received during tokenization survives parsing");
+        check(r.try_next_line(r.line) && Read(r).parse() == Flow::proceed && !r.halted(),
+              "a later request does not inherit the STOP");
+        r.stdin_lost.store(true);
+        check(r.halted(), "EOF stops requests regardless of their input sequence");
+    }
+    {
+        halo::program::CommonOptions opts;
         opts.batch = 2;
         opts.prompt_cache = 3;
         opts.short_read = 3;
@@ -183,7 +202,8 @@ int main() {
         halo::core::ModelFile file;
         std::string err;
         std::optional<halo::program::grammar::PackVocab> tables;
-        Cpu r(opts, file, err, 7, tables);
+        const int64_t vocab = 7;
+        Cpu r(opts, file, err, vocab, tables);
         r.bs.resize(2);
         r.budget = 8;
         r.cvec_cached = true;
@@ -235,7 +255,8 @@ int main() {
         halo::core::ModelFile file;
         std::string err;
         std::optional<halo::program::grammar::PackVocab> tables;
-        Cpu r(opts, file, err, 7, tables);
+        const int64_t vocab = 7;
+        Cpu r(opts, file, err, vocab, tables);
         check(r.text_tokenizer.load(R"({"x":0,"a":1,"b":2,"c":3,"d":4,"ab":5,"cd":6})", "a b\nc d", "[]", err), "load bytes");
         r.conversations.emplace(0, 0);
         r.bs.resize(2);
@@ -261,13 +282,13 @@ int main() {
         std::optional<halo::program::grammar::PackVocab> tables;
         Cpu r(opts, file, err, vocab, tables);
         r.bs.resize(2);
-        r.in_lines.push_back("BSTOP 0");
+        r.in_lines.push_back(Runtime::InputLine{0, "BSTOP 0"});
         Read(r).admit(0, 1);
         check(!r.bs[0].active && r.in_lines.empty(), "one-token request ended during admission");
         Read(r).admit(0, 8);
         check(r.bs[0].active && !r.bs[0].stop, "a completed admission cannot cancel the next request");
 
-        r.in_lines.push_back("BSTOP 1");
+        r.in_lines.push_back(Runtime::InputLine{1, "BSTOP 1"});
         r.cvec_cached = true;
         r.checks.resize(2);
         r.checks[0].ids = {0, 0};

@@ -212,13 +212,19 @@ public:
     void take_prompt_ids(const std::string& line);
     /// PMATCH <handle> <request> [clip=1] [cvec=0|1] | PFREE <handle>, from the main loop.
     void prompt_command(const std::string& line);
-    std::atomic<bool> stop_req{};
     std::atomic<bool> stdin_lost{};
+    // The current input sequence and the latest STOP's exclusive cutoff. EOF uses stdin_lost.
+    std::atomic<uint64_t> current_seq{0};
+    std::atomic<uint64_t> stop_before{0};
     std::thread reader_{};
     std::atomic<bool> reader_stop_{};
     std::mutex in_mu{};
     std::condition_variable in_cv{};
-    std::deque<std::string> in_lines{};
+    struct InputLine {
+        uint64_t seq = 0;
+        std::string text;
+    };
+    std::deque<InputLine> in_lines{};
     bool in_eof{};
     std::atomic<bool> ram_stop{};
     uint64_t guard_floor{};
@@ -325,6 +331,8 @@ public:
         std::vector<std::vector<halo::core::ConversationKv>> kv;
     };
     SlotHeld slot_held{};
+    bool pop_line(std::string& out);   // in_mu is held by the caller
+    bool stopped() const;
     std::vector<ImgKey> imgs_below(const std::vector<ImgKey>& all, int64_t L);
     bool next_line(std::string& out);
     std::vector<int64_t> cur{};

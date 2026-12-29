@@ -6,7 +6,8 @@
 //
 // `InputReader` reads the engine's stdin framing (lines, PROMPT/GENT/SGENT/BGENT payloads and PROMPTI), hands payload
 // tokenization to one worker thread in input order, and emits replies and queued lines in the same order the
-// synchronous reader did. STOP is applied at once; EOF drains queued work and teardown joins the current tokenization.
+// synchronous reader did. STOP records an input-order cutoff; EOF drains queued work and teardown joins the current
+// tokenization.
 #pragma once
 
 #include <cstdarg>
@@ -84,8 +85,8 @@ public:
         std::function<std::ptrdiff_t(char*, size_t)> read_some;
         /// True once the runtime is tearing down (its destructor stops the reader).
         std::function<bool()> stop_requested;
-        /// A STOP line arrived; applied at once so a running request sees it during tokenization.
-        std::function<void()> stop;
+        /// Records a STOP line. `before` is the exclusive cutoff for earlier input lines.
+        std::function<void(uint64_t)> stop;
         /// Tokenizes one payload as GENT/PROMPT does: parse_special on, plain spans preserved.
         std::function<bool(std::string_view, bool, const std::vector<halo::program::Tokenizer::Span>&,
                            std::vector<int32_t>&, std::string&)> encode;
@@ -97,8 +98,8 @@ public:
         std::function<void(const std::string&)> prompt_ids;
         /// Writes a whole stdout line (already including its newline).
         std::function<void(const std::string&)> write_stdout;
-        /// Queues one in_lines line in input order (line ordering relative to tokenized lines is preserved).
-        std::function<void(std::string&&)> queue_line;
+        /// Queues one in_lines line with its input sequence, preserving input order.
+        std::function<void(uint64_t, std::string&&)> queue_line;
         /// Called once after all queued work is delivered (or dropped on stop).
         std::function<void()> input_ended;
     };
