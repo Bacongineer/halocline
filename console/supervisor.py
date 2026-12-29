@@ -16,6 +16,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -24,7 +25,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from console.fleet import Fleet, Model
+from console.fleet import Fleet, Model, mask_args
+from console.launch import with_parallel
+from serve.util.loglevel import LevelReader
 
 UNLOADED, STARTING, LOADING, READY, STOPPING, FAILED, EXTERNAL = (
     "unloaded", "starting", "loading", "ready", "stopping", "failed", "external")
@@ -34,13 +37,23 @@ LOG_FILE_MAX = 32 * 2**20             # the per-model log file rolls over at thi
 GATEWAY_LOAD_S = 900                  # gateway mode: how long a switch may take before the model is marked failed
 
 
-def get_json(url: str, timeout: float = 2.0):
-    """The URL's JSON, or None when nothing answers or the answer is not JSON."""
+def fetch_json(url: str, timeout: float = 2.0, key: str | None = None) -> tuple[int, object]:
+    """The HTTP status and the URL's JSON: status 0 when nothing answers, None when the answer is not JSON. `key` is
+    the API key the engine requires; without it an engine started with --api-key answers 401 here too."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            return json.loads(r.read())
-    except (OSError, ValueError, urllib.error.URLError):
-        return None
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code, None
+    except (OSError, ValueError):
+        return 0, None
+
+
+def get_json(url: str, timeout: float = 2.0, key: str | None = None):
+    """The URL's JSON, or None when nothing answers or the answer is not JSON."""
+    return fetch_json(url, timeout, key)[1]
 
 
 class EngineRun:
@@ -58,7 +71,7 @@ class EngineRun:
         if log_path.exists() and log_path.stat().st_size > LOG_FILE_MAX:
             log_path.replace(log_path.with_suffix(".log.1"))
         self.log_file = open(log_path, "a", buffering=1, encoding="utf-8", errors="replace")
-        self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(argv)}\n")
+        self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(mask_args(argv))}\n")
         self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=env, start_new_session=True,
                                      cwd=model.release if os.path.isdir(model.release) else None)
@@ -96,6 +109,7 @@ class Supervisor:
         self.health: dict[str, dict | None] = {m.name: None for m in fleet.models}
         self.errors: dict[str, str] = {}
         self.output: dict[str, collections.deque] = {m.name: collections.deque(maxlen=LOG_KEEP) for m in fleet.models}
+        self.levels = {m.name: LevelReader() for m in fleet.models}     # per model: a traceback spans lines
         self.out_id = 0
         self.swap: dict | None = None                        # {"from", "to", "phase", "since"}
         self.swaps = 0
@@ -109,8 +123,9 @@ class Supervisor:
     # ------------------------------------------------------------------ the engine's output, for the page's log
     def _line(self, name: str, line: str) -> None:
         with self.lock:
+            lvl = "warn" if line.startswith("console: ") else self.levels[name].read(line)   # the console's own notes
             self.out_id += 1
-            self.output[name].append({"id": self.out_id, "t": time.time(), "src": "out", "lvl": _level(line),
+            self.output[name].append({"id": self.out_id, "t": time.time(), "src": "out", "lvl": lvl,
                                       "msg": line})
 
     def output_since(self, name: str, after: int, limit: int = 500) -> list[dict]:
@@ -199,8 +214,12 @@ class Supervisor:
             if run is not None and state in LIVE and state != STOPPING:
                 # our run ended on its own: a failed start, a crash, or berth drained it for another engine
                 tail = [r["msg"] for r in list(self.output[m.name])[-12:]]
-                why = f"exited with code {run.exit_code}" if run.ready_at is None else "stopped"
                 if run.ready_at is None:
+                    # the engine's own last error line names the cause, else the server's; without one there is the code
+                    errs = [r["msg"] for r in self.output[m.name] if r["lvl"] == "err"]
+                    cause = next((e for e in reversed(errs) if e.startswith("halo")), errs[-1] if errs else "")
+                    cause = re.sub(r"^(?:\[server\]|halo[\w -]*:)\s*error:?\s+", "", cause)
+                    why = f"exited with code {run.exit_code}" + (f": {cause[:300]}" if cause else "")
                     self.state[m.name] = FAILED
                     self.errors[m.name] = why
                     self._event(m.name, "failed", {"exit": run.exit_code, "tail": tail})
@@ -237,6 +256,9 @@ class Supervisor:
                     if state != READY:
                         self.gw_ready[m.name] = now
                         self.errors.pop(m.name, None)
+                        if self._choose(m, None):               # nobody took the choice: berth started it another way
+                            self.errors[m.name] = "it started without the parallel value you chose: its start command in " \
+                                "berth.toml does not go through console/launch.py (docs/console.md)"
                         started = self.gw_started.get(m.name)
                         self._event(m.name, "ready", {"load_s": round(now - started, 1) if started else None})
                     self.state[m.name] = READY
@@ -244,6 +266,7 @@ class Supervisor:
             if m.name in self.pending:
                 if now - self.pending[m.name] > GATEWAY_LOAD_S:
                     self.pending.pop(m.name)
+                    self._choose(m, None)
                     self.state[m.name] = FAILED
                     self.errors[m.name] = f"no answer on :{m.port} {GATEWAY_LOAD_S // 60} min after berth was asked"
                     self._event(m.name, "failed", {"error": self.errors[m.name]})
@@ -275,10 +298,49 @@ class Supervisor:
         except ValueError:
             return code, {"message": raw[:300].decode("utf-8", "replace")}
 
-    def _load_gw(self, m: Model) -> dict:
+    def _choose(self, m: Model, n: int | None) -> bool:
+        """Berth mode: leave `n` requests at once for the model's next start (console/launch.py takes it), or take back
+        what waits there. True when something was waiting."""
+        f = self.fleet.choice_file(m)
+        if n is not None and n > 1:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + ".new")
+            tmp.write_text(str(n), encoding="ascii")
+            tmp.replace(f)
+            return False
+        try:
+            f.unlink()
+            return True
+        except OSError:
+            return False
+
+    def running_parallel(self, m: Model) -> int | None:
+        """How many requests at once the running engine serves, by its own slots; None when it does not say."""
+        rows = get_json(m.base + "/slots", key=m.engine_key())
+        return len(rows) if isinstance(rows, list) and rows else None
+
+    def _must_reload(self, m: Model, parallel: int | None) -> bool:
+        return parallel is not None and self.state[m.name] == READY and self.running_parallel(m) != parallel
+
+    def _load_gw(self, m: Model, parallel: int | None = None) -> dict:
+        reload = self._must_reload(m, parallel)
+        if reload:
+            with self.lock:
+                self.swap = {"from": m.name, "to": m.name, "phase": "draining", "since": time.time()}
+            try:
+                self._unload_gw(m)
+            finally:
+                with self.lock:
+                    self.swap = None
+            if self.state[m.name] != UNLOADED:
+                with self.lock:
+                    self.errors.setdefault(m.name, "it is still answering a request, so it was not reloaded. Berth stops it "
+                                                   "when that ends; load it again then")
+                return {"status": self.state[m.name], "error": self.errors[m.name]}
         with self.lock:
             if self.state[m.name] in (READY, LOADING, STARTING):
                 return {"status": self.state[m.name]}
+            self._choose(m, parallel)
             current = next((o.name for o in self.fleet.models if o.name != m.name and self.state[o.name] in (READY, LOADING)), None)
             now = time.time()
             self.pending[m.name] = now
@@ -289,7 +351,7 @@ class Supervisor:
             self.swap = {"from": current, "to": m.name, "phase": "draining" if current else "starting", "since": now}
             if current:
                 self.swaps += 1
-        self._event(m.name, "start", {"from": current, "via": "berth"})
+        self._event(m.name, "start", {"from": current, "via": "berth", **({"parallel": parallel} if parallel else {})})
         try:
             code, body = self._gateway("/v1/berth/switch", {"engine": m.engine or m.lease or m.name, "model": m.name},
                                        timeout=GATEWAY_LOAD_S)
@@ -301,6 +363,7 @@ class Supervisor:
                 body.get("error") or body.get("message") or f"HTTP {code}"
             with self.lock:
                 self.pending.pop(m.name, None)
+                self._choose(m, None)
                 self.state[m.name] = FAILED
                 self.errors[m.name] = f"berth refused the switch: {why}"
             self._event(m.name, "failed", {"error": self.errors[m.name]})
@@ -313,6 +376,8 @@ class Supervisor:
                 return {"status": "unloaded"}
             self.state[m.name] = STOPPING
             self.pending.pop(m.name, None)
+            self._choose(m, None)
+            self.errors.pop(m.name, None)
         self._event(m.name, "stop", {"via": "berth"})
         code, body = self._gateway("/v1/berth/stop", {"engine": m.engine or m.lease or m.name}, timeout=300)
         end = time.time() + 180
@@ -325,8 +390,11 @@ class Supervisor:
         return {"status": self.state[m.name]}
 
     # ------------------------------------------------------------------ control
-    def argv(self, m: Model) -> list[str]:
-        engine = m.engine_argv()
+    def argv(self, m: Model, parallel: int | None = None) -> list[str]:
+        engine = with_parallel(m.engine_argv(), parallel)
+        if self.fleet.gateway and m.parallel:       # what the model's `start` in berth.toml has to be
+            launcher = Path(__file__).resolve().with_name("launch.py")
+            return ["python3", str(launcher), "--choice", str(self.fleet.choice_file(m)), "--", *engine]
         if not (self.fleet.berth and m.lease):
             return engine
         own = f"http://{_loopback(self.fleet.host)}:{self.fleet.port}"
@@ -339,27 +407,32 @@ class Supervisor:
         argv += ["--drain-post", f"{own}/api/models/{m.name}/unload", "--drain-slots", m.base, "--"]
         return argv + engine
 
-    def load(self, name: str) -> dict:
+    def load(self, name: str, parallel: int | None = None) -> dict:
         """Make `name` the model on the card: stop the console's other engine first. Returns once it is started;
-        the watcher follows it to ready."""
+        the watcher follows it to ready. `parallel` is how many requests at once this one start serves; a running model
+        that serves another number is stopped and started again. Without it a load starts the model's own arguments and
+        leaves a running one as it is."""
         m = self.fleet.get(name)
         if m is None:
             raise KeyError(name)
         if self.fleet.gateway:
             with self.switch:
-                return self._load_gw(m)
+                return self._load_gw(m, parallel)
         with self.switch:
+            reload = self._must_reload(m, parallel)
             with self.lock:
-                if self.state[name] in (READY, LOADING, STARTING):
+                if self.state[name] in (READY, LOADING, STARTING) and not reload:
                     return {"status": self.state[name]}
                 if self.state[name] == EXTERNAL:
                     return {"status": "external"}
-                current = next((o for o in self.fleet.models if o.name != name and self.state[o.name] in LIVE), None)
+                current = m if reload else \
+                    next((o for o in self.fleet.models if o.name != name and self.state[o.name] in LIVE), None)
                 self.swap = {"from": current.name if current else None, "to": name,
                              "phase": "draining" if current else "starting", "since": time.time()}
             try:
                 if current is not None:
-                    self._event(current.name, "swap-out", {"to": name})
+                    if not reload:
+                        self._event(current.name, "swap-out", {"to": name})
                     self._stop(current, drain=True)
                 if not os.path.exists(m.binary()):
                     with self.lock:
@@ -370,13 +443,14 @@ class Supervisor:
                 with self.lock:
                     self.swap["phase"] = "starting"
                     self.output[name].clear()
-                    run = EngineRun(m, self.argv(m), self.fleet.data_dir / "logs" / f"{name}.log", self._line)
+                    run = EngineRun(m, self.argv(m, parallel), self.fleet.data_dir / "logs" / f"{name}.log", self._line)
                     self.runs[name] = run
                     self.state[name] = STARTING
                     self.errors.pop(name, None)
-                    if current is not None:
+                    if current is not None and not reload:
                         self.swaps += 1
-                self._event(name, "start", {"from": current.name if current else None, "argv": run.argv})
+                self._event(name, "start", {"from": current.name if current else None, "argv": mask_args(run.argv),
+                                            **({"parallel": parallel} if parallel else {})})
                 return {"status": STARTING}
             finally:
                 with self.lock:
@@ -408,7 +482,7 @@ class Supervisor:
         if drain:                                   # let running requests finish, up to drain_max
             end = time.time() + drain_max
             while time.time() < end and run.alive():
-                slots = get_json(m.base + "/slots", timeout=2.0)
+                slots = get_json(m.base + "/slots", timeout=2.0, key=m.engine_key())
                 if not isinstance(slots, list) or not any(s.get("is_processing") for s in slots):
                     break
                 time.sleep(1.0)
@@ -437,12 +511,3 @@ class Supervisor:
 
 def _loopback(host: str) -> str:
     return "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
-
-
-def _level(line: str) -> str:
-    low = line[:80].lower()
-    if "error" in low or "traceback" in low or "fatal" in low:
-        return "error"
-    if "warn" in low:
-        return "warn"
-    return "info"

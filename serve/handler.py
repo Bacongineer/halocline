@@ -25,9 +25,10 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_l
 from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
+from serve.api import score as score_api
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
-from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
+from serve.security import from_network, host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
 from serve.router import Router
 from serve.service import LOG_FIRST_LINES, LOG_MAX_LINES, QUEUE_BEAT_S, REQUESTS_SHOWN, Service, _debug_req
@@ -39,7 +40,7 @@ CONTROL_BODY_MAX = 64 << 10                 # the unused body of /load and /unlo
 # A refusal's drain holds the connection this long for a body that stops arriving, as _control_body does.
 DRAIN_BODY_S = 2.0
 # What this server offers beyond the OpenAI, Anthropic and llama.cpp APIs, listed under /props "halo"
-CAPABILITIES = ["answer_now", "logprobs", "documents"]
+CAPABILITIES = ["answer_now", "logprobs", "documents", "score"]
 TURN_POLL_S = 0.5                           # how soon a request waiting for its turn notices its client left
 
 
@@ -316,16 +317,27 @@ def make_handler(target: Service | Router):
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
             if key_matches(given, svc.api_key):
                 return True
-            if svc.key_grace and not given:
+            if not given and not self._needs_key():
                 peer = self.client_address[0]
                 if peer not in svc.keyless_warned:          # once per client address, not once per request
                     svc.keyless_warned.add(peer)
-                    print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
-                          f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
+                    print(f"[server] warning: {peer} sent no API key; programs on this machine pass without it "
+                          f"through 0.5.x. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
                 return True
             self._drain_body()
+            if svc.key_grace and not given:
+                peer = "network " + self.client_address[0]
+                if peer not in svc.keyless_warned:
+                    svc.keyless_warned.add(peer)
+                    print(f"[server] error: refused a request with no API key from the network or a proxy (peer "
+                          f"{self.client_address[0]}). Send the key in {svc.key_source}, or start with --no-api-key",
+                          flush=True)
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
+
+        def _needs_key(self) -> bool:
+            """Whether this request must carry the key: in grace, only one from this machine passes without it."""
+            return bool(svc.api_key) and (not svc.key_grace or from_network(self.client_address, self.headers))
 
         def do_GET(self):
             path = self.path.split("?")[0].rstrip("/")
@@ -400,7 +412,7 @@ def make_handler(target: Service | Router):
                 shown = router.shown()
                 load = shown.load_progress()
                 self._json(200, {"status": "ok", "max_context": shown.engine.max_context, "model": shown.model,
-                                 "images": shown.vision is not None, "api_key": bool(svc.api_key) and not svc.key_grace,
+                                 "images": shown.vision is not None, "api_key": self._needs_key(),
                                  "loaded": shown.loaded(), "loading": shown.loading, "service": "halo",
                                  "percent": load.get("percent") if load else None, "swap": router.swap_status()})
             elif path == "/status":
@@ -531,7 +543,7 @@ def make_handler(target: Service | Router):
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer routes name no model: the shown one's tokenizer, as /props describes it
-                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize") else \
+                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize", "/v1/score") else \
                     router.service_for(requested)
                 if self.svc is None:
                     self._unknown_model(path, requested)
@@ -550,6 +562,8 @@ def make_handler(target: Service | Router):
                         self._anthropic(req)
                     elif path == "/v1/messages/count_tokens":
                         self._count_tokens(req)
+                    elif path == "/v1/score":
+                        self._score(req)
                     elif path == "/tokenize":
                         self._tokenize(req)
                     elif path == "/detokenize":
@@ -755,6 +769,19 @@ def make_handler(target: Service | Router):
             except ValueError as e:                          # engine ERR after the stream started: no 400 now
                 err = {"error": {"type": "server_error", "message": str(e)}}
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+
+        def _score(self, req):
+            """POST /v1/score: teacher-forced logprobs of a continuation, nothing generated."""
+            score_api.check(req)
+            self._take_turn(False)
+            self.svc.load()
+            ids, prompt_n, cont_n, thinking = score_api.prepare(self.svc, req)
+            cont_ids = ids[prompt_n:]
+            top_k = req.get("top_k", 0)
+            cancel = self._client_cancel()
+            positions = self.svc.score(ids, prompt_n, top_k, cancel)
+            self._json(200, score_api.response(self.svc, positions, prompt_n, cont_n, cont_ids, top_k,
+                                               req["apply_chat_template"], thinking))
 
         def _responses(self, req):
             """POST /v1/responses (serve/api/responses.py); after the stream starts, errors are response.failed."""

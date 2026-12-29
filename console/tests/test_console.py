@@ -22,6 +22,7 @@ from typing import ClassVar
 from unittest import mock
 
 from console import fleet as fleet_mod
+from console import launch
 from console.server import Console, serve
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -158,6 +159,10 @@ class ConsoleCase(unittest.TestCase):
         self.assertTrue(logs["engine"] or logs["output"])
         one = self.get("/api/models/ModelB")
         self.assertEqual(one["state"], "ready")
+        self.assertIn("/v1/messages", one["facts"]["apis"])                 # read from the engine, not from a list here
+        self.assertEqual(one["facts"]["structured"]["method"], "grammar")
+        self.assertIn("temperature", one["facts"]["sampling"] | {"temperature": None})
+        self.assertIsNone(self.get("/api/models/ModelA")["specs"]["gated"])   # nobody said it passed the gates
         self.assertEqual(one["stats"]["requests"], 1)
 
     def test_5b_stream_sends_deltas(self):
@@ -232,8 +237,27 @@ class ConsoleCase(unittest.TestCase):
             self.assertIn("about.json", names)
             self.assertIn("events.json", names)
             self.assertIn("It failed", z.read("report.md").decode())
+        # the bundle of a built report is that report, whatever happened since
+        self.con.sup._line("ModelA", "error: a line after the preview")
+        req = urllib.request.Request(self.base + "/api/report.zip", data=json.dumps({"id": rep["id"]}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r, zipfile.ZipFile(io.BytesIO(r.read())) as z:
+            self.assertEqual({n: z.read(n).decode() for n in z.namelist()}, {f["name"]: f["text"] for f in rep["files"]})
+        code, old = self.post("/api/report.zip", {"id": "gone"})
+        self.assertEqual(code, 410, old)
         code, bad = self.post("/api/report", {"model": "Nope", "what": "x"})
         self.assertEqual(code, 400, bad)
+
+    def test_9_checks_and_endpoints(self):
+        about = self.get("/api/about")
+        titles = [c["title"] for c in about["checks"]]
+        self.assertIn("The console reads no card", titles)                    # the test host has none
+        self.assertIn("Every model has its engine binary", titles)
+        self.assertIn("This console asks for no API key", titles)
+        for method, path, _ in about["endpoints"]:
+            if method == "GET":
+                with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                    self.assertEqual(r.status, 200, path)
 
 
 class FleetFileCase(unittest.TestCase):
@@ -269,6 +293,471 @@ class FleetFileCase(unittest.TestCase):
             with self.assertRaises(ValueError, msg=text) as cm:
                 self.parse(text)
             self.assertIn(word, str(cm.exception))
+
+
+class FakeBerth:
+    """Berth's gateway as the console uses it: switch runs the engine's fixed start command, stop ends it."""
+
+    def __init__(self, starts):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.starts, self.procs, berth = starts, {}, self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["engine"]
+                if self.path == "/v1/berth/switch":
+                    for other in list(berth.procs):
+                        berth.stop(other)
+                    berth.procs[name] = subprocess.Popen(berth.starts[name], cwd=ROOT, stdout=subprocess.DEVNULL,
+                                                         stderr=subprocess.DEVNULL)
+                else:
+                    berth.stop(name)
+                self.send_response(202)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_port
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self, name):
+        p = self.procs.pop(name, None)
+        if p:
+            p.terminate()
+            p.wait(20)
+
+    def close(self):
+        for name in list(self.procs):
+            self.stop(name)
+        self.httpd.shutdown()
+
+
+# an engine that only knows its own slots: the mock engine takes no --parallel (an engine flag needs a model file)
+SLOT_ENGINE = """
+import argparse, json, signal, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ap = argparse.ArgumentParser()
+ap.add_argument("--host"); ap.add_argument("--port", type=int); ap.add_argument("--alias")
+ap.add_argument("--parallel", type=int, default=1); ap.add_argument("--slot-full-context", action="store_true")
+a = ap.parse_args()
+share = 4096 if a.slot_full_context else 4096 // a.parallel
+GET = {"/health": {"status": "ok", "loaded": True},
+       "/slots": [{"id": i, "n_ctx": share, "is_processing": False} for i in range(a.parallel)]}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *x): pass
+    def say(self, doc):
+        body = json.dumps(doc).encode()
+        self.send_response(200 if doc is not None else 404)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self.say(GET.get(self.path))
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"])); self.say({"choices": []})
+signal.signal(signal.SIGTERM, lambda *x: sys.exit(0))
+ThreadingHTTPServer((a.host, a.port), H).serve_forever()
+"""
+
+
+class ParallelCase(unittest.TestCase):
+    """Parallel is chosen on the page for one load: the engine starts again with it, and the next load is one at a time."""
+
+    def start(self, berth: bool, through_launcher: bool = True):
+        import threading
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        port, self.pa, self.pb = free_port(), free_port(), free_port()
+        fake = FakeBerth({}) if berth else None
+        gw = f'gateway = "http://127.0.0.1:{fake.port}"\n' if berth else ""
+        engine = Path(tmp.name) / "engine.py"
+        engine.write_text(SLOT_ENGINE)
+        args = f'"{engine}"'
+        path = Path(tmp.name) / "fleet.toml"
+        path.write_text(f'[console]\nport = {port}\ndata = "{tmp.name}/data"\n{gw}\n' + "".join(
+            f'[[model]]\nname = "{n}"\nrelease = "{ROOT}"\nexe = "{sys.executable}"\nport = {p}\nargs = [{args}]\n{x}\n'
+            for n, p, x in (("A", self.pa, "parallel = [3, 2]"), ("B", self.pb, ""))))
+        fleet = fleet_mod.load(str(path))
+        self.con = Console(fleet, telemetry=FakeTelemetry())
+        httpd = serve(self.con, "127.0.0.1", port)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{port}"
+        self.addCleanup(httpd.shutdown)
+        self.addCleanup(self.con.col.stopping.set)
+        self.addCleanup(self.con.sup.shutdown)
+        if berth:
+            for m in fleet.models:
+                argv = self.con.sup.argv(m)
+                fake.starts[m.name] = argv if through_launcher else m.engine_argv()
+            self.addCleanup(fake.close)
+
+    def post(self, path, body=None):
+        return ConsoleCase.post(self, path, body)
+
+    def ready(self, name, slots, port):
+        end = time.time() + 60
+        while time.time() < end:
+            if self.con.sup.state[name] == "ready" and not self.con.sup.switch.locked():
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/slots", timeout=5) as r:
+                    rows = json.loads(r.read())
+                if len(rows) == slots:
+                    return rows
+            time.sleep(0.1)
+        self.fail(f"{name} is not ready with {slots}: {self.con.sup.state} {self.con.sup.errors}")
+
+    def check_the_choice_holds_for_one_load(self):
+        code, body = self.post("/api/models/A/load")
+        self.assertEqual(code, 202, body)
+        self.ready("A", 1, self.pa)                              # a plain load serves one at a time
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 202)
+        rows = self.ready("A", 2, self.pa)                       # a running model starts again with the choice
+        self.assertEqual({r["n_ctx"] for r in rows}, {4096})     # each request keeps the whole context
+        self.assertEqual(self.con.sup.swaps, 0)                  # and that is no swap
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 202)
+        time.sleep(1)
+        starts = [e for e in self.con.history.events(0, 50) if e["kind"] == "start"]
+        self.assertEqual(len(starts), 2, "the same value again reloaded the model")
+        self.assertEqual(self.post("/api/models/A/load")[0], 202)
+        self.ready("A", 2, self.pa)                              # a plain load leaves a running model as it is
+        self.assertEqual(self.post("/api/models/B/load")[0], 202)
+        self.ready("B", 1, self.pb)
+        code, body = self.post("/v1/chat/completions", {"model": "A", "max_tokens": 4,
+                                                        "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(code, 200, body)
+        self.ready("A", 1, self.pa)                              # swapped back by a request: one at a time again
+        self.assertFalse(self.con.sup.errors)
+
+    def test_the_console_starts_the_engine(self):
+        self.start(berth=False)
+        self.check_the_choice_holds_for_one_load()
+
+    def test_berth_starts_the_engine(self):
+        self.start(berth=True)
+        self.check_the_choice_holds_for_one_load()
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())
+
+    def test_a_berth_start_without_the_launcher_says_so(self):
+        self.start(berth=True, through_launcher=False)
+        self.post("/api/models/A/load", {"parallel": 2})
+        self.ready("A", 1, self.pa)
+        self.assertIn("console/launch.py", self.con.sup.errors["A"])
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())     # nor does it wait for later
+
+    def test_a_berth_model_that_does_not_stop_is_not_reloaded(self):
+        self.start(berth=True)
+        self.post("/api/models/A/load")
+        self.ready("A", 1, self.pa)
+        with mock.patch.object(self.con.sup, "_unload_gw", return_value={"status": "ready"}):
+            res = self.con.sup.load("A", 2)
+        self.assertIn("still answering", res["error"])
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())
+
+    def test_refused(self):
+        self.start(berth=False)
+        for name, n, word in (("A", 4, "offers 1, 2, 3"), ("A", "2", "offers"), ("A", True, "offers"), ("A", 2.0, "offers"),
+                              ("B", 2, "offers no other value")):
+            code, body = self.post(f"/api/models/{name}/load", {"parallel": n})
+            self.assertEqual(code, 400, body)
+            self.assertIn(word, body["error"]["message"])
+        self.con.sup.state["A"] = "loading"
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 409)
+        self.assertEqual(self.con.sup.runs, {})
+
+    def test_the_fleet_file(self):
+        def one(extra, args='"serve", "x-35B-A3B.halo", "--kv", "int8"'):
+            import tomllib
+            text = f'[[model]]\nname = "A"\nrelease = "r"\nport = 8001\nargs = [{args}]\n{extra}\n'
+            return fleet_mod.parse(tomllib.loads(text), Path("/srv")).models[0]
+        self.assertEqual(one("parallel = [3, 2]").parallel_view(), {"default": 1, "options": [1, 2, 3], "why": None})
+        self.assertEqual(one("").parallel_view()["options"], [])
+        view = one("parallel = [2]", '"serve", "x-35B-A3B.halo", "--kv", "k8v4"').parallel_view()
+        self.assertEqual((view["options"], view["why"]), ([], "its k8v4 KV serves one request at a time"))
+        self.assertEqual(one("", '"serve", "a.halo", "--parallel", "2"').parallel_view()["default"], 2)
+        for extra, args in (("parallel = 2", ""), ("parallel = [1]", ""), ("parallel = [9]", ""), ("parallel = [true]", ""),
+                            ("parallel = [2]", '"--parallel", "2"'), ("parallel = [2]", '"--parallel=2"')):
+            with self.assertRaises(ValueError, msg=extra + args):
+                one(extra, args)
+
+    def test_the_launcher_takes_a_choice_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "A"
+
+            def run():
+                out = subprocess.run([sys.executable, str(ROOT / "console" / "launch.py"), "--choice", str(f), "--",
+                                      sys.executable, "-c", "import sys; print(sys.argv[1:])", "serve"],
+                                     capture_output=True, text=True, timeout=20, cwd=tmp)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                return out.stdout.splitlines()[-1]
+            plain = "['serve']"
+            self.assertEqual(run(), plain)
+            f.write_text("2")
+            self.assertEqual(run(), "['serve', '--parallel', '2', '--slot-full-context']")
+            self.assertEqual(run(), plain)
+            for bad in ("1", "9", "-2", "two", "2; rm", ""):
+                f.write_text(bad)
+                self.assertEqual(run(), plain, bad)
+            f.write_text("2")
+            old = time.time() - launch.CHOICE_S - 5
+            os.utime(f, (old, old))
+            self.assertEqual(run(), plain)
+            self.assertFalse(f.exists())
+
+
+class KeyedEngineCase(unittest.TestCase):
+    """An engine started with its own key answers 401 to a request without it (#237): the console sends the key on its
+    own reads too, so the page has figures and a stop sees the running requests."""
+
+    KEY = "halo-test-key/with+odd=chars"
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.port, cls.pe = free_port(), free_port()
+        path = Path(cls.tmp.name) / "fleet.toml"
+        path.write_text(f'[console]\nport = {cls.port}\ndata = "{cls.tmp.name}/data"\n\n[[model]]\nname = "Keyed"\n'
+                        f'release = "{ROOT}"\nexe = "{sys.executable}"\nport = {cls.pe}\n'
+                        f'args = ["-m", "serve.server", "--mock-engine", "--api-key", "{cls.KEY}"]\n')
+        cls.con = Console(fleet_mod.load(str(path)), api_key="page key;%", telemetry=FakeTelemetry())
+        cls.httpd = serve(cls.con, "127.0.0.1", cls.port)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.con.sup.load("Keyed")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.con.sup.shutdown()
+        cls.con.col.stopping.set()
+        cls.tmp.cleanup()
+
+    def get(self, path, headers=None):
+        req = urllib.request.Request(self.base + path, headers=headers or {"x-api-key": "page key;%"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.read().decode()
+
+    def wait(self, cond, what, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return
+            time.sleep(0.25)
+        self.fail(f"timed out waiting for {what}")
+
+    def test_who_passes_without_the_key(self):
+        def status(headers, path="/api/about", data=None):
+            req = urllib.request.Request(self.base + path, data=data, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                e.close()
+                return e.code
+        host = f"127.0.0.1:{self.port}"
+        key = {"x-api-key": "page key;%"}
+        proxied = {"X-Forwarded-For": "100.64.0.9", "Host": "box.tailnet.ts.net"}
+        page = {"Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}
+        other = {"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}
+        self.assertEqual(status({}), 401)                   # a key given on purpose: this machine needs it too
+        self.con.local_without_key = True
+        try:
+            for name, headers, want in (("program here", {}, 200), ("the page here", page, 200),
+                                        ("stale cookie here", {"Cookie": "hc_key=old"}, 200),
+                                        ("placeholder key here", {"Authorization": "Bearer none"}, 200),
+                                        ("proxied", proxied, 401), ("proxied with a wrong key", {**proxied, "x-api-key": "none"}, 401), ("proxied with key", {**proxied, **key}, 200),
+                                        ("proxied with cookie", {**proxied, "Cookie": "hc_key=page%20key%3B%25"}, 200),
+                                        ("rebinding name", {"Host": "evil.example"}, 401), ("another site", other, 401)):
+                with self.subTest(name):
+                    self.assertEqual(status(headers), want)
+            self.assertEqual(status({**other, "Content-Type": "text/plain"}, "/v1/chat/completions", b"{}"), 401)
+            self.assertEqual(status(proxied, "/health"), 200)
+        finally:
+            self.con.local_without_key = False
+
+    def test_metrics_arrive_and_the_page_cookie_is_decoded(self):
+        self.wait(lambda: json.loads(self.get("/api/state"))["metrics"] is not None, "metrics of a keyed engine")
+        self.assertFalse(json.loads(self.get("/api/state"))["metrics_refused"])
+        self.assertTrue(self.get("/api/state", {"Cookie": "hc_key=page%20key%3B%25"}))
+        # an engine that refuses the key says so instead of looking idle
+        self.con.fleet.models[0].args[-1] = "another-key"
+        try:
+            self.wait(lambda: json.loads(self.get("/api/state"))["metrics_refused"], "the refusal")
+        finally:
+            self.con.fleet.models[0].args[-1] = self.KEY
+
+
+class RedactorCase(unittest.TestCase):
+    """What a report must never carry, in the forms the logs, the events and the arguments hold it."""
+
+    def test_private_values_go(self):
+        from console.support import Redactor
+        red = Redactor(["fleet-key-1"], "deepbox", "/home/alice")
+        for text, gone in (
+                ("HALOCLINE_API_KEY=abc123xyz", "abc123xyz"), ('"api_key": "mysecret1"', "mysecret1"),
+                ('["--api-key", "hunter2x"]', "hunter2x"), ("--api-key=hunter2x", "hunter2x"), ("--api-key hunter2x", "hunter2x"),
+                ("https://bob:hunter2@host/x", "hunter2"), ("ghp_" + "a1" * 15, "a1a1"), ("halo-" + "Zx9_" * 11, "Zx9_"),
+                ("discord.com/api/webhooks/12/abC-d", "abC-d"), ("sent fleet-key-1 to it", "fleet-key-1"),
+                ("/home/alice/packs", "alice"), ("/mnt/home/bob/x", "bob"), ("C:\\Users\\bob\\x", "bob"), ("/data/alice/p", "alice"),
+                ("on deepbox now", "deepbox"), ("peer 10.0.0.12)", "10.0.0.12"), ("fd7a:115c:a1e0::e32a:6152", "a1e0"),
+                ("[server] raw: 'the model said this'", "said"),
+                ("[server] req openai: msgs=2 prompt_tokens=9 last='user':'my private words'", "private")):
+            self.assertNotIn(gone, red(text), text)
+        self.assertGreater(red.counts["keys"], 5)
+        self.assertGreater(red.counts["paths"], 3)
+
+    def test_the_facts_stay(self):
+        from console.support import Redactor
+        red = Redactor([], "deepbox", "/home/alice")
+        for text in ("driver 615.78.08, kernel 7.3.6-17", "http://127.0.0.1:8092/v1", "12:19:38 0000:01:00.0",
+                     "--turn-token 151644 eos_token=151645", "start with --no-api-key to keep it open",
+                     "Authorization: Bearer <key>", "--api-key-file /etc/k", "acc=65%  tokens: 5"):
+            self.assertEqual(red(text), text)
+        self.assertEqual(red.tree({"argv": ["--api-key", "x"], "n": 3, "none": None})["n"], 3)
+        self.assertFalse(red.counts)
+
+
+class MaskedArgsCase(unittest.TestCase):
+    def test_a_key_in_args_reaches_no_page_history_or_bundle(self):
+        import collections
+        import threading
+
+        from console import support
+        from console.collector import Collector
+        from console.history import History
+        from console.supervisor import Supervisor
+        with tempfile.TemporaryDirectory() as d:
+            f = fleet_mod.parse({"console": {"data": d}, "model": [{"name": "A", "release": "/opt/r", "port": 8001, "args":
+                                [str(Path(d) / "no.halo"), "--api-key", "very-secret-key", "--turn-token", "151644"]}]}, Path("/"))
+            con = Console.__new__(Console)
+            con.fleet, con.api_key, con.started, con.reports_lock = f, None, 0.0, threading.Lock()
+            con.local_without_key = False
+            con.reports = collections.OrderedDict()
+            con.history = History(Path(d) / "h.sqlite3")
+            self.addCleanup(con.history.db.close)
+            con.sup = Supervisor(f, con.history)
+            con.sup.stopping.set()
+            con.col = Collector.__new__(Collector)
+            con.col.tel, con.col.lock, con.col.metrics = FakeTelemetry(), threading.Lock(), {}
+            con.col.engine_logs, con.col.host = collections.defaultdict(list), {}
+            # an event stored by a console that did not mask, and a log line that repeats the command
+            con.history.event("A", "start", {"argv": ["halocline", "--api-key", "very-secret-key"]})
+            con.sup._line("A", "[server] error: bad flags: --api-key very-secret-key --spec")
+            self.assertNotIn("very-secret-key", json.dumps(con.sup.snapshot()))
+            self.assertIn("151644", f.models[0].public()["args"])
+            self.assertNotIn("very-secret-key", json.dumps(con.history_view("15m", None)))
+            rep = support.report(con, {"what": "```\nfence", "model": "A"})
+            self.assertNotIn("very-secret-key", json.dumps(rep))
+            for f_ in rep["files"]:
+                if f_["name"].endswith(".json"):
+                    json.loads(f_["text"])
+            self.assertIn("bad flags", rep["fields"]["logs"])
+            # nothing held for the model (Berth started it, or no page was open): the engine's own log stands in
+            con.sup.output["A"].clear()
+            self.assertIn("No log", support.report(con, {"what": "x", "model": "A"})["log_note"])
+            own = Path(d) / "engine.log"
+            own.write_text("halo load: cuda0 1 2\nhalo serve: error: no room for the KV cache\nhalo: bye\n")
+            with mock.patch.object(support, "_engine_log", lambda spec: own):
+                rep = support.report(con, {"what": "x", "model": "A"})
+            self.assertEqual(rep["fields"]["logs"], "halo serve: error: no room for the KV cache")
+            self.assertIn("engine's own log", rep["log_note"])
+            self.assertIn("logs/A.engine.log", [f_["name"] for f_ in rep["files"]])
+
+    def test_the_log_keeps_its_end_and_its_fence(self):
+        from console.support import _block, _clip_head, _issue_url
+        log = "\n".join(f"line {i}" for i in range(5000))
+        self.assertTrue(_clip_head(log, 1000).endswith("line 4999"))
+        url, short = _issue_url("t", {"what": "w", "logs": log})
+        self.assertTrue(short)
+        self.assertIn("line+4999", url)
+        self.assertLess(len(url), 7300)
+        self.assertEqual(_block("a ``` b")[0], "````text")
+
+
+class LinksCase(unittest.TestCase):
+    def test_every_link_is_one_the_repository_names(self):
+        from console.support import DOCS, GITHUB, LINKS
+        text = "".join((ROOT / f).read_text() for f in ("README.md", "SUPPORT.md", "SECURITY.md", ".github/ISSUE_TEMPLATE/config.yml"))
+        for name, url in LINKS.items():
+            if url.startswith(DOCS):
+                self.assertTrue((ROOT / "docs" / url[len(DOCS) + 1:].split("#")[0]).is_file(), name)
+            elif url.startswith(GITHUB + "/issues/new?template="):
+                self.assertTrue((ROOT / ".github" / "ISSUE_TEMPLATE" / url.rsplit("=", 1)[1]).is_file(), name)
+            elif url.startswith((GITHUB + "/issues", GITHUB + "#", GITHUB + "/blob/main/SUPPORT.md")):
+                continue
+            else:
+                self.assertIn(url, text, name)
+
+
+class ReferenceCase(unittest.TestCase):
+    def test_a_flag_is_explained_in_the_documentations_words(self):
+        from console.support import settings
+        rows = {r["flag"]: r for r in settings(["serve", "a.halo", "--spec", "8", "--long-context", "--api-key", "x", "--nope", "1"])}
+        self.assertEqual(rows["--spec"]["value"], "8")
+        self.assertIn("Verify windows", rows["--spec"]["what"])
+        self.assertIsNone(rows["--long-context"]["value"])
+        self.assertEqual(rows["--api-key"]["value"], "[hidden]")
+        self.assertIsNone(rows["--nope"]["what"])
+
+
+class FailedStartCase(unittest.TestCase):
+    def test_the_card_names_the_engines_reason(self):
+        from console.history import History
+        from console.supervisor import Supervisor
+        with tempfile.TemporaryDirectory() as d:
+            script = 'echo "halo serve: error: needs 24310 MiB"; echo "[server] error: refused"; exit 78'
+            f = fleet_mod.parse({"console": {"data": d}, "model": [{"name": "A", "release": d, "exe": "/bin/sh",
+                                "port": free_port(), "args": ["-c", script]}]}, Path("/"))
+            history = History(Path(d) / "h.sqlite3")
+            self.addCleanup(history.db.close)
+            sup = Supervisor(f, history, poll_s=0.1)
+            self.addCleanup(sup.stopping.set)
+            sup.load("A")
+            end = time.time() + 20
+            while sup.state["A"] != "failed" and time.time() < end:
+                time.sleep(0.1)
+            self.assertEqual(sup.errors.get("A"), "exited with code 78: needs 24310 MiB")
+
+
+class PageCase(unittest.TestCase):
+    """The page's files against each other: no browser, so only what a wrong name would break."""
+
+    WEB = ROOT / "console" / "web"
+
+    def setUp(self):
+        import re
+        self.re = re
+        self.html = (self.WEB / "index.html").read_text()
+        self.js = (self.WEB / "app.js").read_text()
+        self.terms = set(re.findall(r"^    (\w+): \[", (ROOT / "serve" / "web" / "terms.js").read_text(), re.M))
+
+    def test_every_term_has_an_explanation(self):
+        used = set(self.re.findall(r'data-term="(\w+)"', self.html)) | set(self.re.findall(r'\bT\("(\w+)"', self.js)) \
+            | set(self.re.findall(r'\b(?:t|term): "(\w+)"', self.js))
+        self.assertGreater(len(used), 30)
+        self.assertEqual(used - self.terms, set())
+
+    def test_every_id_the_script_names_is_on_the_page(self):
+        ids = set(self.re.findall(r'\bid="([\w-]+)"', self.html))
+        self.assertEqual(set(self.re.findall(r'\$\("([\w-]+)"\)', self.js)) - ids, set())
+        self.assertEqual(len(self.re.findall(r'\bid="', self.html)), len(ids))
+
+    def test_no_chat_and_nothing_from_another_host(self):
+        self.assertNotIn("<iframe", self.html)
+        for name in ("index.html", "app.js", "charts.js", "app.css", "sw.js"):
+            text = (self.WEB / name).read_text()
+            self.assertIsNone(self.re.search(r'(?:src|import|url\()\s*=?\s*["\']?https?://', text), name)
+        self.assertNotIn("fetch(\"v1/", self.js)               # the page reads figures; it sends no prompt
+
+
+class VersionCase(unittest.TestCase):
+    def test_the_console_states_the_projects_version(self):
+        import re
+
+        from console import __version__
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertEqual(__version__, re.search(r"project\(halocline VERSION (\S+)", cmake)[1])
 
 
 class HoldersCase(unittest.TestCase):
