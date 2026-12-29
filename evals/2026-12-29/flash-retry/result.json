@@ -1,0 +1,41 @@
+[
+  {
+    "case": "split",
+    "canonical": 1118,
+    "physical": 1118,
+    "held": 0,
+    "reused": 0,
+    "turn": 1111,
+    "output": 64,
+    "finish": "stop",
+    "prefill_ms": 986.7,
+    "decode_ms": 881.7,
+    "ids_sha256": "df53f0f426e2b9248a732e89845deed33508ad372a0c634e0b2b160623433f2f"
+  },
+  {
+    "case": "normal",
+    "canonical": 1117,
+    "physical": 1118,
+    "held": 1181,
+    "reused": 1111,
+    "turn": 1111,
+    "output": 64,
+    "finish": "stop",
+    "prefill_ms": 39.0,
+    "decode_ms": 859.1,
+    "ids_sha256": "df53f0f426e2b9248a732e89845deed33508ad372a0c634e0b2b160623433f2f"
+  },
+  {
+    "case": "follow",
+    "canonical": 1273,
+    "physical": 1274,
+    "held": 1181,
+    "reused": 1181,
+    "turn": 1111,
+    "output": 64,
+    "finish": "stop",
+    "prefill_ms": 308.4,
+    "decode_ms": 933.8,
+    "ids_sha256": "df53f0f426e2b9248a732e89845deed33508ad372a0c634e0b2b160623433f2f"
+  }
+]

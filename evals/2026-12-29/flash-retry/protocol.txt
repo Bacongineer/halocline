@@ -1,0 +1,223 @@
+auto flags: resident 42.3 GB
+INFO logit_bias=248320 context=4096 kv=int8 kv_resident=0 expert_slots=6998 expert_cache_mib=16404 expert_slots_primary=6998 expert_cache_primary_mib=16404 spec=4 mtp_max=0 lookup=0 vram_free_mib=673 cvec=0 arena_mib=42982 pool_workers=12 pcie_frac=0.55 conversation_cache_mib=0 conversation_cache_slots=4 conversation_cache_min_free_mib=2560 conversation_cache_min_tokens=0 tail_role_token=-1 vram_elastic=0 batch_slots=2 slot_cache=1 slot0_solo=1 solo_any_slot=1 quant=IQ4_XS gpus=0000:01:00.0 engine=0.5.4
+INFO eos_ids=248044,248046
+INFO text_prompt=1
+INFO spill_experts=0 spill_total=24576 spill_bytes=0
+READY 4096 stop
+PROMPT 1 1118
+PMATCH 1 0:0 0:0
+PT 1118 128 1118 128
+RESUME 0
+PL 324 1118 504 642.5
+PP 1111 1118 915 1213.8
+PP 1115 1118 987 1130.1
+REUSED 0
+T 16
+T 15
+T 16
+T 11
+T 16
+T 15
+T 17
+T 11
+T 16
+T 15
+T 18
+T 11
+T 16
+T 15
+T 19
+T 11
+T 16
+T 15
+T 20
+T 11
+T 16
+T 15
+T 21
+T 11
+T 16
+T 15
+T 22
+T 11
+T 16
+T 15
+T 23
+T 11
+T 16
+T 15
+T 24
+T 11
+T 16
+T 16
+T 15
+T 11
+T 16
+T 16
+T 16
+T 11
+T 16
+T 16
+T 17
+T 11
+T 16
+T 16
+T 18
+T 11
+T 16
+T 16
+T 19
+T 11
+T 16
+T 16
+T 20
+T 11
+T 16
+T 16
+T 21
+T 248046
+DONE 64 1118 986.7 881.7 stop 48 48 0 7806 32160 18139 0 0.0 1118 0
+PROMPT 2 1117
+PMATCH 2 1111:1181 0:0
+PT 1117 128 1118 128
+RESUME 1111
+PP 1115 1118 39 102.8
+REUSED 1111
+T 16
+T 15
+T 16
+T 11
+T 16
+T 15
+T 17
+T 11
+T 16
+T 15
+T 18
+T 11
+T 16
+T 15
+T 19
+T 11
+T 16
+T 15
+T 20
+T 11
+T 16
+T 15
+T 21
+T 11
+T 16
+T 15
+T 22
+T 11
+T 16
+T 15
+T 23
+T 11
+T 16
+T 15
+T 24
+T 11
+T 16
+T 16
+T 15
+T 11
+T 16
+T 16
+T 16
+T 11
+T 16
+T 16
+T 17
+T 11
+T 16
+T 16
+T 18
+T 11
+T 16
+T 16
+T 19
+T 11
+T 16
+T 16
+T 20
+T 11
+T 16
+T 16
+T 21
+T 248046
+DONE 64 1118 39.0 859.1 stop 48 48 1111 7806 32160 18139 0 0.0 7 0
+PROMPT 3 1273
+PMATCH 3 1181:1181 0:0
+PT 1273 128 1274 128
+RESUME 1181
+PL 1182 1274 6 154.8
+PP 1267 1274 247 348.6
+PP 1271 1274 308 291.9
+REUSED 1181
+T 16
+T 15
+T 16
+T 11
+T 16
+T 15
+T 17
+T 11
+T 16
+T 15
+T 18
+T 11
+T 16
+T 15
+T 19
+T 11
+T 16
+T 15
+T 20
+T 11
+T 16
+T 15
+T 21
+T 11
+T 16
+T 15
+T 22
+T 11
+T 16
+T 15
+T 23
+T 11
+T 16
+T 15
+T 24
+T 11
+T 16
+T 16
+T 15
+T 11
+T 16
+T 16
+T 16
+T 11
+T 16
+T 16
+T 17
+T 11
+T 16
+T 16
+T 18
+T 11
+T 16
+T 16
+T 19
+T 11
+T 16
+T 16
+T 20
+T 11
+T 16
+T 16
+T 21
+T 248046
+DONE 64 1274 308.4 933.8 stop 48 48 1181 6949 32160 19778 0 0.0 93 0

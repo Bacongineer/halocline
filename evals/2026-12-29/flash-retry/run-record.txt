@@ -1,0 +1,13 @@
+Linux x86-64, Ryzen 9 7950X3D. CPU affinity: 2-7,10-15.
+NVIDIA GeForce RTX 4090, 450 W. Release, sm_89, WERROR=ON. CUDA 13.5.79, GCC 16.2.1.
+Contributor measurements, not the maintainer’s reference machine.
+The merged matcher is d5ccca0 on main. One cold engine. No throughput comparison.
+Input SHA-256:
+Sparse pack  d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Expert map   c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50
+
+MAIN 1bb99ad3e4cda7f4eca591312be439e195266fbe tree 2f603486946b591216e770f9156d455fab9d825e
+MAIN SHA-256 1c4be535bc2c1cfb560368ecd809d1369c4ddf20f7d9c04178a0534f3f1593e6
+
+starts.jsonl: UTC, load, resources and commands at admission. Load can affect host work and elapsed time.
+SRC names the source roots above. PACKS contains the model files. OUT is a fresh output directory.
