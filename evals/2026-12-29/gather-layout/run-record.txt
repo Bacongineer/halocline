@@ -1,0 +1,9 @@
+Linux x86-64, Ryzen 9 7950X3D. CPU affinity: 2-7,10-15.
+NVIDIA GeForce RTX 4090, 450 W. Release, sm_89, WERROR=ON. CUDA 13.5.79, GCC 16.2.1.
+Contributor measurements, not the maintainer’s reference machine.
+prefill_layout_test SHA-256 102846ff841291fca107c42b3134b1f9939a5b5ad75364d61988b7c2a49ac339
+
+P219 1f5185a9a5a5a21adf8a3403d3db73b5b9265505 tree f3f9f94d8a7796b0f835c650a13805346629c7b3
+
+starts.jsonl: UTC, load, resources and commands at admission. Load can affect host work and elapsed time.
+SRC names the source roots above. PACKS contains the model files. OUT is a fresh output directory.
