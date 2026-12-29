@@ -55,18 +55,26 @@ Compare future changes against the current build **in the same precision mode**.
 
 Build the compact NemoChonk pack with
 `python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --mmproj MMPROJ.gguf --out PACK.halo`.
-The companion MTP and BF16 Pixtral mmproj GGUFs are optional; without the MTP GGUF the pack has the 28 target expert
-layers and needs `--spec 0`, and without the mmproj GGUF the pack is text-only. The route takes one main GGUF and
-optional MTP and mmproj GGUFs, plus `--out`, `--name`, `--force` and `--dry-run`. It rejects `--no-vision`,
-`--sections-from`, `--mtp-dense` and `--draft-vocab`. The converter keeps quantized trunk tensors and native IQ target
-expert blobs in their source GGUF encodings (`native_gguf_iq`), converts the companion MTP layer's dense tensors and
-MXFP4 experts, maps the llama.cpp Pixtral projector names and F32 tensors into the pack's BF16 `vision/mmproj` section,
-and reconstructs `tokenizer/tekken.json` from the GGUF BPE metadata. It does not expand the trunk to BF16 or pad the
-target experts to MXFP4 slots: the local IQ3_S pack is 45,021,923,566 bytes against the 39,965,122,144-byte main GGUF,
-3,530,486,464-byte MTP GGUF and 3,375,478,720-byte mmproj GGUF. Its `gguf` section is 4,330,037,248 bytes (1,081
-tensors), its `experts` section is 37,320,916,992 bytes (28 native IQ layers plus the MXFP4 MTP layer, 512 experts
-each), and its `vision/mmproj` section is 3,339,257,984 bytes (276 tensors). The MTP layer gives the pack its drafter;
-use the default `--spec` or `--spec 0` to disable drafting.
+For a split GGUF, pass only shard 1 to `--gguf`. Keep the other shards in the same directory.
+The 28 target layers can use native IQ or MXFP4 experts. Do not mix the two formats across target matrices.
+See the [pack layout](model-file.md#nemochonk-native-pack) and [converter options](model-file.md#writing-a-pack).
+
+Both companions are optional. Without MTP, use `--spec 0`. Without a projector, the pack supports only text.
+The converter maps the Pixtral projector names and F32 tensors to the BF16 `vision/mmproj` section.
+It treats an absent `clip.projector.gelu_tanh_approximate` key as true and rejects an explicit false value.
+It converts the MTP layer's dense tensors and MXFP4 experts and reconstructs `tokenizer/tekken.json` from the GGUF BPE metadata.
+
+The IQ3_S pack preserves the quantized trunk and the native IQ target experts (`native_gguf_iq`) without MXFP4 padding.
+The local pack contains 45,021,923,566 bytes.
+Its source files contain 39,965,122,144 bytes (main GGUF), 3,530,486,464 bytes (MTP GGUF) and 3,375,478,720 bytes (mmproj GGUF).
+
+| Section | Bytes | Contents |
+|---|---:|---|
+| `gguf` | 4,330,037,248 | 1,081 tensors |
+| `experts` | 37,320,916,992 | 28 native IQ layers and one MXFP4 MTP layer, each with 512 experts |
+| `vision/mmproj` | 3,339,257,984 | 276 tensors |
+
+The MTP layer provides the drafter. Keep the default `--spec` for drafting or use `--spec 0` to disable it.
 Native IQ target experts and the MTP layer use the GPU expert cache.
 The CPU pool can process cache misses when the expert weights reside in RAM.
 `--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices, not the source-quantized trunk or experts.

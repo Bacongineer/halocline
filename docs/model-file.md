@@ -243,11 +243,14 @@ python3 tools/convert/convert.py --checkpoint DIR [--drafter DFLASH2] --out MODE
 python3 tools/convert/mtp_fetch.py fetch --out DIR
 python3 tools/convert/convert.py --gguf MODEL-00001-of-0000N.gguf --mmproj MMPROJ.gguf --mtp-source DIR --out MODEL.halo
 
-# a NemoChonk GGUF: one main file plus optional companion MTP and mmproj GGUFs
+# NemoChonk: pass the main file or its first shard. Both companion files are optional.
 python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --mmproj MMPROJ.gguf --out MODEL.halo
 ```
 
-For the qwen routes without a projector, pass `--no-vision`. A NemoChonk GGUF route takes one main GGUF and optional
-`--mtp-source` and `--mmproj` companions, plus `--out`, `--name`, `--force` and `--dry-run`; without `--mmproj` it is
-text-only, and `--no-vision`, section-copy, `--mtp-dense` and `--draft-vocab` are rejected. `--sections-from BASE.halo`
-copies the drafter and vision sections of a pack byte for byte and regenerates `vision/text_vocab`.
+For Qwen without a projector, pass `--no-vision`. On supported routes, `--sections-from BASE.halo` copies the drafter
+and vision sections byte for byte and regenerates `vision/text_vocab`.
+
+For NemoChonk, specify `--gguf` once and give the output path with `--out`.
+For a split main GGUF, specify shard 1 and put all other shards in the same directory.
+The optional arguments are `--mtp-source`, `--mmproj`, `--name`, `--force` and `--dry-run`.
+Omit `--mmproj` for a text-only pack. NemoChonk rejects `--no-vision`, `--sections-from`, `--mtp-dense` and `--draft-vocab`.
