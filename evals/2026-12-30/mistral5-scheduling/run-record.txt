@@ -1,0 +1,16 @@
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7 and 10-15. One RTX 4090 at 450 W, sm_89.
+Release, GCC 16.2.1, CUDA 13.5.79, WERROR=ON, BUILD_TESTING=ON.
+Measured source: e8eb8f9282693f276e1dbc21f72fcbb359451c4a plus scheduler.patch.xz for all policies, including drain.
+Model: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo, 45021923566 bytes, MTP, FP8 KV.
+Profile SHA-256: ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4 (private, not distributed).
+The engine used 6,000 GPU expert slots and 11 CPU workers. Adaptive expert swaps were off.
+The original build replaced session_engine.cpp.o in libserve_shared.a before linking each executable.
+variants.json records [M_ROWS, M_WINDOWS, M_MILLI] and SHA-256 digests for each build.
+starts.jsonl records native arguments, load, service start, restart count, recovery, probe and binary digest per job.
+BIN, PACK and PROFILE replace local paths. Several jobs can share one lease and recovery.
+The command below shows the equivalent clean build for r6144t125 in a disposable checkout of the measured source.
+Set EVAL to this directory in the evidence checkout. Use the other parameter triples for the remaining trials.
+
+xz -dc "$EVAL/scheduler.patch.xz" | git apply -
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DWERROR=ON -DBUILD_TESTING=ON -DCMAKE_CXX_FLAGS='-DM_ROWS=6144 -DM_WINDOWS=0 -DM_MILLI=125'
+cmake --build build --target halocline

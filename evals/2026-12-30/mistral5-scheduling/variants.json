@@ -1,0 +1,42 @@
+{
+  "drain": {
+    "exe": "faee8dbbf40809bc33a2d4b2a089a078d8e1a5f19fd9b830e0d8c067d0e02d10",
+    "parameters": [
+      0,
+      0,
+      0
+    ],
+    "member": "9f5d4a3c83cc852ee0fd47d4999030ce577d3b7d11816eb2b4a14ba7f6578fd9",
+    "archive": "0b8a1b30013d0ee40001764632d449bb14a34e08dfdd694b7b79d8d397a30583"
+  },
+  "r16384t125": {
+    "exe": "f5266cfecd9d3385b3bd32d6881f272229b104e7398fc33846ef722fe1fcaaff",
+    "parameters": [
+      16384,
+      0,
+      125
+    ],
+    "member": "807abd36b62509d2be23dafd5bf4f9dcf31c3ba82a6b52d4d00e1b7d65b3b8f8",
+    "archive": "aba1f4a5ae520441524a5430e4c3897ee2d92f11583ba52d3ca61ff83f4c622f"
+  },
+  "r6144t125": {
+    "exe": "a2a89939167c801aa419c3ade89683efc0dd83c6093e24515ffb65a92f940fd4",
+    "parameters": [
+      6144,
+      0,
+      125
+    ],
+    "member": "50999a1d9a0099d1bbb76375c100293fa462e528a2119e7971864e7a1b10a0d4",
+    "archive": "937eb9c5e0697c864a21a9ebeead7279d812d095efd2c2553b133730251e1d15"
+  },
+  "r6144w1": {
+    "exe": "c8826c91479015b1fdfd70002306f2f34a7b826d73d98e90dd56113102cc723f",
+    "parameters": [
+      6144,
+      1,
+      0
+    ],
+    "member": "51da1cfc8ea9b923e3032a4cd6c0f2e755b9fa2682daee0db61aa6fe24670bad",
+    "archive": "8a16db172dfb12d46383daf5448217e3288678bd33379557e3d21ff201597cef"
+  }
+}
