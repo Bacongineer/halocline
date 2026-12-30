@@ -23,8 +23,11 @@ What runs today, what each gate proves, and what is still missing. The method pa
 | A restored read keeps greedy output | a reply from a checkpoint equals the first one | `tools/greedy_identity.py BIN BIN --model PACK --repeat 2`; the `DONE` lines must show that a checkpoint was used | tool added in #231; no result recorded here yet |
 | Smoke | the served model answers, streams, calls a tool, and retrieves at 36K and 137K | `lsw.py smoke --long` through llama-swap | all checks pass |
 
-The 7 GPU skips are fixed by the hardware and the packs on disk: four are sm_120-only kernels, one needs two GPUs, one
-needs a 27B pack, and one is the end-to-end generate/prompt test. The ctest summary lists them by name.
+Use `ctest --test-dir build -N -L gpu` to list the GPU tests in your build.
+Report skipped tests separately from passes. Check `build/Testing/Temporary/LastTest.log` for the reasons.
+`window_gemm_two_gpu` needs two GPUs. `generate_prompt_test` needs `models/Qwen3.8-FN-NVFP4.basalt`.
+Set `HALO_QWEN35_PACK` to the 27B pack for the dense tests.
+Set `HALO_QWEN4EXP_PACK` to the Flash-Next pack for `qwen4exp_batch_prefill_test`.
 
 ## What the gates do not cover yet
 
