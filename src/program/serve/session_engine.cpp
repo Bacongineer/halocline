@@ -5,6 +5,7 @@
 #include "decode_loop.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/core/device.hpp"
+#include "halo/platform/file.hpp"
 #include "halo/program/community_row.hpp"
 #include "halo/program/conv_cache.hpp"
 #include "halo/program/probe_rates.hpp"
@@ -390,7 +391,7 @@ public:
     std::optional<halo::spec::SuffixDrafter> sfx;
     /// --draft-log FILE, opened once.
     FILE* draft_log() {
-        static FILE* const f = std::fopen(halo::core::diagnostics().draft_log.c_str(), "a");
+        static FILE* const f = halo::platform::open_file_utf8(halo::core::diagnostics().draft_log, "a");
         return f;
     }
 
@@ -1021,7 +1022,7 @@ void SessionRuntime::enc_command(const std::string& cmd) {
             halo::vision::patchify_video(v.frames, (int) v.indices.size(), v.canvas, geo, patches);
             const int groups = v.groups(), nx = v.canvas.w / 32, ny = v.canvas.h / 32;
             const size_t per = patches.size() / (size_t) groups;
-            std::FILE* fo = std::fopen(opath.c_str(), "wb");
+            std::FILE* fo = halo::platform::open_file_utf8(opath, "wb");
             if (!fo) fail = "cannot write " + opath;
             for (int gi = 0; fail.empty() && gi < groups; ++gi) {
                 const std::vector<float> part(patches.begin() + (ptrdiff_t) (gi * per), patches.begin() + (ptrdiff_t) ((gi + 1) * per));
@@ -1029,7 +1030,7 @@ void SessionRuntime::enc_command(const std::string& cmd) {
                 if (!er.ok()) fail = er.message;
                 else if (!write_record(fo, rows, nx * ny, {nx, ny})) fail = "short write to " + opath;
             }
-            if (fo) std::fclose(fo);
+            if (fo && std::fclose(fo) != 0 && fail.empty()) fail = "cannot write " + opath;
             if (fail.empty())
                 replies.push_back("ENC OK " + std::to_string(groups) + " " + std::to_string(nx) + " " + std::to_string(ny) + " " +
                                   std::to_string(ms_since(te)) + " " +
@@ -1051,10 +1052,9 @@ void SessionRuntime::enc_command(const std::string& cmd) {
             const halo::model::Result er = bytes.empty() ? halo::model::Result{halo::model::Status::Error, "cannot read the image " + words[i]}
                                                            : session().encode_image(bytes.data(), bytes.size(), rows, rows_n, grid);
             if (!er.ok()) { fail = er.message; break; }
-            std::FILE* fo = std::fopen(words[i + 1].c_str(), "wb");
+            std::FILE* fo = halo::platform::open_file_utf8(words[i + 1], "wb");
             const bool ok = fo && write_record(fo, rows, rows_n, grid);
-            if (fo) std::fclose(fo);
-            if (!ok) { fail = "cannot write " + words[i + 1]; break; }
+            if (!fo || std::fclose(fo) != 0 || !ok) { fail = "cannot write " + words[i + 1]; break; }
             replies.push_back("ENC OK " + std::to_string(rows_n) + " " + std::to_string(grid.nx) + " " + std::to_string(grid.ny) + " " +
                               std::to_string(ms_since(te)));
         }
