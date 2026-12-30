@@ -628,7 +628,9 @@ public:
             const int64_t W = block_ ? std::min<int64_t>(m_.w.dflash.window, st_.dctx_cap) : 0;
             const int64_t valid = std::clamp<int64_t>(pos - st_.dctx_from, 0, std::min<int64_t>(W, pos));
             const int64_t head[4] = {st_.rope_delta, pos, st_.tail_cell, valid};
-            s.head.assign((const uint8_t*) head, (const uint8_t*) head + sizeof head);
+            static_assert(sizeof head == kHeadBytes);
+            s.head.resize(kHeadBytes);
+            std::memcpy(s.head.data(), head, sizeof head);
         } else {
             s.head.assign(kHeadBytes, 0);
         }
