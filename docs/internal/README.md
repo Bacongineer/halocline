@@ -18,3 +18,4 @@ research recipe and the reference machine. They record how the engine was built 
 | [`design/parallel-drafters.md`](design/parallel-drafters.md) | 2026-12-29 proposal (planned) for trained parallel drafters (DFlash2, Tether) on the sparse Qwen4 path, with the 27B dense pack question |
 | [`design/shared-prefix-state.md`](design/shared-prefix-state.md) | the 2026-12-29 proposal for sharing parked prefix images across sessions and KV across parallel slots (planned, not built) |
 | [`design/speculative-grammar-masks.md`](design/speculative-grammar-masks.md) | the 2026-12-29 proposal to precompute grammar masks along the speculative draft path (planned, not built) |
+| [`design/conversation-state-compression.md`](design/conversation-state-compression.md) | the 2026-12-29 proposal for lossless compression of parked conversation state (planned, not built) |
