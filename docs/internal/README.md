@@ -17,3 +17,4 @@ research recipe and the reference machine. They record how the engine was built 
 | [`research/qwen4-a3b-plans-2026-12/`](research/qwen4-a3b-plans-2026-12/README.md) | the 2026-12-09 A3B roadmap: pilots with go/no-go thresholds, rejected ideas, corrected facts |
 | [`design/parallel-drafters.md`](design/parallel-drafters.md) | 2026-12-29 proposal (planned) for trained parallel drafters (DFlash2, Tether) on the sparse Qwen4 path, with the 27B dense pack question |
 | [`design/shared-prefix-state.md`](design/shared-prefix-state.md) | the 2026-12-29 proposal for sharing parked prefix images across sessions and KV across parallel slots (planned, not built) |
+| [`design/speculative-grammar-masks.md`](design/speculative-grammar-masks.md) | the 2026-12-29 proposal to precompute grammar masks along the speculative draft path (planned, not built) |
