@@ -18,7 +18,8 @@ from serve.api.errors import error_body
 from serve import ROOT
 from serve.api.anthropic import anthropic_collect, anthropic_events
 from serve.api.documents import sources as document_sources
-from serve.engine.errors import ClientGone, EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
+from serve.engine.errors import ClientGone, EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy, \
+    QUEUE_FULL_CODE, QueueFull
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, checked as checked_bias
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_logprobs
@@ -590,6 +591,8 @@ def make_handler(target: Service | Router):
                 counts = e.fields() if isinstance(e, ExceedsContext) else {}      # an overflow names what to retry at
                 code = "context_length_exceeded" if isinstance(e, ExceedsContext) else None
                 self._json(400, error_body(str(e), code=code, extra=counts))
+            except QueueFull as e:
+                self._json(429, error_body(str(e), "rate_limit_error", code=QUEUE_FULL_CODE))
             except ModelBusy as e:
                 self._json(409, error_body(str(e), "model_busy", code="model_busy"))
             except (GpuBusy, EngineStarting) as e:
@@ -748,6 +751,7 @@ def make_handler(target: Service | Router):
             stop_strings(req)                                 # likewise a bad stop
             ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
                                                        image_access=self._image_access())
+            self.svc.check_queue()
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             chunks = primed(openai_chunks(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
@@ -930,6 +934,7 @@ def make_handler(target: Service | Router):
                 ours = isinstance(e, ExceedsContext)
                 raise ResponsesError(str(e), "input", "context_length_exceeded" if ours else None,
                                      extra=e.fields() if ours else None) from None
+            self.svc.check_queue()
             _debug_req("responses", req, messages, tools, max_new, thinking, len(ids))
             include = req.get("include") if isinstance(req.get("include"), list) else []
             asm = responses_api.Assembler(req, self.svc.model, len(ids), names,
@@ -1048,6 +1053,7 @@ def make_handler(target: Service | Router):
             self.svc.load()
             ids, thinking, max_new = self.svc.prepare(messages, prompt_tools, kw, max_new, force=force,
                                                        image_access=self._image_access())
+            self.svc.check_queue()
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
             events = primed(anthropic_events(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
