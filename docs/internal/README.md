@@ -21,3 +21,4 @@ research recipe and the reference machine. They record how the engine was built 
 | [`design/conversation-state-compression.md`](design/conversation-state-compression.md) | the 2026-12-29 proposal for lossless compression of parked conversation state (planned, not built) |
 | [`design/serve-latency-evals.md`](design/serve-latency-evals.md) | measurement plan (planned, 2026-12-29) for conversation-cache isolation, restore break-even and first-token fairness on the reference card |
 | [`design/prompt-scoring-logprobs.md`](design/prompt-scoring-logprobs.md) | the 2026-12-29 proposal for explicit token-ID logprobs and prompt scoring (planned, not built) |
+| [`design/response-chaining.md`](design/response-chaining.md) | the 2026-12-29 proposal and decision note for optional Responses chaining (`store`, `previous_response_id`, GET/DELETE by id): Halocline today, Hyperflare's bounds, maintainer questions, design if approved |
