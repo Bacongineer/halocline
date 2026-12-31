@@ -1,0 +1,52 @@
+Linux x86-64, Ryzen 9 7950X3D, CPU mask 2-7,10-15. One RTX 4090 at 450 W, sm_89.
+Release, GCC 16.2.1, CUDA 13.5.79, WERROR=ON, BUILD_TESTING=ON.
+
+Each lease starts one native engine. Repetitions use separate processes in one measurement window.
+The lease number gives the order across models. Gaps in this directory belong to the other PR.
+The main phase means the primary test plan, not a build of the upstream main branch.
+Within a launch, A runs 8K, 16K and 32K in sequence. B and C run 64K and 128K separately.
+K means 1,024 tokens. A fresh prompt has zero reuse, not necessarily a cold process.
+For a continuation, append the exact answer including its stop ID, then the next 4,096 IDs.
+The last output ID has not entered the cache. The last input ID starts decode.
+Thus the measured continuation reads exactly 4,096 rows. BADM reports the submitted and reused counts.
+M and N submit a 4K prompt and the target together beside two and four existing streams, respectively.
+The driver submits the arrivals after every existing stream emits at least 96 tokens.
+Whole output bursts can cross that threshold. The traces record the actual counts.
+
+Group time runs from the first native submission to the last completion in the group.
+Target first-token time starts at its own submission. It excludes tokenization, handle creation, model loading and HTTP.
+The worst gap spans consecutive output bursts of an existing stream and intersects the target's first-token wait.
+Results report the median of each metric per case. worst_gap_peak_s is the largest gap across repetitions.
+All Mistral groups qualified. Both submission waves admitted all their slots before their respective first progress records.
+Both rates use the interval from target admission to its final BR progress record, including intervening decode.
+The target rate counts only the target's newly read rows. The existing rate counts tokens emitted by all original streams.
+That denominator continues if a stream finishes early. It is not the speed of uninterrupted decode.
+The first arrival is the 4K prompt in mixed bursts, otherwise the target. Shared pass counts include the other prompt.
+
+Run bash steps.sh in this directory with Python 3.11 or later. No GPU or model is required.
+verify.py checks the native trace and compares every measurement and median with the two CSV files.
+starts.jsonl records the native argv, binary SHA-256, service start, restart counters, recovery and load per launch.
+BIN, PACK and PROFILE replace local paths. The compressed JSON lines pair lease numbers with traces, logs or memory samples.
+Trace times use monotonic nanoseconds. START and SUBMIT are driver markers. Other lines are native output.
+Memory fields: monotonic ns, available RAM, free VRAM, scope anonymous and shared memory, GPU temperature and clock flags.
+Memory uses MiB and temperature uses degrees Celsius. Samples approximately every half second can miss shorter peaks.
+For live replay, use the matching pack and binary on an idle card with a new output directory.
+The replay script writes trace, engine.log and rows.json. It does not stop or restart services.
+
+Measured source: e8eb8f9282693f276e1dbc21f72fcbb359451c4a plus the isolated overlay for all schedules, including drain.
+The later ae22f6ec evaluation commit did not change native code.
+Pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo, 45021923566 bytes, MTP, FP8 KV.
+Expert profile SHA-256: ec38cc111a718eecf461f1514b78864a246ef6dcb444be2447a10c9df926cac4 (private, not distributed).
+The engine placed 6,000 experts on the GPU with 11 CPU workers and no adaptive swaps.
+The original build replaced session_engine.cpp.o in libserve_shared.a before linking each executable.
+variants.json records the binary, archive and object digests and the M_ROWS, M_WINDOWS, M_MILLI triples.
+Use ../../2026-12-30/mistral5-scheduling/run-record.txt and its scheduler.patch.xz with those triples to reproduce the builds.
+
+D adds 256K and its continuation. E uses a fresh 512K prompt only, with the prompt cache off.
+The three schedules run in both orders for A to E. The mixed bursts have one repetition.
+The 128K fresh trials all joined at 97 tokens. Leases 19 to 21 reported a PCIe fraction of 0.55.
+Lease 36 reported 0.27. At 512K, leases 87 to 89 all reported 0.55.
+Use pcie_probe in starts.jsonl for this model. Native INFO did not supply the CSV pcie_fraction field.
+
+Example: replay lease 19, the 128K trial with 16,384 rows and a 12.5% decode target.
+taskset -c 2-7,10-15 python3 -B replay.py 19 "$BINARY" "$PACK" "$PROFILE" "$OUT"
