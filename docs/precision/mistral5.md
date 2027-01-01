@@ -57,6 +57,11 @@ It maps rounded FP16 retention factors to finite logits that reconstruct the sou
 The engine decodes Q5_K embedding rows on demand and reuses the unmapped draft prefix when available.
 These formats do not change the default pack or the reference measurements below.
 
+The [mixed-pack comparison](../../evals/2027-01-01/mistral5-mixed-device/) used a separate BF16-trunk and MXFP4-expert reference.
+Across 100 local chunks, Xylolabs IQ3_XXS measured PPL 13.2196, mean KLD 0.03918 and 90.60% top-1 agreement.
+ISTA-DASLab IQ3_S measured 13.4069, 0.06139 and 87.51% on the same rows.
+These short chunks do not measure long-context quality. Do not compare them with the release WikiText scores.
+
 ### MXFP8 block-32 trunk rule
 
 The trunk has 112 matrices with a stored F32 `qscale_weight` tensor: attention `q`/`k`/`v`/`o` of the 8 sparse

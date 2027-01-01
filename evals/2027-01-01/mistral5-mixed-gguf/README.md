@@ -44,4 +44,4 @@ python3 tools/halocline/sass_gate.py compare-funcs "$d/before.functions.txt" "$d
 
 Both commands return 1 for differences. No function disappeared.
 The [earlier device results](https://github.com/Bacongineer/halocline/tree/7e491bc7df18c5f1d6f7835fc13b46f50845bfc9/evals/2027-01-01/mistral5-mixed-gguf) apply only to the `halo-mistral` implementation.
-GPU execution, sanitizer checks, throughput and quality remain unmeasured on this port.
+The [device checks](../mistral5-mixed-device/) cover this port, including throughput, quality and sanitizer results.
