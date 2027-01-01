@@ -23,8 +23,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHON="$PWD/.venv/bin/python" tools/verify.sh build
 The Release build and all 146 CPU cases passed. Four nested converter fixtures skipped.
 Only the platform boundary check failed. The base reported the same telemetry paths.
 The base also fails with `WERROR=ON` on the unused `n_expert` parameter in Qwen prefill sizing.
-No CUDA source changed. The device tests and model measurements have not run on this branch.
-On a free card, check `expert_cache_per_layer_test`, `expert_cache_segmented_test` and `file_expert_homes_test` before the full GPU suite.
+No CUDA source changed. The [device checks](../mistral5-expert-device/) cover the GPU suite, sanitizers and model comparisons.
 
 ## Saved profiles and cache regrowth
 
