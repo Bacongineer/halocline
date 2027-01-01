@@ -6,15 +6,15 @@ MIT licence in `THIRD_PARTY_LICENSES`.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89
-ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision
+ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision, halocline-device
 ```
 
-`-DWERROR=ON` makes project warnings errors. A clean build of both models takes about 25 minutes on 24 threads; most of
+`-DWERROR=ON` makes project warnings errors. A clean build of all three models takes about 25 minutes on 24 threads; most of
 it is device code. A binary run from `build/bin/` finds `serve/` and `data/` in the source tree it was built from.
 
 ## Installing
 
-`cmake --install` lays Halocline out like any other program: the four binaries in `<prefix>/bin`, and the server, its
+`cmake --install` lays Halocline out like any other program: the five binaries in `<prefix>/bin`, and the server, its
 Python tools, the expert profiles and the bench fixtures in `<prefix>/lib/halocline`. The server needs Python 3.11 or
 newer with `requirements.txt`; `halocline serve` uses `<prefix>/lib/halocline/.venv` when it exists, else `python3`.
 
@@ -41,17 +41,19 @@ in one `.tar.gz`, with a `.sha256` beside it and the commit and toolchain in `li
 
 ## Building only some models
 
-`-DHALO_MODELS=<ids>` is a semicolon list of architecture ids; the default builds both. A model left out is not compiled
+`-DHALO_MODELS=<ids>` is a semicolon list of architecture ids; the default builds all three (qwen4exp, qwen35, mistral5). A model left out is not compiled
 at all: its C++ and CUDA sources, its kernels and its tests are skipped.
 
 | Model | Id |
 |---|---|
 | Qwen3.8-Flash-Next | `qwen4exp` |
 | Qwen3.8-27B | `qwen35` |
+| Mistral 5 Nano | `mistral5` |
 
 ```sh
 cmake -S . -B build -DHALO_MODELS=qwen4exp     # Flash-Next only
 cmake -S . -B build -DHALO_MODELS=qwen35       # the 27B only
+cmake -S . -B build -DHALO_MODELS=mistral5     # Mistral 5 Nano only
 ```
 
 An unknown id or an empty list stops the configure and names the valid ids. A pack of a model the build left out fails at

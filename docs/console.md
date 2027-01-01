@@ -46,7 +46,7 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 its slots when it starts, so a value for a running model shows **Reload with 2**, and the page asks before it reloads.
 Running requests finish first. The conversations the engine held are read again.
 
-- **One load only.** A load from anywhere else (Overview, a request, Berth, a restart) starts the model's own arguments, one
+- **One load only.** A load from anywhere else (Fleet, a request, Berth, a restart) starts the model's own arguments, one
   request at a time. Nothing keeps the choice.
 - **Each request keeps the whole context.** The engine starts with `--parallel N --slot-full-context`. The extra KV cache
   comes out of the expert cache as the conversations grow, so list only values you tried on your card.
@@ -68,7 +68,7 @@ Without it the engine starts with one request at a time and the card says why.
 
 | Path | What |
 |---|---|
-| `GET /` | the page: Overview, Fleet, Engine, History, Hardware, Logs, Support |
+| `GET /` | the page: Command Deck, Fleet, Gates & KLD, History, Logs, Support (the earlier Overview, Engine and Hardware views are kept in the markup) |
 | `GET /api/state`, `/api/stream` | the fleet, the model on the card, its metrics and the host; the stream sends only what changed |
 | `GET /api/history?range=6h&model=` | samples in buckets, per-model stats, load and swap events (15m to 30d) |
 | `GET /api/requests`, `/api/logs` | stored request rows, engine logs |
@@ -170,3 +170,64 @@ model with `--no-api-key` gets no key.
 A request through `tailscale serve` or another proxy counts as one from the network. The page asks for the key once per
 device and keeps it for 30 days. An API client sends it as `Authorization: Bearer KEY` or `x-api-key: KEY`.
 **Clients on other machines that sent no key stop working** until they send it.
+2026-12-31: glass-box engine observatory (Command Deck and telemetry page). The page is now a five-view deck (keys
+1-5: Command Deck, Fleet, Gates & KLD, History, Logs; Support stays in the tab row) under local-host safe rules:
+no WebGL/WebGPU, no `backdrop-filter` blur, opaque surfaces, `contain: strict` chart boxes, CPU
+Uint8Array/Uint32Array canvas pixels, redraws only on SSE ticks and never while the tab is hidden. Instruments:
+A arena ribbon (VMM slabs, granule zone, prompt loan, guard, squatters), B water column (L x E cells, 4 tiers x 64
+heat palette, water column / canonical / prior drift lenses, pycnocline contour, local hover inspector), C layer
+spine and progress X-ray, D verify funnel and window costs (per-position survival is a dash), E KV and conversation
+tree (NVMe checkpoint state is a dash), F compact fleet blades (body bpw and engine KLD from `<pack>.card.json`,
+Berth lease pill, 4px static/VRAM/KV fit bar).
+
+The collector (stdlib only) reads `/dev/shm/halo-telem-<port>` with a seqlock retry, writes `viewer_ns` only while
+viewers are connected, sends XOR + zlib level 1 + base64 delta frames in `/api/stream` (existing keys unchanged),
+ingests `<pack>.card.json` in `console/fleet.py`, and reads Berth lease state from `berth status --format json` or
+the gateway's `/v1/berth/board`. The qwen4exp engine maps the page when `HALO_TELEM_PORT` is set (the Python
+server sets it to its own port) and packs host arrays into `include/halo/core/telemetry_shm.hpp` under a seqlock at
+most 10 Hz only while `viewer_ns` is within 2 s: header 1024 B, cells[28672] (bits 7..6 tier SSD/pinned/VRAM-prior/
+VRAM-adapted, bits 5..0 log heat), prior_bits[3072] from `res_at_start`, `vram_per_layer[64]`, arena/KV/loan/spill
+and xq counters, progress stage, draft window costs. Unwatched cost is one relaxed `viewer_ns` load and return in
+the progress hook (plus one load per second in the idle sampler); the pack uses no locks, syscalls or heap, and no
+arithmetic changed. Still dashes because the engine does not export them yet: per-position verify survival, NVMe
+checkpoint state, per-expert slot, DDR5 spill traffic, bytes per window, exact static-core and KV byte split.
+
+Tests: `python3 -m unittest console.tests.test_console` (57 tests OK; palette, XOR delta round trip, seqlock page
+reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_shm_test` passes. Build on omarchy
+2026-12-31: `cmake -DHALO_MODELS="qwen4exp;qwen35"` (qwen4exp alone still fails on main's dense_kv_planner_test),
+`ninja -j 2` exit 0, `ctest -L cpu` 117/119 passed (platform_system_test out-of-tree install_root and convert_tests
+missing the Python `regex` module are pre-existing/environment). The console telemetry GPU gate passed on 2026-12-31:
+`telemetry_shm_test` ok, shm page sanity ok, greedy identity and the open and closed ABBA arms PASS (the gate request
+is [gates/console-telemetry.md](../gates/console-telemetry.md); the combined request is section C of
+[gates/m5-v060.md](../gates/m5-v060.md)).
+2026-12-31: fused concept modes on the Command Deck (bp/ui-concepts). The existing five views keep their shape;
+the deck now has two modes. Command deck: the 24 GiB VMM arena ribbon with named proportional bands and hatched
+elastic tail, prompt loan and KV residual (static trunk, verify scratch and KV bytes stay dashes), the water column
+with zone labels, xq swap sparks and a computed swap rate, the verify funnel with a window-cost chart and acceptance
+histogram from stored request rows, the RTX 4090 roofline panel (spec ceilings; only NVML PCIe is measured), KV and
+conversation tiers, the hybrid layer spine adapted to qwen4exp, qwen35 or mistral5, and the fleet dock. Kernel &
+Slot X-Ray (second mode in the same view): static sublayer swimlane per family with the progress-heartbeat cursor,
+the 2-bit LM head shortlist shown as planned for 0.6.1 (not exported), exported sparsity fields, the r6144t125
+scheduler constants (`kPrefillRowCap` 6144, `kDecodeSlicePermille` 125) with live slot rows, the compiled-adapter
+registry and the committed SASS gate record (107 identical, 0 differ, 41 new objects; 2,783 / 0 / 2,212 functions).
+Fleet & Gates adds a static isometric three-tier memory column with telemetry/card/NVML fills, the KLD-vs-measured-decode
+frontier (only packs with a card KLD and stored decode), and Berth lease pills with the console's load and unload
+buttons; there is no separate Berth switch endpoint. All live values come from the telemetry page, /api/stream,
+`<pack>.card.json`, NVML or Berth; unexported fields remain dashes. CPU Canvas 2D/SVG only, no WebGL, no external
+assets. Console tests 55 OK; serve console tests 17 OK.
+2026-12-31 (motion pass, bp/ui-concepts): live snapshots now tween instead of jumping. `console/web/tween.js` holds one
+shared engine and channel set: a single `requestAnimationFrame` loop capped at 30 fps runs only while a tween is
+active and the tab is visible, then stops (`running` false, `raf` 0). One cubic ease-out over 720 ms; a new frame
+retargets from the currently displayed value, and the same snapshot arriving again never restarts a tween. Dashes are
+not numbers: a dash appears or disappears at once and numbers never tween from zero. Under
+`prefers-reduced-motion: reduce` values apply immediately and the loop never starts. Command Deck: arena band edges,
+GiB labels, number spans and the ribbon note tween; water column cells cross-fade per-cell RGB with reused
+ImageData/column buffers and no per-frame allocations in the pixel loops, the pycnocline contour and prior waterline
+interpolate per layer, and `xq_now` spawns eased swap pulses that fade; funnel costs and acceptance bins tween;
+roofline PCIe bar uses `transform: scaleX()`; spine and X-Ray playhead glide between stage layers; KV slot bars use
+`transform: scaleX()`. Fleet & Gates: isometric tier fills and readouts tween; Pareto points are keyed by model with
+stable axes; Berth pill colour transitions stay CSS. Collector fix: `viewer_joined()` resets the delta basis so a new
+`/api/stream` viewer always receives a full telemetry frame (previously a second viewer could receive an XOR delta
+against another viewer's payload); the deck also ignores a delta until it holds a base frame. Headless Chromium: idle
+after settle 0 rAF frames over 2 s while SSE still paints numbers once a second; active deck ~23 paints/s at 2.2 ms
+average (11.8 ms max) per paint; reduced motion 0 rAF frames. Console tests 57 OK, serve console tests 17 OK.

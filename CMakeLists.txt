@@ -1,9 +1,9 @@
-# Halocline (halo): an inference engine for one NVIDIA Ada GPU (sm_89) and the Qwen4 family.
+# Halocline (halo): an inference engine for one NVIDIA Ada GPU (sm_89) and the Qwen4 and Mistral 5 model families.
 cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures" FORCE)
 endif()
-project(halocline VERSION 0.5.5 LANGUAGES C CXX CUDA)
+project(halocline VERSION 0.6.0 LANGUAGES C CXX CUDA)
 add_compile_definitions(HALO_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
@@ -139,6 +139,7 @@ add_library(model_qwen4exp STATIC src/models/qwen4exp/adapter.cpp src/models/qwe
   src/models/qwen4exp/serve/tiers.cpp
   src/models/qwen4exp/serve/verify.cpp
   src/models/qwen4exp/serve/vision.cpp
+  src/models/qwen4exp/serve/telemetry.cpp
   src/models/qwen4exp/measure/gpu_modes.cpp
   src/models/qwen4exp/measure/dump_set.cpp
   src/models/qwen4exp/cli/options.cpp
@@ -238,6 +239,10 @@ if(BUILD_TESTING)
     target_compile_definitions(gguf_split_test PRIVATE HALO_TEST_16X256_CHAIN=1)
   endif()
   halo_cpu_test(NAME gguf_split_test COMMAND gguf_split_test)
+  # the glass-box telemetry page: layout, cell encoding, seqlock round trip, viewer gate, shm map (no engine, no GPU)
+  add_executable(telemetry_shm_test tests/core/telemetry_shm_test.cpp)
+  target_link_libraries(telemetry_shm_test PRIVATE artifact)
+  halo_cpu_test(NAME telemetry_shm_test COMMAND telemetry_shm_test)
   # the adapter registry: lookup by architecture, geometry from metadata, the DeepSeek skeleton (synthetic)
   add_executable(adapter_registry_test tests/model/adapter_registry_test.cpp)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
@@ -292,8 +297,8 @@ endif()
 # Defined in cmake/platform.cmake, included above with `warnings`.
 
 # ---- core (GPU runtime) ---------------------------------------------
-add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
-                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp)
+add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/elastic_arena.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
+                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp src/core/pcie_probe.cpp)
 target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
 # cudaEventQuery: the .cu sources get cudart through the CUDA language rules, a .cpp does not, and the
@@ -314,6 +319,7 @@ endif()
 # reference is the whole point - a kernel checked against another copy of itself proves nothing.
 add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/sampler.cu
+                        src/kernels/cuda/draft_draw.cu
                         src/kernels/cuda/logprobs.cu
                         src/kernels/cuda/elementwise.cu
                         src/kernels/cuda/bf16_gemv.cu
@@ -385,6 +391,9 @@ target_link_libraries(tiers PUBLIC core kernels kernels_cpu ${_gpu_runtime_targe
 if(HALO_MODEL_QWEN4EXP)
 include(src/models/qwen4exp/qwen4exp.cmake)
 endif()
+if(HALO_MODEL_MISTRAL5)
+include(src/models/mistral5/mistral5.cmake)
+endif()
 if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
   add_executable(file_expert_source_test tests/core/file_expert_source_test.cpp)
@@ -428,6 +437,10 @@ if(BUILD_TESTING)
   add_executable(qsa_stream_split_test tests/models/qwen4exp/qsa_stream_split_test.cpp)
   target_link_libraries(qsa_stream_split_test PRIVATE model_qwen4exp_engine)
   halo_cpu_test(NAME qsa_stream_split_test COMMAND qsa_stream_split_test)
+  # the MTP drafter's draft vocabulary: strictly ascending ids inside the vocabulary, refusals naming the index
+  add_executable(mtp_vocab_test tests/models/qwen4exp/mtp_vocab_test.cpp)
+  target_include_directories(mtp_vocab_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME mtp_vocab_test COMMAND mtp_vocab_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)
   target_link_libraries(expert_layout_test PRIVATE model_qwen4exp_engine)
@@ -571,13 +584,17 @@ target_link_libraries(grammar PRIVATE warnings)
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp
-            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp)
+            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp
+            src/program/tokenizer/pretok_mistral.cpp src/program/tokenizer/tekken.cpp
+            src/program/tokenizer/tk_unicode_flags.cpp)
 target_include_directories(tokenizer PUBLIC include PRIVATE src/program/tokenizer)
 target_link_libraries(tokenizer PRIVATE warnings)
 if(BUILD_TESTING)
   # built from the tokenizer sources with the standard library range checks on, so an out-of-range index aborts the test
   add_executable(tokenizer_test tests/program/tokenizer_test.cpp src/program/tokenizer/bpe.cpp
-                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/unicode_flags.cpp)
+                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/pretok_mistral.cpp
+                 src/program/tokenizer/tekken.cpp src/program/tokenizer/unicode_flags.cpp
+                 src/program/tokenizer/tk_unicode_flags.cpp)
   target_include_directories(tokenizer_test PRIVATE include src src/program/tokenizer)
   target_compile_definitions(tokenizer_test PRIVATE _GLIBCXX_ASSERTIONS)
   target_link_libraries(tokenizer_test PRIVATE warnings)
@@ -993,6 +1010,10 @@ target_link_libraries(sampler_parity PRIVATE kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME sampler_parity COMMAND sampler_parity --selftest)
 halo_gpu_test(NAME sampler_split_parity COMMAND sampler_parity --split)
 halo_gpu_test(NAME sampler_drawn_parity COMMAND sampler_parity --drawn)
+add_executable(draft_draw_parity tests/kernels/draft_draw_parity.cpp)
+target_include_directories(draft_draw_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(draft_draw_parity PRIVATE kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME draft_draw_parity COMMAND draft_draw_parity)
 # a pick's log probability and the row's likeliest tokens (row_logprobs) against a double CPU reference
 add_executable(logprobs_parity tests/kernels/logprobs_parity.cpp)
 target_include_directories(logprobs_parity PRIVATE ${_gpu_include_directories})
@@ -1407,6 +1428,23 @@ if(BUILD_TESTING)
   add_executable(draft_policy_test tests/spec/draft_policy_test.cpp)
   target_link_libraries(draft_policy_test PRIVATE spec)
   halo_cpu_test(NAME draft_policy_test COMMAND draft_policy_test)
+  # the output law of speculative sampling: the sampler's rule (header-only) and the sparse path's width rule
+  add_executable(spec_sampling_law_test tests/spec/spec_sampling_law_test.cpp)
+  target_include_directories(spec_sampling_law_test PRIVATE include)
+  halo_cpu_test(NAME spec_sampling_law_test COMMAND spec_sampling_law_test)
+  # the sparse loop's window and lookup choice for drawn MTP drafts
+  add_executable(mtp_drawn_law_test tests/spec/mtp_drawn_law_test.cpp)
+  target_link_libraries(mtp_drawn_law_test PRIVATE spec)
+  halo_cpu_test(NAME mtp_drawn_law_test COMMAND mtp_drawn_law_test)
+  # a drawn draft's proposal and draw (header-only), and its law under speculative_pick
+  add_executable(draft_draw_test tests/spec/draft_draw_test.cpp)
+  target_include_directories(draft_draw_test PRIVATE include)
+  halo_cpu_test(NAME draft_draw_test COMMAND draft_draw_test)
+  # the window choice keeps the target's law for drawn drafts (exact enumeration and a seeded chi-square)
+  add_executable(draft_window_law_test tests/spec/draft_window_law_test.cpp)
+  target_include_directories(draft_window_law_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(draft_window_law_test PRIVATE spec)
+  halo_cpu_test(NAME draft_window_law_test COMMAND draft_window_law_test)
 endif()
 if(BUILD_TESTING)
   # the serve loop's conversation-cache retention policy (header-only, no library to link)
@@ -1619,10 +1657,11 @@ if(BUILD_TESTING)
   set_tests_properties(prefill_gather_schedule_test PROPERTIES TIMEOUT 60)
   # the prompt path's buffer layout against its sizing (no device memory), once per expert layout
   add_executable(prefill_layout_test tests/models/qwen4exp/prefill/prefill_layout_test.cpp)
-  target_include_directories(prefill_layout_test PRIVATE src/models/qwen4exp/prefill)
+  target_include_directories(prefill_layout_test PRIVATE src src/models/qwen4exp/prefill)
   target_link_libraries(prefill_layout_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
   halo_cpu_test(NAME prefill_weight_scratch COMMAND prefill_layout_test weights)
-  foreach(_mode nvfp4 mixed kquant q2 fused_iq)
+  halo_cpu_test(NAME prefill_ple_fixture COMMAND prefill_layout_test --ple-fixture)
+  foreach(_mode nvfp4 mixed kquant q2 fused_iq a3b)
     halo_gpu_test(NAME prefill_layout_${_mode} COMMAND prefill_layout_test ${_mode})
     set_tests_properties(prefill_layout_${_mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   endforeach()
@@ -1700,10 +1739,10 @@ if(BUILD_TESTING)
   # DEC_MOE's kernels on real GGUF experts, bitwise vs the path they replace (--bench: timings)
   add_executable(dec_moe_parity tests/models/qwen4exp/kernels/dec_moe_parity.cpp)
   target_include_directories(dec_moe_parity PRIVATE ${_gpu_include_directories})
-  target_link_libraries(dec_moe_parity PRIVATE model_qwen4exp_kernels artifact ${_gpu_runtime_target})
+  target_link_libraries(dec_moe_parity PRIVATE model_qwen4exp_kernels kernels_cpu artifact ${_gpu_runtime_target})
   halo_gpu_test(NAME dec_moe_parity_nvfp4 COMMAND dec_moe_parity --nvfp4)   # synthetic experts: no GGUF needed
   halo_gpu_test(NAME dec_moe_parity_kq COMMAND dec_moe_parity --kq)   # synthetic experts at the real geometry (K-quant gate/up with Q5_1 / Q8_0 down, i-quant gate/up with Q5_0 down)
-  halo_gpu_test(NAME dec_moe_parity_a3b COMMAND dec_moe_parity --a3b)   # synthetic Q8_0 experts at the Qwen4-35B-A3B geometry (n_ff 512)
+  halo_gpu_test(NAME dec_moe_parity_a3b COMMAND dec_moe_parity --a3b)   # synthetic experts at the Qwen4-35B-A3B geometry (n_ff 512): Q8_0, Q4_K/Q5_K/Q6_K tiers and IQ4_XS/Q4_K
   halo_cpu_test(NAME dec_moe_coverage_a3b COMMAND dec_moe_parity --a3b --coverage-only)   # the A3B coverage and refusals, on the host
   endif()
   # native expert pairs on synthetic ggml-quantized weights at 2560/640: GPU and CPU experts against the float

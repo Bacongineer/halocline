@@ -30,6 +30,7 @@ FORMATS = {
     "bytes",
     "mib",
     "gib",
+    "gib3",
     "gbps",
     "kld",
     "kld_delta",
@@ -66,6 +67,8 @@ def format_value(value, fmt="text"):
         return f"{value:,.0f} MiB"
     if fmt == "gib":
         return f"{value:.2f} GiB"
+    if fmt == "gib3":
+        return f"{value:.3f} GiB"
     if fmt == "gbps":
         return f"{value:.1f} GB/s"
     if fmt == "kld":
@@ -1449,16 +1452,19 @@ def build_kernels() -> Dataset:
     ds.add("hc.smem", int(text), src, "bytes")
     # which shapes and types each fused kernel takes, read from the lines that decide it
     mid = "src/models/qwen4exp/kernels/mid_chain_ada.cu"
-    ds.add("paths.mid.q8", text_at(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>", r"<(8, 8, 8),")[0],
-           line_with(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>"))
-    ds.add("paths.mid.q6", text_at(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>", r"<(14, 14, 14),")[0],
-           line_with(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>"))
+    ds.add("paths.mid.q8", text_at(mid, "ada_inst<8, 8, 8, kAbNJA3B>()", r"<(8, 8, 8),")[0],
+           line_with(mid, "ada_inst<8, 8, 8, kAbNJA3B>()"))
+    ds.add("paths.mid.q6", text_at(mid, "ada_inst<14, 14, 14, kAbNJA3B>()", r"<(14, 14, 14),")[0],
+           line_with(mid, "ada_inst<14, 14, 14, kAbNJA3B>()"))
+    ds.add("paths.mid.q6q8", text_at(mid, "ada_inst<14, 14, 8, kAbNJA3B>()", r"<(14, 14, 8),?")[0],
+           line_with(mid, "ada_inst<14, 14, 8, kAbNJA3B>()"))
     glue = "src/models/qwen4exp/kernels/dec_moe_host.cuh"
-    ds.add("paths.glue.ff", int(text_at(glue, "L.n_ff == 640 && native_grouped_gu2", r"L\.n_ff == (\d+)")[0]),
-           line_with(glue, "L.n_ff == 640 && native_grouped_gu2"), "int")
+    ds.add("paths.glue.ff", int(text_at(glue, "n_ff <= 640 && n_ff % qk == 0", r"n_ff <= (\d+)")[0]),
+           line_with(glue, "n_ff <= 640 && n_ff % qk == 0"), "int")
     tail = "src/models/qwen4exp/kernels/dec_moe.cuh"
-    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14)", r"(X\(12, 14\) X\(13, 14\) X\(14, 14\))")[0],
-           line_with(tail, "X(12, 14) X(13, 14) X(14, 14)"))
+    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14) X(23, 12)",
+                                        r"(X\(12, 14\) X\(13, 14\) X\(14, 14\) X\(23, 12\))")[0],
+           line_with(tail, "X(12, 14) X(13, 14) X(14, 14) X(23, 12)"))
     dtc = "src/models/qwen4exp/kernels/dense_tc.cu"
     ds.add("paths.dense_tc.mma", text_at(dtc, "mma.sync.aligned.m16n8k32", r"mma\.sync\.aligned\.(m16n8k32\.row\.col\.s32\.s8\.s8\.s32)")[0],
            line_with(dtc, "mma.sync.aligned.m16n8k32"))
@@ -1608,6 +1614,274 @@ def build_quantlab() -> Dataset:
     return ds
 
 
+def build_mistral5() -> Dataset:
+    """Mistral 5 Nano Preview: architecture facts from the ported research docs on main, the verified converter
+    result from commit b8fee339 and the 0.6.0 release gate's measured section B numbers. Speed ABBA, full-pack bpw,
+    the MXFP8 trunk 100-chunk gate and the external reference are still open sentinels."""
+    ds = Dataset("mistral5")
+    readme_doc = "docs/internal/research/halo-mistral-2026-12/README.md"
+    plan_doc = "docs/internal/research/halo-mistral-2026-12/PLAN.md"
+    fp8_doc = "docs/internal/research/halo-mistral-2026-12/FP8-CACHE.md"
+    nemo_doc = "docs/internal/research/halo-mistral-2026-12/NEMOCHONK-4090.md"
+    perf_doc = "docs/mistral5-performance.md"
+    qfn_doc = "docs/mistral5-qfn-matrix.md"
+    gate_doc = "gates/m5-v060.md"
+    change_doc = "docs/changelog/0.6.0.md"
+    models_doc = "docs/models/index.md"
+    root_readme = "README.md"
+
+    def br(line):
+        return f"{readme_doc} line {line}"
+
+    def plan(line):
+        return f"{plan_doc} line {line}"
+
+    def fp8(line):
+        return f"{fp8_doc} line {line}"
+
+    def nemo(line):
+        return f"{nemo_doc} line {line}"
+
+    def perf(line):
+        return f"{perf_doc} line {line}"
+
+    def conv(line):
+        return f"commit:b8fee339:docs/mistral5-performance.md line {line}"
+
+    def qfn(line):
+        return f"{qfn_doc} line {line}"
+
+    def gate(line):
+        return f"{gate_doc} line {line}"
+
+    def change(line):
+        return f"{change_doc} line {line}"
+
+    def models(line):
+        return f"{models_doc} line {line}"
+
+    def root(line):
+        return f"{root_readme} line {line}"
+
+    # identity and status
+    ds.add("model.family", "Mistral 5", br(6))
+    ds.add("model.name", "Mistral 5 Nano Preview", br(13))
+    ds.add("model.codename", "NemoChonk-Nano-95B-A7B-Preview", br(6))
+    ds.add("model.arch", "mistral5", br(20))
+    ds.add("model.vendor", "Mistral AI", br(6))
+    ds.add("model.release", "2026-12-17", br(6))
+    ds.add("model.license", "Mistral 5 Ecosystem Open-Weight License", br(29))
+    ds.add("status.phase", "v0.6.0", "plan: mistral5-main-blueprint.md Multi-model maturity phases (Phase 1 v0.6.0: mistral5)")
+    ds.add("status.on_main", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("status.phase_note", "Mistral 5 Nano is on main in v0.6.0. The 0.6.0 release gate measured its GPU tests, serve smoke, pinned greedy identity and 100-chunk KLD against the BF16-trunk self-reference; speed ABBA and the external reference remain open.", "site: release state v0.6.0 and gates/m5-v060.md")
+    ds.add("status.tagline", "The second model family, on main in v0.6.0.", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("status.nav_note", "on main from v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("status.card", "A new architecture adapter on the single-GPU Ada path: 95.2B total, 6.7B active.", "plan: mistral5-main-blueprint.md objective")
+    ds.add("status.most_promising", "the second model family", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+
+    # architecture facts (research branch docs)
+    ds.add("facts.total", "95.2B", br(21))
+    ds.add("facts.active", "6.7B", br(21))
+    ds.add("facts.sublayers", 72, br(22), "int")
+    ds.add("facts.gdp_layers", 32, br(22), "int")
+    ds.add("facts.gdp_householder", 3, plan(85), "int")
+    ds.add("facts.sparse_layers", 8, br(22), "int")
+    ds.add("facts.sparse_nope", "NoPE", plan(100))
+    ds.add("facts.indexer_heads", 4, plan(102), "int")
+    ds.add("facts.indexer_topk", 2048, plan(101), "int")
+    ds.add("facts.moe_layers", 28, br(22), "int")
+    ds.add("facts.moe_experts", 512, br(23), "int")
+    ds.add("facts.moe_topk", 10, br(23), "int")
+    ds.add("facts.moe_shared", 1, br(23), "int")
+    ds.add("facts.moe_latent", 768, br(23), "int")
+    ds.add("facts.moe_hidden", 4096, br(23), "int")
+    ds.add("facts.moe_activation", "clamped ReLU^2", br(39))
+    ds.add("facts.dense_mlps", 4, br(22), "int")
+    ds.add("facts.streams", 3, br(24), "int")
+    ds.add("facts.position", "NoPE", br(24))
+    ds.add("facts.context", 262144, br(25), "tokens")
+    ds.add("facts.vocab", 262144, br(26), "tokens")
+    ds.add("facts.tokenizer", "Tekken v15", br(26))
+    ds.add("facts.draft", "up to three MTP drafts", br(27))
+    ds.add("facts.vision", "Pixtral encoder; not packed", br(28))
+
+    # pack options and the verified converter result
+    ds.add("pack.experts_name", "MXFP4 experts", nemo(12))
+    ds.add("pack.experts_detail", "trained as MXFP4", nemo(12))
+    ds.add("pack.experts_status", "ship as MXFP4", nemo(12))
+    ds.add("pack.default", "exact MXFP4 experts with a near-BF16 trunk", line_with(root_readme, "exact MXFP4 experts with a near-BF16 trunk"))
+    ds.add("pack.q8_name", "UD-Q8_K_XL", gate(63))
+    ds.add("pack.q8_size", 63082597226, line_with("docs/models/mistral5.md", "63,082,597,226 bytes"), "bytes")
+    ds.add("pack.q8_role", "flagship, reference precision", "site: pack recommendation (reviews/iq3s-vs-q8-why.md, 2026-12-31; gates/m5-v060.md line 63)")
+    ds.add("pack.q8_experts", "the exact MXFP4 blobs", gate(271))
+    ds.add("pack.q8_trunk_count", "1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 B, 0.8% of tensor bytes)", gate(271))
+    ds.add("pack.q8_bf16_share", "99.2%", "computed: 100% minus the 0.8% Q8_0 tensor bytes at gates/m5-v060.md (271)", "text")
+    ds.add("pack.trunk_name", "MXFP8 trunk", br(194))
+    ds.add("pack.trunk_option", "MXFP4 experts with an MXFP8 block-32 trunk", "site: opt-in pack option (docs/mistral5-performance.md line 8; README.md Models on main)")
+    ds.add("pack.trunk_detail", "E4M3 block-32 with stored UE8M0 scales", plan(343))
+    ds.add("pack.trunk_derived", "derived UE8M0 scales for the 32 GDP layers and the untied head", conv(1707))
+    ds.add("pack.trunk_status", "at load; lossy", line_with("docs/configuration/index.md", "| `trunk` | engine"))
+    ds.add("pack.iq3s_name", "IQ3_S pack", perf(52))
+    ds.add("pack.iq3s_detail", "source-quantized trunk and per-layer IQ experts", perf(52))
+    ds.add("pack.iq3s_mix", "per-layer mixed IQ2/IQ3 target blobs", qfn(22))
+    ds.add("pack.iq3s_low", "some layers at 2 bits", "site: IQ3_S per-layer mixed IQ2/IQ3 blobs (docs/mistral5-qfn-matrix.md line 22; reviews/iq3s-vs-q8-why.md section 5)")
+    ds.add("pack.iq3s_role", "withdrawn; its pack and sources were removed", "site: withdrawn 2026-12-31 (operator: IQ3_S not worth using; no decode gain, no Halocline KLD)")
+    ds.add("pack.iq3s_kld", "no Halocline KLD run exists", "site: no Halocline KLD run on IQ3_S (reviews/iq3s-vs-q8-why.md)")
+    ds.add("pack.iq3s_2bit_note", "Requantizing them to about 2.7 bits is a real loss, and nobody has published its KLD.", nemo(87))
+    ds.add("pack.iq3s_keep_rule", "withdrawn 2026-12-31", "site: removed 2026-12-31 (reviews/iq3s-vs-q8-why.md; docs/precision/mistral5.md)")
+    ds.add("pack.converter_commit", "b8fee339", conv(1704))
+    ds.add("pack.scope", "the 32 GDP layers and the untied output head", conv(1707))
+    ds.add("pack.values", 2768240640, conv(1712), "int")
+    ds.add("pack.bf16_bytes", 5536481280, conv(1712), "bytes")
+    ds.add("pack.mxfp8_bytes", 2854748160, conv(1713), "bytes")
+    ds.add("pack.saved_bytes", 2681733120, conv(1713), "bytes")
+    ds.add("pack.bf16_gib", 5.157, conv(1712), "gib3")
+    ds.add("pack.mxfp8_gib", 2.659, conv(1713), "gib3")
+    ds.add("pack.saved_gib", 2.498, conv(1713), "gib3")
+    ds.add("pack.bpw", 2854748160 * 8 / 2768240640,
+           "computed: MXFP8 bytes x 8 / values from commit b8fee339 docs/mistral5-performance.md (1712-1713)", "num2")
+    ds.add("pack.rule", "per 32 input values: the smallest power-of-two scale that keeps the maximum at most 448, then one E4M3 rounding", conv(1708))
+    ds.add("pack.runtime_status", "mxfp8_proj computes weight-only",
+           line_with("docs/internal/research/halo-mistral-2026-12/MXFP8-MATH.md", "mxfp8_proj` computes"))
+
+    # fp8 KV cache (opt-in; the default stays BF16)
+    ds.add("kv.format", "fp8", fp8(1))
+    ds.add("kv.name", "fp8 KV cache", fp8(1))
+    ds.add("kv.target_name", "Target sparse MQA KV row", fp8(8))
+    ds.add("kv.target_bytes", 528, fp8(8), "bytes")
+    ds.add("kv.indexer_name", "DSA indexer K cache row", fp8(12))
+    ds.add("kv.indexer_bytes", 132, fp8(12), "bytes")
+    ds.add("kv.status", "BF16 default", fp8(3))
+
+    # 0.6.0 release gate (section B): measured on the reference card, 2026-12-31
+    prec = "docs/precision/mistral5.md"
+    mods = "docs/models/mistral5.md"
+    ds.add("gate.chunks", 100, gate(268), "int")
+    ds.add("gate.rows", 25500, line_with(prec, "25,500 rows"), "int")
+    ds.add("gate.hardware", "RTX 4090", line_with(prec, "on the RTX 4090"), "text")
+    ds.add("gate.power_w", 350, line_with(prec, "on the RTX 4090"), "int")
+    ds.add("gate.kv_bf16", "BF16 KV", "site: gate arm label")
+    ds.add("gate.kv_fp8", "FP8 KV", "site: gate arm label")
+    ds.add("gate.base_ppl", 6.9232, line_with(prec, "Arm (100 chunks"), "ppl")
+    ds.add("gate.bf16_kld", 0.00119, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "kld")
+    ds.add("gate.bf16_ci", "[0.00108, 0.00130]", line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "text")
+    ds.add("gate.bf16_top1", 98.57, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "pct")
+    ds.add("gate.bf16_ppl", 6.9265, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "ppl")
+    ds.add("gate.fp8_kld", 0.00150, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "kld")
+    ds.add("gate.fp8_ci", "[0.00139, 0.00161]", line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "text")
+    ds.add("gate.fp8_top1", 98.37, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "pct")
+    ds.add("gate.fp8_ppl", 6.9307, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "ppl")
+    ds.add("gate.basis", "BF16-trunk self-reference", line_with(prec, "The base is a BF16-trunk and MXFP4-expert self-reference"), "text")
+    ds.add("gate.ci_label", "95% interval", line_with(prec, "| Arm (100 chunks"), "text")
+    ds.add("gate.log", "~/halo-gates/rel060/RESULT.md on aphotic", line_with(mods, "RESULT.md"), "text")
+    ds.add("gate.gpu", "23 of 23 mistral5_* GPU tests pass", line_with(mods, "23 of 23"), "text")
+    ds.add("gate.gpu_skip", "On the non-AVX-512 i9-14900K, mistral5_colmajor_down_test and mistral5_device_moe_gpu_test skip their CPU-pool sections and still run their GPU checks.", line_with(mods, "23 of 23"), "text")
+    ds.add("gate.smoke", "Serve smoke on UD-Q8_K_XL: the chat request answers \"Paris\" and the get_weather tool call returns {\"city\": \"Paris\"} with HTTP 200. A smoke test makes no speed claim.", line_with(mods, "Serve smoke on UD-Q8_K_XL"), "text")
+    ds.add("gate.identity", "two --spec 0 starts, two --spec 4 --draft-window 4 --suffix-draft 0 starts, and pinned --spec 4 against --spec 0 --short-read 0", line_with(prec, "two `--spec 0` starts, two `--spec 4"), "text")
+    ds.add("gate.identity_note", "The unpinned --spec 4 two-start arm still differs (struct token 243), so the invariant is greedy identity for a fixed execution configuration.", line_with(prec, "The unpinned `--spec 4` two-start arm still differs"), "text")
+    ds.add("gate.speed_pending", "No speed ABBA ran on the 0.6.0 build; B5 (UD-Q8_K_XL against IQ3_S) was skipped after the IQ3_S pack was withdrawn.", line_with(mods, "No speed ABBA ran on the 0.6.0 build"), "text")
+    ds.add("gate.note", "The gate scores the default engine path, including the tensor-core WY GDP scan and one-term grouped experts, against the self-reference; it does not isolate each rounding.", line_with(prec, "The gate scores the default engine path"), "text")
+
+    # 20-chunk screens recorded on the research branch
+    ds.add("quality.chunks", 20, perf(8), "int")
+    ds.add("quality.hardware", "RTX 4090", perf(1))
+    ds.add("quality.basis", "frozen BF16 self-reference", perf(960))
+    ds.add("quality.note", "historical local development observations, not reproducible repository evidence or acceptance claims", perf(3))
+    ds.add("quality.mxfp8_name", "MXFP8 trunk", perf(8))
+    ds.add("quality.mxfp8_kld", 0.00372, perf(8), "kld")
+    ds.add("quality.mxfp8_top1", 97.27, perf(8), "pct")
+    ds.add("quality.fp8kv_name", "FP8 KV", perf(842))
+    ds.add("quality.fp8kv_experts", "MXFP4 experts, not IQ3_S", perf(842))
+    ds.add("quality.fp8kv_kld", 0.00140, perf(842), "kld")
+    ds.add("quality.fp8kv_se", 0.00022, perf(842), "kld")
+    ds.add("quality.fp8kv_top1", 98.65, perf(842), "pct")
+    ds.add("quality.not_gate", "only a 20-chunk branch screen", line_with(prec, "The MXFP8 trunk has only its 20-chunk branch screen"), "text")
+    ds.add("quality.base_kind", "BF16-trunk + MXFP4-expert control", gate(272))
+    ds.add("quality.external_name", "jesdga/basalt-quality-v2", gate(356))
+    ds.add("quality.external_status", "No scorer for it exists on rel/0.6.0", gate(358))
+    ds.add("quality.external_rule", "do not invent a score", gate(359))
+    ds.add("quality.external_model_note", "do not call it an external BF16 model", gate(273))
+
+    # open items: speed and full-pack bpw are still unmeasured on 0.6.0
+    sentinel = "site: sentinel (no Mistral 5 benchmark or full-pack bpw run exists on 0.6.0)"
+    ds.add("pending.speed", "not yet measured", sentinel)
+    ds.add("pending.prefill", "not yet measured", sentinel)
+    ds.add("pending.bpw", "not yet measured", sentinel)
+    ds.add("pending.runtime", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("pending.note", "Mistral 5 Nano is on main from v0.6.0. The 0.6.0 release gate measured the GPU tests, serve smoke, pinned greedy identity and 100-chunk KLD; speed ABBA, the MXFP8 trunk's 100-chunk gate and the external reference are still open.", "site: open-items note for the Mistral 5 page")
+    ds.add("pending.speed_note", "No Mistral 5 speed ABBA ran on the 0.6.0 build; B5 was skipped after the IQ3_S pack was withdrawn. The serve smoke makes no speed claim.", "site: open note for Mistral 5 speed")
+    ds.add("pending.kld_note", "no external BF16 KLD base exists for this model", br(214))
+    ds.add("pending.bpw_note", "Whole-pack bits per weight waits on a measured pack run; the converter table shows only the verified derived MXFP8 set.", "site: open note for Mistral 5 pack bpw")
+    ds.add("pending.converter_note", "The runtime MXFP8 GDP and head path is in the engine; the converter table records the pack change.", "site: converter note for the Mistral 5 page")
+    ds.add("pending.mxfp8", "not run", "site: the MXFP8 trunk has only a 20-chunk branch screen")
+    ds.add("pending.external", "no score", "site: external reference has no scorer on 0.6.0")
+    ds.add("pending.vision", "not run", "site: Mistral 5 vision parity has not run on the card")
+
+    # doc paths shown on the page (all on main, ported from the halo-mistral research branch)
+    ds.add("sources.readme", readme_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.plan", plan_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.fp8", fp8_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.performance", perf_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.qfn_matrix", qfn_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.gates", gate_doc, "site: Mistral 5 gate request path")
+    ds.add("sources.converter_commit", "b8fee339", conv(1704))
+    ds.add("sources.port_note", "The Mistral 5 research docs are ported to main under docs/internal/research/halo-mistral-2026-12/, with docs/mistral5-performance.md and docs/mistral5-qfn-matrix.md beside the model guides.", "site: ported Mistral 5 docs on main")
+    return ds
+
+
+def build_families() -> Dataset:
+    """The model-family roadmap and the single-GPU Ada (sm_89) positioning. Supported rows come from the
+    repository docs; the 2026-12-31 family plan defers other families until they run reliably here."""
+    ds = Dataset("families")
+    phase = "plan: mistral5-main-blueprint.md Multi-model maturity phases"
+    desc = "plan: repo-description-draft.md (2026-12-31)"
+    label = "site: site navigation label"
+
+    ds.add("engine.model", "single-GPU", desc)
+    ds.add("engine.arches", "NVIDIA Ada (sm_89) cards", desc)
+    ds.add("engine.note", "Model families run as architecture adapters in one binary.", desc)
+    ds.add("engine.reference", "Reference card", desc)
+    ds.add("engine.headline", "One engine, single-GPU Ada, several model families", "site: site positioning headline")
+
+    ds.add("nav.supported", "Supported now", label)
+    ds.add("nav.next", "Next", label)
+    ds.add("nav.planned", "Deferred", label)
+    ds.add("nav.planned_title", "Other families", label)
+    ds.add("nav.planned_note", "Deferred until they run reliably here", label)
+
+    ds.add("supported.family", "Qwen4", line_with("docs/models/index.md", "Qwen4 family"))
+    ds.add("supported.state", "supported today", "site: family status label")
+    ds.add("supported.path", "sparse and dense paths", "site: family path label")
+    ds.add("supported.note", "three models", "docs/models/index.md line 7")
+
+    ds.add("mistral5.state", "supported today", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("mistral5.phase", "v0.6.0", phase)
+    ds.add("mistral5.path", "new architecture adapter", desc)
+    ds.add("mistral5.note", "second model family, on main in v0.6.0; 100-chunk gate measured against its self-reference", "site: release state v0.6.0 (docs/changelog/0.6.0.md) and gates/m5-v060.md")
+
+    policy = "site: docs/roadmap.md 2026-12-31 family plan"
+    wave = "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST"
+
+    ds.add("muse.family", "Muse-Glimmer-1.5", wave)
+    ds.add("muse.model", "Muse-Glimmer-1.5 dense", wave)
+    ds.add("muse.state", "planned", wave)
+    ds.add("muse.phase", "later", wave)
+    ds.add("muse.path", "dense line", wave)
+    ds.add("muse.note", "dense, planned to ride the 27B dense line later", wave)
+
+    ds.add("deferred.family", "Other families", policy)
+    ds.add("deferred.model", "DeepSeek and NVIDIA models", policy)
+    ds.add("deferred.state", "deferred", policy)
+    ds.add("deferred.phase", "no version planned", policy)
+    ds.add("deferred.note", "not planned for main soon; they join when they run reliably on our hardware", policy)
+
+    ds.add("finetunes", "Uncensored and community fine-tunes of supported models run through the same architecture adapters from their packs, with no new family branch.", policy)
+    ds.add("overview", "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.", "site: docs/models/index.md line 7 and README.md Models on main (release 0.6.0)")
+    ds.add("planned.summary", "Muse-Glimmer-1.5 dense later", policy)
+    ds.add("planned.after_note", "Roadmap: Qwen4 and Mistral 5 on main today; Muse-Glimmer-1.5 dense later on the 27B dense line; DeepSeek and NVIDIA model families deferred until they run reliably on our hardware. A future family has no page until its engine work and gates land.", policy)
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1621,6 +1895,8 @@ BUILDERS = {
     "kernels": build_kernels,
     "hosts": build_hosts,
     "quantlab": build_quantlab,
+    "mistral5": build_mistral5,
+    "families": build_families,
 }
 
 

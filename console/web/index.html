@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#04161e">
+<meta name="theme-color" content="#0a1013">
 <meta name="description" content="Every model this machine serves with Halocline: load, swap and watch them.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,12 +18,13 @@
 <link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="web/app.css">
 <script defer src="web/terms.js"></script>
+<script defer src="web/tween.js"></script>
 <script defer src="web/charts.js"></script>
+<script defer src="web/deck.js"></script>
 <script defer src="web/app.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<div class="abyss" aria-hidden="true"><i class="band"></i></div>
 
 <header class="top">
   <a class="brand" href="./" aria-label="Halocline console">
@@ -31,12 +32,11 @@
     <span class="word">Halocline</span>
   </a>
   <nav class="views" id="views" role="tablist" aria-label="Views">
-    <button role="tab" id="tab-overview" aria-controls="view-overview" data-view="overview" aria-selected="true">Overview</button>
-    <button role="tab" id="tab-fleet" aria-controls="view-fleet" data-view="fleet" tabindex="-1">Fleet</button>
-    <button role="tab" id="tab-engine" aria-controls="view-engine" data-view="engine" tabindex="-1">Engine</button>
-    <button role="tab" id="tab-history" aria-controls="view-history" data-view="history" tabindex="-1">History</button>
-    <button role="tab" id="tab-hardware" aria-controls="view-hardware" data-view="hardware" tabindex="-1">Hardware</button>
-    <button role="tab" id="tab-logs" aria-controls="view-logs" data-view="logs" tabindex="-1">Logs</button>
+    <button role="tab" id="tab-deck" aria-controls="view-deck" data-view="deck" aria-selected="true"><span class="k">1</span>Command Deck</button>
+    <button role="tab" id="tab-fleet" aria-controls="view-fleet" data-view="fleet" tabindex="-1"><span class="k">2</span>Fleet</button>
+    <button role="tab" id="tab-gates" aria-controls="view-gates" data-view="gates" tabindex="-1"><span class="k">3</span>Gates &amp; KLD</button>
+    <button role="tab" id="tab-history" aria-controls="view-history" data-view="history" tabindex="-1"><span class="k">4</span>History</button>
+    <button role="tab" id="tab-logs" aria-controls="view-logs" data-view="logs" tabindex="-1"><span class="k">5</span>Logs</button>
     <button role="tab" id="tab-support" aria-controls="view-support" data-view="support" tabindex="-1">Support</button>
   </nav>
   <span class="grow"></span>
@@ -59,8 +59,167 @@
 
 <main id="main">
 
-  <!-- ============================================================ Overview -->
-  <section class="view" id="view-overview" role="tabpanel" aria-labelledby="tab-overview" data-view="overview">
+  <!-- ============================================================ Command Deck -->
+  <section class="view view-deck" id="view-deck" role="tabpanel" aria-labelledby="tab-deck" data-view="deck">
+    <div class="deck-bar">
+      <div class="seg" id="deck-mode" role="group" aria-label="Deck mode">
+        <button type="button" data-mode="deck" aria-pressed="true">Command deck</button>
+        <button type="button" data-mode="xray" aria-pressed="false">Kernel X-Ray</button>
+      </div>
+      <span class="hint" id="deck-mode-note">Live engine page, cards and fleet; dashes where the engine exports nothing.</span>
+    </div>
+
+    <div class="deck-pane" id="deck-pane-deck">
+      <div class="inst">
+        <div class="inst-h"><span class="key" aria-hidden="true">A</span><h3>24.0 GiB CUDA VMM physical arena</h3><span class="hint">Proportional bands from the telemetry page; static trunk, verify scratch and KV bytes stay dashes</span></div>
+        <div class="inst-canvas ribbon-wrap"><canvas id="deck-ribbon-canvas"></canvas></div>
+        <div class="ribbon-legend" id="deck-ribbon-legend"></div>
+        <div class="hint" id="deck-ribbon-note"></div>
+      </div>
+
+      <div class="deck-hero">
+        <div class="inst inst-hero">
+          <div class="inst-h">
+            <span class="key" aria-hidden="true">B</span>
+            <h3>Halocline water column</h3>
+            <div class="lens-row seg" id="lens-row" role="group" aria-label="Lens">
+              <button type="button" data-lens="strat" aria-pressed="true">Water column</button>
+              <button type="button" data-lens="canon" aria-pressed="false">Canonical id</button>
+              <button type="button" data-lens="drift" aria-pressed="false">Prior drift</button>
+            </div>
+          </div>
+          <div class="inst-canvas wc-wrap is-empty" id="wc-stage">
+            <canvas id="wc-img"></canvas>
+            <canvas id="wc-overlay"></canvas>
+            <div class="wc-cursor" id="wc-cursor" aria-hidden="true"></div>
+            <div class="wc-empty" id="wc-empty"><b>Waiting for the engine telemetry page</b><span>Keep this page open while a model serves. The engine writes one page per port only while someone watches.</span></div>
+          </div>
+          <div class="wc-read" id="wc-read">Hover a cell to inspect it</div>
+          <div class="wc-stats" id="wc-stats"></div>
+          <div class="wc-foot">
+            <div class="wc-legend" id="wc-legend">
+              <span><i style="--c:var(--water-vram)"></i>VRAM prior</span>
+              <span><i style="--c:var(--water-foam)"></i>VRAM adapted or loaned</span>
+              <span><i style="--c:var(--water-ram)"></i>Pinned DDR5</span>
+              <span><i style="--c:var(--water-ssd)"></i>SSD spill</span>
+              <span><i style="--c:var(--water-swap)"></i>xq async swap</span>
+              <span><i class="line" style="--c:var(--water-vram)"></i>Pycnocline</span>
+              <span><i class="dash" style="--c:var(--water-foam)"></i>Prior waterline</span>
+            </div>
+            <div class="hint" id="wc-meta"></div>
+          </div>
+        </div>
+        <div class="deck-side">
+          <div class="inst">
+            <div class="inst-h"><span class="key" aria-hidden="true">D</span><h3>Speculative verify funnel</h3><span class="hint">Suffix and MTP drafts, window cost and acceptance</span></div>
+            <div class="inst-canvas funnel-wrap"><canvas id="funnel-canvas"></canvas></div>
+            <div id="funnel-info"></div>
+          </div>
+          <div class="inst">
+            <div class="inst-h"><span class="key" aria-hidden="true">R</span><h3>RTX 4090 roofline</h3><span class="hint">Reference ceilings and measured rates</span></div>
+            <div id="roofline"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="deck-row">
+        <div class="inst">
+          <div class="inst-h"><span class="key" aria-hidden="true">C</span><h3>Layer spine</h3><span class="hint" id="spine-note">Hybrid sublayers and the live cursor</span></div>
+          <div class="inst-canvas spine-wrap"><canvas id="spine-canvas"></canvas></div>
+          <div id="spine-info"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><span class="key" aria-hidden="true">E</span><h3>KV and conversation tiers</h3><span class="hint">GPU slots, pinned RAM parked, checkpoints</span></div>
+          <div class="kv-tree" id="kv-tree"></div>
+        </div>
+      </div>
+
+      <div class="inst">
+        <div class="inst-h"><span class="key" aria-hidden="true">F</span><h3>Fleet dock</h3><span class="hint">Cards, live speeds and Berth leases; one model on the card at a time</span></div>
+        <div class="blades" id="deck-fleet"></div>
+      </div>
+    </div>
+
+    <div class="deck-pane" id="deck-pane-xray" hidden>
+      <div class="inst x-swim">
+        <div class="inst-h"><span class="key" aria-hidden="true">X</span><h3>Sublayer swimlane</h3><span class="hint" id="xray-arch-note">Static architecture schematic; live cursor from the progress heartbeat</span></div>
+        <div class="inst-canvas xray-wrap"><canvas id="xray-swim-canvas"></canvas></div>
+        <div id="xray-timing"></div>
+      </div>
+      <div class="xgrid">
+        <div class="inst">
+          <div class="inst-h"><h3>2-bit LM head shortlist</h3><span class="hint">Planned for 0.6.1, not exported in 0.6.0</span></div>
+          <div id="xray-head"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Latent-MoE sparsity and wide residual</h3><span class="hint">Exported fields only; anything else stays pending</span></div>
+          <div id="xray-sparse"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Concurrent slots and bounded prefill</h3><span class="hint">r6144t125 constants are static source values</span></div>
+          <div id="xray-sched"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Compiled-adapter registry</h3><span class="hint">Static list for v0.6.0</span></div>
+          <div id="xray-registry"></div>
+        </div>
+      </div>
+      <div class="inst">
+        <div class="inst-h"><h3>SASS gate status</h3><span class="hint">Committed gate record, not live</span></div>
+        <div id="xray-sass"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ Gates & KLD -->
+  <section class="view" id="view-gates" role="tabpanel" aria-labelledby="tab-gates" data-view="gates" hidden>
+    <div class="panel-h"><h2>Fleet &amp; gates</h2><span class="hint" id="gates-note">From each pack’s preservation card, the telemetry page and the fleet meta. A dash means the source does not say.</span></div>
+    <div class="panel iso-panel">
+      <div class="panel-h"><h3>Three-tier memory column</h3><span class="hint">Static tier plates; fills from the telemetry page, card and NVML where exported</span></div>
+      <div class="iso-grid">
+        <div class="iso-stage" id="iso-stage">
+          <svg id="iso-svg" viewBox="0 0 640 760" role="img" aria-label="Three-tier memory column: RTX 4090 VRAM above the Halocline plane, pinned DDR5 in the middle, NVMe store below">
+            <defs>
+              <linearGradient id="isoPlane" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="var(--color-accent)" stop-opacity="0.20"/>
+                <stop offset="1" stop-color="var(--color-accent)" stop-opacity="0.04"/>
+              </linearGradient>
+            </defs>
+            <polygon class="iso-side" points="40,168 320,248 320,276 40,196"/>
+            <polygon class="iso-side" points="320,248 600,168 600,196 320,276"/>
+            <polygon class="iso-top" points="320,60 600,140 320,220 40,140"/>
+            <polygon class="iso-side" points="40,476 320,556 320,584 40,504"/>
+            <polygon class="iso-side" points="320,556 600,476 600,504 320,584"/>
+            <polygon class="iso-top" points="320,368 600,448 320,528 40,448"/>
+            <polygon class="iso-side" points="40,598 320,740 320,758 40,616"/>
+            <polygon class="iso-side" points="320,740 600,660 600,678 320,758"/>
+            <polygon class="iso-top" points="320,580 600,660 320,740 40,660"/>
+            <polygon class="iso-plane" points="320,260 576,300 320,340 64,300" fill="url(#isoPlane)"/>
+            <polyline class="iso-plane-line" points="64,300 320,340 576,300"/>
+          </svg>
+          <canvas id="iso-canvas" width="640" height="760"></canvas>
+        </div>
+        <div class="iso-read" id="iso-read"></div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="panel">
+        <div class="panel-h"><h3>Quality and speed frontier</h3><span class="hint">KLD to BF16 (lower is better) against measured decode</span></div>
+        <div class="chart c-tall" id="gates-pareto"></div>
+        <div class="hint" id="gates-pareto-note"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-h"><h3>Berth leases and hot swap</h3><span class="hint" id="gates-berth-hint">Single-HOT lease; one engine holds the card at a time</span></div>
+        <div id="gates-berth"></div>
+        <div class="hint" id="gates-berth-note"></div>
+      </div>
+    </div>
+    <div class="panel"><div class="panel-h"><h3>Body bpw vs engine KLD</h3><span class="hint">Lower is better. One dot per carded model.</span></div><div class="chart c-tall" id="gates-scatter"></div></div>
+    <div class="panel"><div class="panel-h"><h3>Cards and gates</h3><span class="hint">Verified against BF16 where the card carries a quality block.</span></div><div id="gates-table"></div></div>
+  </section>
+
+  <!-- ============================================================ Overview (kept for reference) -->
+  <section class="view" id="view-overview" role="tabpanel" aria-labelledby="tab-overview" data-view="overview" hidden>
     <div class="hero" id="hero">
       <div class="tile t-dec">
         <div class="tile-h"><button type="button" class="term" data-term="decode">Decode</button><span class="tile-sub" id="o-dec-sub">tokens / s</span></div>
@@ -175,13 +334,13 @@
   <section class="view" id="view-hardware" role="tabpanel" aria-labelledby="tab-hardware" data-view="hardware" hidden>
     <div class="hwgrid">
       <div class="panel"><div class="panel-h"><h3 id="hw-gpu-name">GPU</h3><span class="hint" id="hw-gpu-sub"></span></div><div class="gauges big4" id="hw-gauges"></div><div id="hw-gpu-kv"></div></div>
-      <div class="panel"><div class="panel-h"><h3>Who holds the card</h3><span class="hint">this fleet's engines, and any other program with VRAM</span></div><div id="hw-holders"></div></div>
+      <div class="panel"><div class="panel-h"><h3>Who holds the card</h3><span class="hint">this fleet’s engines, and any other program with VRAM</span></div><div id="hw-holders"></div></div>
     </div>
     <div class="hgrid" id="hgrid-hw">
       <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="gpu_util">Utilisation</button></h3><span class="hint">%, last 5 min</span></div><div class="chart c-mid" id="hw-util"></div></div>
       <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="power">Power</button></h3><span class="hint">W, last 5 min</span></div><div class="chart c-mid" id="hw-power"></div></div>
       <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="temp">Temperature</button></h3><span class="hint">°C, last 5 min</span></div><div class="chart c-mid" id="hw-temp"></div></div>
-      <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="pcie">PCIe</button></h3><span class="hint">MB/s host → card, last 5 min</span></div><div class="chart c-mid" id="hw-pcie"></div></div>
+      <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="pcie">PCIe</button></h3><span class="hint">MB/s from host to card, last 5 min</span></div><div class="chart c-mid" id="hw-pcie"></div></div>
       <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="cpu">CPU</button></h3><span class="hint">%, last 5 min</span></div><div class="chart c-mid" id="hw-cpu"></div></div>
       <div class="panel"><div class="panel-h"><h3><button type="button" class="term" data-term="ram">Host RAM</button></h3><span class="hint">GiB, last 5 min</span></div><div class="chart c-mid" id="hw-ram"></div></div>
     </div>
@@ -204,7 +363,6 @@
   <section class="view" id="view-support" role="tabpanel" aria-labelledby="tab-support" data-view="support" hidden>
     <div class="about">
       <div class="about-hero">
-        <p class="eyebrow">One engine · one card · one model family</p>
         <h1>Halocline</h1>
         <p class="lede">This console loads, swaps and watches every model that Halocline serves on this machine. Start with the checks below when something is wrong. If they do not explain it, build a report.</p>
         <div class="about-meta">
@@ -228,10 +386,10 @@
     <div class="panel issue-panel" id="issue-panel">
       <div class="panel-h"><h2>Report a problem</h2><span class="hint">works with no engine running</span></div>
       <dl class="issue-facts">
-        <div><dt>It holds</dt><dd>Your text, the versions, this machine (system, GPU, driver, power limit), the model's setup and flags, its log, and the starts, exits and core dumps of the last 24 hours.</dd></div>
-        <div><dt>It leaves out</dt><dd>Prompts and answers, API keys, your user name, this machine's name and network addresses. The console masks what it recognises, so read the preview for anything else that is private.</dd></div>
-        <div><dt>Where it goes</dt><dd>Nowhere until you act. Copy and the downloads stay on your device. "Open the bug form" puts the text in a link to github.com, and the issue is public once you submit it there.</dd></div>
-        <div><dt>How to send it</dt><dd>Build it, read it, then open the bug form. GitHub asks you to sign in, choose the area and tick three boxes. Drop the bundle into "What happened". A security problem goes to the <a id="i-security" target="_blank" rel="noreferrer">private advisory</a> instead.</dd></div>
+        <div><dt>It holds</dt><dd>Your text, the versions, this machine (system, GPU, driver, power limit), the model’s setup and flags, its log, and the starts, exits and core dumps of the last 24 hours.</dd></div>
+        <div><dt>It leaves out</dt><dd>Prompts and answers, API keys, your user name, this machine’s name and network addresses. The console masks what it recognises, so read the preview for anything else that is private.</dd></div>
+        <div><dt>Where it goes</dt><dd>Nowhere until you act. Copy and the downloads stay on your device. “Open the bug form” puts the text in a link to github.com, and the issue is public once you submit it there.</dd></div>
+        <div><dt>How to send it</dt><dd>Build it, read it, then open the bug form. GitHub asks you to sign in, choose the area and tick three boxes. Drop the bundle into “What happened”. A security problem goes to the <a id="i-security" target="_blank" rel="noreferrer">private advisory</a> instead.</dd></div>
       </dl>
       <form id="issue-form" class="issue-form" novalidate>
         <div class="field">
@@ -283,11 +441,10 @@
       <div class="panel-h"><h2>What Halocline offers here</h2><span class="hint">this console answers at <code id="a-base"></code></span></div>
       <div class="offers">
         <dl class="views-list">
-          <div><dt><button class="link" type="button" data-goto="overview">Overview</button></dt><dd>Speed, the running request, the card and every model at a glance</dd></div>
+          <div><dt><button class="link" type="button" data-goto="deck">Command Deck</button></dt><dd>The arena ribbon, water column, layer spine, verify funnel, KV tree and fleet blades (keys 1-5)</dd></div>
           <div><dt><button class="link" type="button" data-goto="fleet">Fleet</button></dt><dd>Load and swap models. Setup, flags and client settings for each</dd></div>
-          <div><dt><button class="link" type="button" data-goto="engine">Engine</button></dt><dd>What the loaded model offers: APIs, features, sampling defaults, memory, requests</dd></div>
+          <div><dt><button class="link" type="button" data-goto="gates">Gates &amp; KLD</button></dt><dd>Preservation-card bpw, verified KLD and gate state for every model</dd></div>
           <div><dt><button class="link" type="button" data-goto="history">History</button></dt><dd>Speeds, hardware and events over the last 15 minutes to 30 days</dd></div>
-          <div><dt><button class="link" type="button" data-goto="hardware">Hardware</button></dt><dd>The card, its power limit, the CPU, RAM and who holds VRAM</dd></div>
           <div><dt><button class="link" type="button" data-goto="logs">Logs</button></dt><dd>Engine and server lines, by model and level</dd></div>
         </dl>
         <div class="tscroll" id="a-endpoints"></div>

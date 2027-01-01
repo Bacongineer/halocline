@@ -186,6 +186,7 @@ output; struct is 153.8 tok/s at 351 GB/s.
 - **S2, one weight pass for the whole verify window at GEMV rate.** `kMmvqMaxRows = 5` (`src/dense/forward.cpp:59`):
   wider windows drop to MMQ, so struct (mean 7.5 rows) streams 351 GB/s against 758 GB/s for a T=1 window. Port
   llama.cpp #31533 (few-row MMQ, see Q4) first, then measure MMVQ with fp32 activation scales to 8 rows (also Q2).
+  (2026-12-31: the `few_mmq` port failed its GPU gate and was dropped; the `kMmvqMaxRows` cliff is still open.)
 - **S3, draft depth from the cost model.** Choose the window from `ms_per_window`, mean rows and acceptance (prose
   2.40 tokens at 27.7 ms, struct 7.43 at 48.3 ms); NInfer serves 3 drafts. One day, no kernel, no quality path.
 - Later: a block drafter (DFlash, arXiv 2602.06036; needs a trained drafter), acceptance-targeted drafter training
@@ -455,3 +456,88 @@ Then the order is P1 again: pack, load, KLD, speed, identity, task gate.
 D1-D4, the D6 round trip and D8 are done (2026-11-18). D5 and D7 have their NInfer runs; the switch bar is not met, so
 the next work is the lossless levers (S2, S3, Q1-Q4) and the gates still open in [`docs/testing.md`](testing.md). P0
 runs in parallel because it needs the card, not a converter. P2 can start now that both packs load. P3 waits on Qwen.
+
+## 2026-12-31: release 0.6.0, Mistral 5 on main, family plan
+
+**0.6.0 shipped scope** ([changelog](changelog/0.6.0.md)). The release adds the second family, the exact
+draft-sampling and prefill stacks, the sm_89 mid chain, the A3B MoE tail and the serve and console batches:
+
+- Mistral 5 Nano on `main`: adapter in `src/models/mistral5/` and `src/models/mistral5/mistral5.cmake` (44 test
+  targets, `CUDA::cublas` PRIVATE), the MXFP8 trunk converter (`--trunk mxfp8`, 2.498 GiB saved) and runtime path
+  (`mxfp8_proj`, opt-in), the `r6144t125` bounded prefill scheduler (`kPrefillRowCap` 6,144, `kDecodeSlicePermille`
+  125), the conversation store round trip and Tekken v15 tokenizer. Gate 1 SASS record:
+  [sass-m5-compare.txt](../gates/sass-m5-compare.txt) (107 objects identical, 0 differ, 0 gone, 41 new; 2,783
+  functions identical, 0 differ, 2,212 new).
+- Prefill workspace stack #211-#220: MMQ activation load guards and Stream-K fixup with identity tables (#211); mixed
+  images and PLE rows shared (#217); A3B MMQ H/Hq shared with Dm and GU (#218); FP32 mix in the Dm tail (#213); K/V
+  staging sized to the prompt prefix (#212) and staged inside the QSA region (#215); projections packed into the
+  front of Dm (#220).
+- Speculative sampling stack #162/#165/#170: exact speculative sampling on the sparse path (#162), dense draft window
+  law (#165) and drawn drafts (#170). Sparse unseeded sampled output changes with drafts on; seeded requests and
+  temperature 0 keep the old path.
+- sm_89 mid chain runs the mixed (Q6_K, Q6_K, Q8_0) triple (35 of 36 Flash-Next GDN layers). GPU gate passed:
+  bitwise parity on all three triples, greedy identity on QFN, QFNA, A3B6, A3BB and A3B8, QFN ABBA KLD +0.00000.
+  The log is not committed under `evals/`; the release gate repeats the identity check. QFN-Abliterated was removed
+  on 2026-12-31 and its gate arm is recorded as skipped.
+- A3B MoE tail and glue at n_ff 512 including UD-IQ4_XS: `dm_ff_ok` admits Q4_K down at 512 and `DM_PAIRS` gains
+  (23, 12). SASS record: [dm-a3b-512](../gates/dm-a3b-512/) (172 identical, 0 differ, 0 gone, 5 new).
+- Serve batch #260-#274: `GET /v1/models/{id}`, `/tokenize`, `POST /v1/completions`, `stream_options.include_usage`
+  and typed errors, `--queue-limit`, reuse-ranked parked-conversation eviction, client configs, the opt-in live
+  contract suite and the concurrency/cancellation load gate; design notes #266-#274 under `docs/internal/`.
+- Console glass-box telemetry page and Halocline column UI: 32 KiB seqlock page at `/dev/shm/halo-telem-<port>`,
+  five-view Command Deck, 48 layer cores, three lenses, CPU canvas only.
+- Research site: Mistral 5 page, single-GPU Ada (sm_89) positioning, model-family roadmap and the 0.6.0 quality
+  reflection.
+- Dropped: the `few_mmq` dense tile (branch `bp/s2-mmvq`). Its GPU gate failed: `few_mmq_parity` segfaulted on the card
+  and the ABBA regressed 27B decode at 350 W (-30.5% conv, -56.2% struct, -7.2% prose), KLD +0.00000. The existing
+  MMVQ path stays; no `kMmvqMaxRows` change ships.
+
+**GPU gates (state at 2026-12-31 late).** The mid-chain gate passed (bitwise parity, greedy identity, QFN ABBA KLD
++0.00000), the A3B MoE gate passed, the console telemetry gate passed (`telemetry_shm_test` ok, greedy identity and
+open and closed ABBA arms PASS), and the `few_mmq` tile failed and was dropped. The combined release gate
+[m5-v060.md](../gates/m5-v060.md) passed on the RTX 4090 at 350 W; records are in
+[evals/2026-12-31/release-0.6.0/](../evals/2026-12-31/release-0.6.0/README.md) and raw logs are under
+`~/halo-gates/rel060/RESULT.md` on aphotic:
+
+- 23 of 23 `mistral5_*` GPU tests pass (two skip their CPU-pool sections on the non-AVX-512 host); the UD-Q8_K_XL
+  serve smoke answers chat and a `get_weather` tool call with HTTP 200; pinned greedy identity holds (`--spec 0` two
+  starts, pinned `--spec 4 --draft-window 4 --suffix-draft 0` two starts, and pinned spec 4 against spec 0 with
+  `--short-read 0`); unpinned `--spec 4` is not deterministic (measured draft costs, #204).
+- 100-chunk KLD against `mistral5-bf16-trunk-base.kld` (sha256 `5aaa770c...`, built from UD-Q8_K_XL with
+  `--trunk bf16`): `--kv bf16` mean 0.00119 / 98.57% top-1, PPL 6.9265 against base 6.9232; `--kv fp8` mean 0.00150 /
+  98.37% top-1. B5 (UD-Q8_K_XL against IQ3_S) was skipped: IQ3_S was withdrawn.
+- Section A (Qwen regression against v0.5.5) passed on the final binaries (`halocline` sha256 `87a99b0d...`,
+  `halocline-bench` `cb7bb832...`, built from `933ee6ea` with test-only `45708d1f` and `f4498b0d`): A1 GPU suite 156
+  passed, 2 skipped, 0 failed of 158 in 674 s (`window_gemm_two_gpu` needs two cards; `generate_prompt_test` needs the
+  missing `Qwen3.8-FN-NVFP4.basalt` pack), `prefill_layout_a3b` 1,590 cases 0 failed; CPU suite on the reference host
+  143 of 146 with 3 environment-only failures (`model_layering`, `convert_tests`, `direct_file_async_test`). A2 greedy
+  identity at 900 tokens read GREEDY IDENTICAL on QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0` and D27 `--spec 0` (QFNA
+  skipped: pack removed). A3 100-chunk KLD at `--kv int8`: QFN 0.080983 / 90.62%, D27 0.0058224 / 96.67%, A3B6
+  0.0268701 / 93.22% (KLD matches the published 0.02690; top-1 0.11 pp below the published 93.33%). A4 ABBA at 350 W:
+  QFN PASS (pp32768 +1.3%, pp131072 +0.8%, tg conv +2.1%, struct +1.5%, prose +3.4%, KLD 0.08154 identical), D27 PASS
+  (pp32768 -1.7%, pp131072 -1.3%, conv +0.1%, struct +0.2%, prose -0.0%, KLD 0.00582 identical); A3B6 PASS after a
+  re-judge (both runs had every metric within tolerance and KLD 0.02725 identical; only `tg_conv` read RETRY because
+  the gate doc's reference expectation was mistyped 178 while REF measured 115.8 to 116.4; expectation corrected to
+  117 in `a2aff017`; judge returned PASS).
+- Section C (console telemetry) passed: `telemetry_shm_test` rc=0 with `CUDA_VISIBLE_DEVICES=-1`, and the live page
+  with a viewer read `magic=0x48414c4f version=1 seq=8 even=True viewer_ns>0 nonzero_cells=24576` (rc=0; the first
+  attempt timed out while QFN loaded, poll extended). The spec-stack `sampling_dist` and long-context arms and the
+  prefill-stack boundary-prompt, ABBA and reference quality runs are still finishing; the stacked code's GPU tests
+  passed in A1.
+
+CPU checks on the integration build on omarchy: 948/948 targets, ctest 143/145 (2 environment-only), serve 1,275,
+console 57 and site 45 tests OK. Baseline correction: the v0.5.5 release gate record
+(`evals/2026-12-29/release-0.5.5/`) supersedes the sparse baseline in standing order 3 with Flash-Next KLD 0.08098 /
+90.62% top-1 and decode 146.2 / 281.8 / 147.0 tok/s at `--draft-costs fixed`; the 0.08195 / 90.45% and 131.8 / 264.6 /
+133.7 figures are the earlier `halocline-kv-kld` baseline.
+
+**0.6.1 pending levers:** the 2-bit head shortlist, dual-stream graph overlap, weighted per-layer `.prof`, GDP
+mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, DFlash2 drafter work, packed
+prompt reads (#251), the 27B drafter, a Mistral 5 speed ABBA, and the A3B-Halo-24GB recipe and imatrix. The IQ3_S
+pack was withdrawn and removed on 2026-12-31, and the QFN-Abliterated pack was removed the same day.
+
+**Family plan (maintainer, 2026-12-31).** Qwen4 and Mistral 5 are the current families on `main`. Mistral 5 is the new
+family in 0.6.0. Muse-Glimmer-1.5 (dense) comes later on the 27B dense line. DeepSeek and NVIDIA model families are
+deferred until they run reliably on our hardware; they are not planned for `main` soon. Uncensored and community
+fine-tunes of supported models run through the same architecture adapters from their packs, with no new family branch.
+This section supersedes the earlier P3/P4 and multi-model phase notes above where they disagree.

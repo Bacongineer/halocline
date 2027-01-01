@@ -53,6 +53,10 @@ Every score is against the original model in BF16:
 | Qwen3.8-27B | Unsloth's BF16 GGUF through `llama-perplexity` (llama.cpp `5676dfbe0`), wikitext-2, 100 chunks of 512, `-b 8192 -ub 8192` | 6.7437 (6.7411 on the scored rows) |
 | Qwen4-35B-A3B | Unsloth's BF16 GGUF through `llama-perplexity --kl-divergence-base`, wikitext-2, 100 chunks of 512 ([`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 7.5364 (7.5257 on the scored rows) |
 
+Mistral 5 Nano has no full BF16 base; its reference is the BF16-trunk and MXFP4-expert self-reference described in
+[Mistral 5 precision](mistral5.md). The 0.6.0 100-chunk gate against that self-reference scored 0.00119 mean KLD /
+98.57% top-1 with BF16 KV and 0.00150 / 98.37% with FP8 KV ([Mistral 5 precision](mistral5.md)).
+
 Each model has its own base because KLD is only comparable for the same model and tokenizer. The bases are published
 as the [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) dataset on Hugging Face (named
 for the code Halocline was forked from), with checksums: pass one to `halocline-bench --quality --kld-base FILE` to score a build or a self-converted pack. The
@@ -185,3 +189,11 @@ encoding (two floats scale and min log-prob plus padded uint16 log-probs) costs 
 row at that vocabulary (12,664,524,000 bytes, 11.8 GiB, for 25,500 rows) with quantization error. Comparing two
 existing rows files needs both to carry the distribution; computing the cross-KLD during the new run still stores the
 old distribution. Not implemented here.
+
+## A3B UD-IQ4_XS on the device-planned tail (2026-12-31)
+
+The routed experts of UD-IQ4_XS are IQ4_XS gate/up with a Q4_K down (types 23/23/12). They now pass
+`dec_moe_formats_ok` at n_ff 512 and run the device-planned MoE tail on the verify path. The GPU rows are the same
+`native_expert_grouped` kernels as before; the change moves the plan and tiers onto the device (`dec_moe_route`) and
+keeps the row arithmetic bitwise (`dec_moe_parity --a3b`, layer `(23, 12)`). No KLD number changes; the published
+0.06587 mean KLD / 89.72% top-1 stands.

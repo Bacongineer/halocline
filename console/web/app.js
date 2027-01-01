@@ -7,7 +7,9 @@
   const T = (key, text, skip) => TERMS.term(key, text, skip);
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-  const S = { state: null, live: [], view: "overview", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
+  const GE = window.HTween ? window.HTween.engine : null;
+  const PAR = { ch: new Map(), dirty: true, xMax: null, yMax: null, names: [] };   // Pareto points keyed by model
+  const S = { state: null, live: [], view: "deck", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
               connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
               reportBusy: false, reportTimer: null, reportAgain: false, reportFile: "report.md", setup: {}, lostAt: 0, retry: null,
@@ -80,7 +82,9 @@
       const cut = st.now - 300;
       S.live = S.live.filter((r) => r.t >= cut);
       S.state = st;
-      render();
+      // a telemetry delta frame is decoded off the paint path; the deck paints once when it lands
+      if ("telem" in d && window.HCDeck) HCDeck.applyFrame(d.telem).then(render, render);
+      else render();
     };
     es.onerror = async () => {
       S.connected = false;
@@ -172,13 +176,125 @@
     renderTop(st);
     renderNotice();
     if (Date.now() - S.statsAt > 30000) loadStats();
-    if (S.view === "overview") renderOverview(st);
+    if (S.view === "deck") { if (window.HCDeck) HCDeck.render(st, S.stats); }
     else if (S.view === "fleet") renderFleet(st);
-    else if (S.view === "engine") renderEngine(st);
+    else if (S.view === "gates") renderGates(st);
     else if (S.view === "history") { if (Date.now() - S.historyAt > 30000) loadHistory(false); }
-    else if (S.view === "hardware") renderHardware(st);
     else if (S.view === "support") renderSupport(st);
   }
+  // number keys 1-5 jump between the Command Deck, Fleet, Gates & KLD, History and Logs
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target, tag = (t && t.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return;
+    const map = { "1": "deck", "2": "fleet", "3": "gates", "4": "history", "5": "logs" };
+    const view = map[e.key];
+    if (!view) return;
+    const b = document.querySelector(`.views button[data-view="${view}"]`);
+    if (b) { e.preventDefault(); b.click(); }
+  });
+  function renderGates(st) {
+    const models = st.models || [];
+    const rows = models.map((m) => {
+      const c = m.card || {}, sp = m.specs || {};
+      const body = c.body || {}, all = c.all_but_drafter || {};
+      return `<tr><td><i class="swatch" style="--c:${color(m.name)}"></i>${esc(m.label || m.name)}<div class="hint">${esc(m.name)}</div></td>
+        <td>${esc(sp.quant || "?")}</td><td class="n">${body.bpw != null ? Number(body.bpw).toFixed(4) : "-"}</td>
+        <td class="n">${all.bytes != null ? gib(all.bytes) : "-"}</td>
+        <td class="n">${c.kld != null ? Number(c.kld).toFixed(5) + (c.kld_se != null ? " ± " + Number(c.kld_se).toFixed(5) : "") : "-"}</td>
+        <td class="n">${c.same_top1 != null ? Number(c.same_top1).toFixed(2) + "%" : "-"}</td>
+        <td class="n">${c.reference_kld != null ? Number(c.reference_kld).toFixed(5) : "-"}</td>
+        <td class="n">${c.target_bpw != null ? Number(c.target_bpw).toFixed(2) : "-"}</td>
+        <td>${sp.gated == null ? '<span class="na">not stated</span>' : sp.gated ? '<span class="ok">passed</span>' : '<span class="na">not passed</span>'}</td>
+        <td>${sp.tools == null ? "?" : sp.tools ? "yes" : "no"}</td></tr>`;
+    }).join("");
+    put($("gates-table"), rows ? `<div class="tscroll" tabindex="0" role="region" aria-label="Cards and gates"><table class="gate-table"><thead><tr><th>Model</th><th>Quant</th><th class="n">Body bpw</th><th class="n">All bytes</th><th class="n">Engine KLD</th><th class="n">Top-1</th><th class="n">Reference KLD</th><th class="n">Target bpw</th><th>Gate</th><th>Tools</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No models in the fleet</div>');
+    const pts = models.filter((m) => m.card && m.card.body && m.card.body.bpw != null && m.card.kld != null).map((m) => ({
+      x: m.card.body.bpw, y: m.card.kld, color: color(m.name),
+      html: `<div class="tt">${esc(m.label || m.name)}</div><div class="tr"><span>body bpw</span><b>${Number(m.card.body.bpw).toFixed(4)}</b></div><div class="tr"><span>KLD</span><b>${Number(m.card.kld).toFixed(5)}</b></div>` }));
+    HC.scatter($("gates-scatter"), { points: pts, xName: "body bpw", yName: "KLD to BF16", xFmt: (v) => Number(v).toFixed(2), yFmt: (v) => Number(v).toFixed(4) });
+    $("gates-note").textContent = pts.length ? `${pts.length} carded model${pts.length === 1 ? "" : "s"}, <pack>.card.json read at console start` : "no <pack>.card.json found beside the fleet's packs: every figure is a dash until cards exist";
+
+    // three-tier memory column: live fills where the telemetry page or card says, dashes otherwise
+    if (window.HCDeck) HCDeck.renderMemoryColumn(st);
+
+    // quality (KLD, lower is better) against measured decode from the stored request history; points stay keyed
+    // by model and tween between values, with the axes fixed to the targets so nothing re-lays out mid-flight
+    const pnames = [], missing = [];
+    let maxX = 1, maxY = 0.001;
+    for (const m of models) {
+      const kld = m.card ? m.card.kld : null;
+      const dec = S.stats[m.name] ? S.stats[m.name].decode_mean : null;
+      if (kld != null && dec != null && dec > 0) {
+        let c = PAR.ch.get(m.name);
+        if (!c) { c = { x: GE.channel(null), y: GE.channel(null), color: "", label: "" }; PAR.ch.set(m.name, c); }
+        c.color = color(m.name); c.label = m.label || m.name;
+        GE.retarget(c.x, dec, HTween.DUR);
+        GE.retarget(c.y, kld, HTween.DUR);
+        pnames.push(m.name);
+        if (dec > maxX) maxX = dec;
+        if (kld > maxY) maxY = kld;
+      } else missing.push(`${m.label || m.name} (${kld == null ? "no card KLD" : "no measured decode"})`);
+    }
+    for (const name of [...PAR.ch.keys()]) if (!pnames.includes(name)) PAR.ch.delete(name);
+    PAR.names = pnames;
+    PAR.xMax = HC.niceMax(maxX * 1.05);
+    PAR.yMax = HC.niceMax(maxY * 1.05);
+    PAR.dirty = true;
+    put($("gates-pareto-note"), pnames.length
+      ? `${pnames.length} model${pnames.length === 1 ? "" : "s"} with a card KLD and measured decode from stored requests.` + (missing.length ? ` Missing: ${esc(missing.join("; "))}.` : "")
+      : `No model has both a card KLD and measured decode yet.${missing.length ? ` Missing: ${esc(missing.join("; "))}.` : ""}`);
+
+    // Berth lease pills and the console's own load and unload controls (no separate Berth switch exists here)
+    const leaseRows = models.map((m) => {
+      const pill = st.leases ? st.leases[m.name] : null;
+      const busy = ["loading", "starting", "stopping"].includes(m.state);
+      const canLoad = !busy && m.state !== "ready" && m.state !== "external";
+      const acts = m.state === "external" ? '<span class="hint">started outside the console</span>'
+        : m.state === "ready" ? `<button class="btn danger mini" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
+          : `<button class="btn mini" data-act="load" data-m="${esc(m.name)}" ${canLoad ? "" : "disabled"}>${st.active && st.active !== m.name && !busy ? "Swap to" : "Load"}</button>`;
+      const pillHtml = pill
+        ? `<span class="pill lease" data-state="${esc(pill.state || "")}">${esc(pill.state ? pill.state.charAt(0).toUpperCase() + pill.state.slice(1) : "-")}${pill.priority ? ", " + esc(pill.priority) : ""}</span>`
+        : (m.lease ? '<span class="pill lease">Lease -</span>' : '<span class="na">no lease</span>');
+      return `<tr><td><i class="swatch" style="--c:${color(m.name)}"></i>${esc(m.label || m.name)}<div class="hint">${esc(m.lease || m.name)}</div></td>
+        <td><span class="pill"><i class="dot" data-s="${esc(m.state || "offline")}"></i>${esc(STATE_TEXT[m.state] || m.state || "-")}</span></td>
+        <td>${pillHtml}</td><td class="n">${acts}</td></tr>`;
+    }).join("");
+    put($("gates-berth"), models.length
+      ? `<div class="tscroll" tabindex="0" role="region" aria-label="Berth leases"><table class="mini-table"><thead><tr><th>Model</th><th>Card state</th><th>Berth lease</th><th class="n">Action</th></tr></thead><tbody>${leaseRows}</tbody></table></div>`
+      : '<div class="empty">No models in the fleet</div>');
+    const anyPill = models.some((m) => st.leases && st.leases[m.name]);
+    const src = anyPill ? Object.values(st.leases).map((p) => p.source).find(Boolean) : null;
+    $("gates-berth-note").textContent = anyPill
+      ? `One engine holds the card at a time under its single-HOT lease. Lease state read by the collector${src ? ` (${src === "cli" ? "berth status --format json" : "Berth gateway board"})` : ""}; the console switches by draining and loading through POST /api/models/NAME/load.`
+      : "No Berth lease state was reported. The console switches by draining and loading through POST /api/models/NAME/load; it has no separate Berth switch endpoint.";
+    if (GE) GE.paintNow();
+  }
+
+  function anyParetoActive() {
+    for (const c of PAR.ch.values()) if (c.x.active() || c.y.active()) return true;
+    return false;
+  }
+  function paintPareto() {
+    const el = $("gates-pareto");
+    if (!el) return;
+    const pts = [];
+    for (const name of PAR.names) {
+      const c = PAR.ch.get(name);
+      if (!c || c.x.value == null || c.y.value == null) continue;
+      pts.push({ x: c.x.value, y: c.y.value, color: c.color, label: c.label,
+        html: `<div class="tt">${esc(c.label)}</div><div class="tr"><span>measured decode</span><b>${n1(c.x.value)} t/s</b></div><div class="tr"><span>KLD to BF16</span><b>${Number(c.y.value).toFixed(5)}</b></div>` });
+    }
+    HC.scatter(el, { points: pts, xName: "measured decode, t/s", yName: "KLD to BF16, lower is better",
+      xFmt: (v) => Math.round(v), yFmt: (v) => Number(v).toFixed(4), xMax: PAR.xMax, yMax: PAR.yMax });
+    PAR.dirty = false;
+  }
+  function paintGates() {
+    const view = $("view-gates");
+    if (!view || view.hidden || document.hidden) return;
+    if (PAR.dirty || anyParetoActive()) paintPareto();
+  }
+  if (GE && window.HTween) GE.addPaint(paintGates);
 
   // ------------------------------------------------------------------------------------------------ top bar
   function setOnAir(s, model, sub) {
@@ -195,24 +311,24 @@
     const live = st.metrics?.live || {};
     const bar = $("swapbar");
     if (st.swap) {
-      setOnAir("loading", `${st.swap.from && st.swap.from !== st.swap.to ? label(st.swap.from) + " → " : ""}${label(st.swap.to)}`, st.swap.from === st.swap.to ? "unloading to reload" : st.swap.phase === "draining" ? "draining the card" : "starting");
-      bar.hidden = false; bar.classList.add("indet"); bar.firstChild.style.width = "";
+      setOnAir("loading", `${st.swap.from && st.swap.from !== st.swap.to ? label(st.swap.from) + "  to  " : ""}${label(st.swap.to)}`, st.swap.from === st.swap.to ? "unloading to reload" : st.swap.phase === "draining" ? "draining the card" : "starting");
+      bar.hidden = false; bar.classList.add("indet"); bar.firstChild.style.transform = "";
     } else if (a) {
       const rd = (st.slots || []).find((x) => x.state === "prefill");
       const busy = a.state === "ready" && ((live.state && live.state !== "idle") || rd);
       let sub = STATE_TEXT[a.state] || a.state;
       const lastRow = S.live[S.live.length - 1] || {};
-      if (busy) sub = rd ? `reading the prompt · ${pct(rd.prompt_tokens ? rd.prefill_done / rd.prompt_tokens : null)}${lastRow.prefill_tok_s ? ` · ${n0(lastRow.prefill_tok_s)} t/s` : ""}`
-        : live.tok_s ? `generating · ${n1(live.tok_s)} t/s` : "generating";
+      if (busy) sub = rd ? `reading the prompt, ${pct(rd.prompt_tokens ? rd.prefill_done / rd.prompt_tokens : null)}${lastRow.prefill_tok_s ? `, ${n0(lastRow.prefill_tok_s)} t/s` : ""}`
+        : live.tok_s ? `generating, ${n1(live.tok_s)} t/s` : "generating";
       if (a.state === "loading" && a.percent != null) sub = `Loading ${Math.round(a.percent)}%`;
       setOnAir(busy ? "busy" : a.state, a.label, sub);
       bar.hidden = a.state !== "loading"; bar.classList.remove("indet");
-      if (a.state === "loading") bar.firstChild.style.width = (a.percent || 2) + "%";
+      if (a.state === "loading") bar.firstChild.style.transform = `scaleX(${Math.max(0.02, Math.min(1, (a.percent || 2) / 100))})`;
     } else {
       setOnAir("unloaded", "Card free", "no model loaded");
       bar.hidden = true;
     }
-    document.title = a ? `${a.label} · Halocline` : "Halocline";
+    document.title = a ? `${a.label}, Halocline` : "Halocline";
   }
 
   // ------------------------------------------------------------------------------------------------ overview
@@ -344,15 +460,16 @@
     const prog = m.state === "loading" ? `<div class="mprog"><i style="width:${m.percent || 3}%"></i></div>` : "";
     return `<div class="mcard ${on ? "on" : ""}" data-card="${esc(m.name)}" style="--c:${color(m.name)}" aria-busy="${busy}">
       <div class="mh"><span class="mn">${esc(m.label)}</span><span class="pill"><i class="dot" data-s="${esc(m.state)}"></i>${esc(m.state === "loading" && m.percent != null ? `Loading ${Math.round(m.percent)}%` : m.state === "external" ? "External" : STATE_TEXT[m.state] || m.state)}</span></div>
-      <div class="mid">${esc(m.name)}<span class="mport"> :${m.port}${full && m.lease ? " · lease " + esc(m.lease) : ""}</span></div>
+      <div class="mid">${esc(m.name)}<span class="mport"> :${m.port}${full && m.lease ? ", lease " + esc(m.lease) : ""}</span></div>
+      ${window.HCDeck ? HCDeck.metaHtml(m, st) : ""}
       <div class="badges">${badges.map((b) => `<span class="badge${b.cls ? " " + b.cls : ""}"><em>${T(b.t, b.k, true)}</em>${esc(b.v)}</span>`).join("")}</div>
-      ${(s.recent || []).length > 1 ? `<div class="spark" data-spark="${esc(m.name)}"></div>` : `<div class="spark-empty">${m.state === "external" ? "history starts now" : m.state === "ready" ? "waiting for its first request" : "no requests yet · load it to start its history"}</div>`}
+      ${(s.recent || []).length > 1 ? `<div class="spark" data-spark="${esc(m.name)}"></div>` : `<div class="spark-empty">${m.state === "external" ? "history starts now" : m.state === "ready" ? "waiting for its first request" : "no requests yet, load it to start its history"}</div>`}
       <div class="mstats"><span>decode t/s<b>${n1(s.decode_mean)}</b></span><span>best t/s<b>${n1(s.decode_best)}</b></span><span>requests<b>${n0(s.requests)}</b></span>
         ${full ? `<span>prefill t/s<b>${n0(s.prefill_mean)}</b></span><span>mean load<b>${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</b></span><span>last used<b>${esc(ago(s.last))}</b></span>
         <span>tokens out<b>${tok(s.output_tokens)}</b></span><span>drafts kept<b>${s.drafts_offered ? pct(s.drafts_accepted / s.drafts_offered) : "-"}</b></span><span>first token<b>${secs(s.ttft_mean)}</b></span>` : ""}</div>
       ${prog}${m.error ? `<div class="merr"><span>${esc(m.error)}</span><span class="mlinks"><button class="link" type="button" data-logs="${esc(m.name)}">See its log</button><button class="link" type="button" data-report="${esc(m.name)}">Report this</button></span></div>` : ""}
       ${full ? `<details class="mcmdd" data-k="setup" data-setup="${esc(m.name)}"><summary>Setup and client settings</summary><div class="setup">${S.setup[m.name] ? setupHtml(S.setup[m.name]) : '<div class="empty">Reading its setup</div>'}</div></details><details class="mcmdd" data-k="cmd"><summary>Engine command</summary><div class="mcmd">${esc(m.args)}</div></details>${m.notes ? `<div class="hint">${esc(m.notes)}</div>` : ""}` : ""}
-      <div class="mact">${full ? parallelRow(m, use, want, busy) : use && use.n > 1 ? `<div class="mpar"><span class="mpl">Parallel</span><b>${use.n}</b><b class="${use.busy ? "ok" : ""}">${use.busy} of ${use.n} in use</b></div>` : ""}${m.state === "external" ? '<span class="hint">started outside the console · watched, not controlled</span>' : ""}<span class="grow"></span>${m.state === "external" ? "" : btn}</div>
+      <div class="mact">${full ? parallelRow(m, use, want, busy) : use && use.n > 1 ? `<div class="mpar"><span class="mpl">Parallel</span><b>${use.n}</b><b class="${use.busy ? "ok" : ""}">${use.busy} of ${use.n} in use</b></div>` : ""}${m.state === "external" ? '<span class="hint">started outside the console, watched, not controlled</span>' : ""}<span class="grow"></span>${m.state === "external" ? "" : btn}</div>
     </div>`;
   }
   document.addEventListener("click", (e) => {
@@ -396,7 +513,7 @@
     render();
   });
 
-  const goto = (view) => document.querySelector(`.views button[data-view="${view}"]`).click();
+  const goto = (view) => { const b = document.querySelector(`.views button[data-view="${view}"]`); if (b) b.click(); };
 
   // ------------------------------------------------------------------------------------------------ one model's setup
   // what the engine said it offers, the flags it starts with and the settings a client needs: /api/models/NAME
@@ -476,6 +593,7 @@
     if (!r || !r.ok) return;
     const j = await r.json();
     S.stats = j.stats_all || {};
+    if (S.state && ["deck", "fleet", "gates"].includes(S.view)) render();
   }
 
   // ------------------------------------------------------------------------------------------------ slots + requests
@@ -503,7 +621,7 @@
         return `<tr><td class="n">${hhmmss(r.time)}</td>${full ? `<td>${esc((r.path || "").replace("/v1/", ""))}</td>` : ""}<td class="fin-${esc(r.finish)}">${esc(r.finish || "-")}</td>
         <td class="n">${tok(r.prompt_tokens)}</td><td class="n">${r.prompt_tokens ? pct((r.reused || 0) / r.prompt_tokens) : "-"}</td><td class="n">${tok(r.output_tokens)}</td><td class="n">${secs(r.ttft_s)}</td>
         <td class="n">${n0(t.prompt_per_second)}</td><td class="n">${n1(r.decode_tok_s)}</td><td class="n">${r.drafts_offered ? pct(r.drafts_accepted / r.drafts_offered) : "-"}</td>${sparse ? `<td class="n">${pct1(r.hit_rate)}</td><td class="n">${pct1(r.pcie_share)}</td><td class="n">${pct1(r.ssd_share)}</td>` : ""}
-        <td><div class="wf" role="img" aria-label="${parts.map(([, v, n]) => `${n} ${secs(v)}`).join(", ")}" title="${parts.map(([, v, n]) => `${n} ${secs(v)}`).join(" · ")}">${parts.map(([c, v]) => v ? `<i class="${c}" style="width:${w(v)}%"></i>` : "").join("")}</div></td></tr>`; }).join("")}</tbody></table></div>`);
+        <td><div class="wf" role="img" aria-label="${parts.map(([, v, n]) => `${n} ${secs(v)}`).join(", ")}" title="${parts.map(([, v, n]) => `${n} ${secs(v)}`).join(", ")}">${parts.map(([c, v]) => v ? `<i class="${c}" style="width:${w(v)}%"></i>` : "").join("")}</div></td></tr>`; }).join("")}</tbody></table></div>`);
   }
   const wfTotal = (r) => (r.queue_s || 0) + (r.load_s || 0) + (r.prompt_ms || 0) / 1000 + (r.output_tokens && r.decode_tok_s ? r.output_tokens / r.decode_tok_s : 0);
 
@@ -515,7 +633,7 @@
     ["Model", [["model", "Name"], ["quant", "Weights", null, "quant"], ["path", "Pack", (v) => String(v).split("/").pop()], ["engine", "Engine version"], ["vision", "Images", yn, "vision"], ["video", "Video", yn], ["lossy", "Changes output", (v) => String(v).split(",").join(", "), "lossy"]]],
     ["Context and KV", [["max_context", "Context per slot", toks, "context"], ["kv", "KV format", null, "kv"], ["kv_resident", "KV on the card", cells, "kv_resident"], ["elastic_kv_ceiling", "Elastic ceiling", cells, "elastic"]]],
     ["Drafting", [["drafter", "Drafter"], ["spec", "Draft depth", upto, "spec"], ["mtp_max", "Drafter's own limit", (v) => v ? `${v} tokens` : "same as the depth", "mtp_max"], ["lookup", "Suffix lookup", (v) => v ? `from ${v} tokens` : "off", "lookup"], ["mtp_kv", "Draft KV", null, "mtp_kv"], ["mtp_window", "Draft window", (v) => v ? cells(v) : "every cell"]]],
-    ["Experts", [["expert_total", "Experts", tok, "experts"], ["expert_slots", "In VRAM", tok, "expert_cache"], ["expert_cache_mib", "Expert cache", gibs, "expert_cache"], ["arena_mib", "Expert RAM", gibs, "arena"], ["spill", "On the SSD", (v) => `${tok(v.experts)} · ${gib(v.bytes)} GiB`, "spill"], ["pcie_frac", "PCIe split", (v) => v < 0 ? "auto" : pct(v), "pcie_frac"], ["pool_workers", "CPU workers", null, "workers"]]],
+    ["Experts", [["expert_total", "Experts", tok, "experts"], ["expert_slots", "In VRAM", tok, "expert_cache"], ["expert_cache_mib", "Expert cache", gibs, "expert_cache"], ["arena_mib", "Expert RAM", gibs, "arena"], ["spill", "On the SSD", (v) => `${tok(v.experts)}, ${gib(v.bytes)} GiB`, "spill"], ["pcie_frac", "PCIe split", (v) => v < 0 ? "auto" : pct(v), "pcie_frac"], ["pool_workers", "CPU workers", null, "workers"]]],
     ["Weights", [["gpu_weight_bytes", "In VRAM", bytes], ["host_weight_bytes", "In RAM", (v) => v ? bytes(v) : "none"], ["host_embedding_bytes", "Embedding in RAM", bytes], ["host_vision_bytes", "Image encoder in RAM", bytes]]],
   ];
   function yn(v) { return v ? "yes" : "no"; }
@@ -531,7 +649,7 @@
       return;
     }
     const mm = modelOf(st.active);
-    $("e-sub").textContent = `${e.model} · release ${mm?.release || "?"}${mm?.branch ? " · " + mm.branch : ""} · :${mm?.port}`;
+    $("e-sub").textContent = `${e.model}, release ${mm?.release || "?"}${mm?.branch ? ", " + mm.branch : ""}, :${mm?.port}`;
     const su = S.setup[st.active];
     if (!su || (Date.now() - su.read > (su.facts ? 60000 : 4000) && !S.setupBusy)) { S.setupBusy = true; loadSetup(st.active).finally(() => { S.setupBusy = false; }); }
     put($("e-offer"), su ? setupHtml(su) : '<div class="empty">Reading its setup</div>');
@@ -541,8 +659,8 @@
       return rows ? `<div class="kvg"><h4>${g}</h4><dl class="kv">${rows}</dl></div>` : "";
     }).join("");
     const cv = m.conversation || {};
-    const conv = [["Budget", e.conversation_cache_mib != null ? (e.conversation_cache_mib ? `${gibs(e.conversation_cache_mib)} · ${e.conversation_cache_slots ?? "-"} chats` : "off") : null],
-      ["Parked now", cv.parked != null ? `${cv.parked} chat${cv.parked === 1 ? "" : "s"} · ${bytes(cv.bytes)}` : null], ["Dropped for room", cv.evictions],
+    const conv = [["Budget", e.conversation_cache_mib != null ? (e.conversation_cache_mib ? `${gibs(e.conversation_cache_mib)}, ${e.conversation_cache_slots ?? "-"} chats` : "off") : null],
+      ["Parked now", cv.parked != null ? `${cv.parked} chat${cv.parked === 1 ? "" : "s"}, ${bytes(cv.bytes)}` : null], ["Dropped for room", cv.evictions],
       ["Last return", cv.restored != null ? `${toks(cv.restored)}${cv.restored_ms != null ? ` in ${secs(cv.restored_ms / 1000)}` : ""}` : null]].filter(([, v]) => v != null);
     put($("e-shape"), shown + (conv.length ? `<div class="kvg"><h4>${T("conv_cache", "Conversation cache")}</h4><dl class="kv">${conv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>` : ""));
     // memory: VRAM split, expert residency, host arena
@@ -553,24 +671,24 @@
     put($("e-mem"), `<div class="meters">
       <div class="meter"><div class="ml"><span>${T("vram", "VRAM")}</span><b>${gib(r.vram_used)} / ${gib(r.vram_total)} GiB</b></div><div class="mb">
         ${exp ? `<i style="width:${(exp / total * 100).toFixed(1)}%;background:${css("--s4")}"></i>` : ""}<i style="width:${(rest / total * 100).toFixed(1)}%;background:${css("--accent")}"></i></div></div>
-      ${resid != null ? `<div class="meter"><div class="ml"><span>${T("experts", "Experts in VRAM")}</span><b>${pct(resid)} · ${tok(e.expert_slots)} of ${tok(e.expert_total)}</b></div><div class="mb"><i style="width:${(resid * 100).toFixed(1)}%;background:${css("--s4")}"></i></div></div>` : ""}
+      ${resid != null ? `<div class="meter"><div class="ml"><span>${T("experts", "Experts in VRAM")}</span><b>${pct(resid)}, ${tok(e.expert_slots)} of ${tok(e.expert_total)}</b></div><div class="mb"><i style="width:${(resid * 100).toFixed(1)}%;background:${css("--s4")}"></i></div></div>` : ""}
       <div class="meter"><div class="ml"><span>${T("ram", "Host RAM")}</span><b>${gib(r.ram_used)} / ${gib(r.ram_total)} GiB</b></div><div class="mb">${e.arena_mib ? `<i style="width:${(e.arena_mib * 2 ** 20 / (r.ram_total || 1) * 100).toFixed(1)}%;background:${css("--s6")}"></i>` : ""}<i style="width:${Math.max(0, ((r.ram_used || 0) - (e.arena_mib || 0) * 2 ** 20) / (r.ram_total || 1) * 100).toFixed(1)}%;background:${css("--idle")}"></i></div></div>
     </div><div class="legend">${exp ? `<span><i class="swatch" style="--c:${css("--s4")}"></i>expert cache</span>` : ""}<span><i class="swatch" style="--c:${css("--accent")}"></i>weights, KV, workspace</span>${e.arena_mib ? `<span><i class="swatch" style="--c:${css("--s6")}"></i>expert RAM</span>` : ""}<span><i class="swatch" style="--c:${css("--idle")}"></i>everything else</span></div>
-    ${free != null ? `<dl class="kv"><dt>${T("vram_free", "VRAM left free at start")}</dt><dd class="${e.vram_check?.low ? "bad" : ""}">${n0(free)} MiB${e.vram_check ? ` · floor ${n0(e.vram_check.floor_mib)}` : ""}</dd></dl>` : ""}`);
+    ${free != null ? `<dl class="kv"><dt>${T("vram_free", "VRAM left free at start")}</dt><dd class="${e.vram_check?.low ? "bad" : ""}">${n0(free)} MiB${e.vram_check ? `, floor ${n0(e.vram_check.floor_mib)}` : ""}</dd></dl>` : ""}`);
     $("e-hit-box").hidden = !(m.requests || []).some((q) => q.hit_rate != null);
-    if (!$("e-hit-box").hidden) { const rq = reqsOf(m); HC.line($("e-hit"), { xs: rq.map((_, i) => i), xTick: (i) => rq[Math.round(i)]?.id || "", xLabel: (i) => rq[Math.round(i)] ? `${rq[Math.round(i)].id} · ${hhmmss(rq[Math.round(i)].time)}` : "", yMax: 100, fmt: (v) => Math.round(v) + "%", series: [{ name: "Hits", color: css("--s4"), values: rq.map((q) => q.hit_rate != null ? q.hit_rate * 100 : null) }] }); }
+    if (!$("e-hit-box").hidden) { const rq = reqsOf(m); HC.line($("e-hit"), { xs: rq.map((_, i) => i), xTick: (i) => rq[Math.round(i)]?.id || "", xLabel: (i) => rq[Math.round(i)] ? `${rq[Math.round(i)].id}, ${hhmmss(rq[Math.round(i)].time)}` : "", yMax: 100, fmt: (v) => Math.round(v) + "%", series: [{ name: "Hits", color: css("--s4"), values: rq.map((q) => q.hit_rate != null ? q.hit_rate * 100 : null) }] }); }
     const t = m.totals || {}, best = m.best || {};
     const reuse = t.prompt ? t.reused / t.prompt : null;
     $("e-since").textContent = t.since ? `since ${new Date(t.since * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}` : "";
-    put($("e-totals"), `<dl class="kv"><dt>Requests</dt><dd>${n0(t.requests)}</dd><dt>Prompt tokens</dt><dd>${tok(t.prompt)}</dd><dt>${T("reuse", "Reused from cache")}</dt><dd>${tok(t.reused)} · ${pct(reuse)}</dd>
+    put($("e-totals"), `<dl class="kv"><dt>Requests</dt><dd>${n0(t.requests)}</dd><dt>Prompt tokens</dt><dd>${tok(t.prompt)}</dd><dt>${T("reuse", "Reused from cache")}</dt><dd>${tok(t.reused)}, ${pct(reuse)}</dd>
       <dt>Tokens written</dt><dd>${tok(t.written)}</dd><dt>Time reading prompts</dt><dd>${secs((t.prompt_ms || 0) / 1000)}</dd><dt>Time writing replies</dt><dd>${secs((t.decode_ms || 0) / 1000)}</dd>
-      <dt>${T("decode_best", "Best decode")}</dt><dd>${n1(best.decode?.tok_s)} t/s · ${tok(best.decode?.output_tokens)} out</dd><dt>${T("prefill_best", "Best prefill")}</dt><dd>${n0(best.prefill?.tok_s)} t/s · ${tok(best.prefill?.read_tokens)} read</dd>
+      <dt>${T("decode_best", "Best decode")}</dt><dd>${n1(best.decode?.tok_s)} t/s, ${tok(best.decode?.output_tokens)} out</dd><dt>${T("prefill_best", "Best prefill")}</dt><dd>${n0(best.prefill?.tok_s)} t/s, ${tok(best.prefill?.read_tokens)} read</dd>
       <dt>Requests kept</dt><dd>${n0(m.requests_kept)}</dd></dl>`);
     const reqs = reqsOf(m);
     const idx = reqs.map((_, i) => i);
     const tipFor = (i) => { const q = reqs[i]; return q ? `<div class="tr"><span>prompt</span><b>${tok(q.prompt_tokens)}</b></div><div class="tr"><span>out</span><b>${tok(q.output_tokens)}</b></div>` : ""; };
-    HC.line($("e-req-dec"), { xs: idx, xTick: (i) => reqs[Math.round(i)]?.id || "", xLabel: (i) => reqs[Math.round(i)] ? `${reqs[Math.round(i)].id} · ${hhmmss(reqs[Math.round(i)].time)}` : "", unit: "t/s", series: [{ name: "Decode", color: css("--accent"), values: reqs.map((q) => q.decode_tok_s) }], tipExtra: tipFor, empty: "No requests yet" });
-    HC.line($("e-req-draft"), { xs: idx, xTick: (i) => reqs[Math.round(i)]?.id || "", xLabel: (i) => reqs[Math.round(i)] ? `${reqs[Math.round(i)].id} · ${hhmmss(reqs[Math.round(i)].time)}` : "", yMax: 100, fmt: (v) => Math.round(v) + "%", series: [{ name: "Kept", color: css("--s3"), values: reqs.map((q) => q.drafts_offered ? q.drafts_accepted / q.drafts_offered * 100 : null) }], tipExtra: tipFor, empty: "No drafts yet" });
+    HC.line($("e-req-dec"), { xs: idx, xTick: (i) => reqs[Math.round(i)]?.id || "", xLabel: (i) => reqs[Math.round(i)] ? `${reqs[Math.round(i)].id}, ${hhmmss(reqs[Math.round(i)].time)}` : "", unit: "t/s", series: [{ name: "Decode", color: css("--accent"), values: reqs.map((q) => q.decode_tok_s) }], tipExtra: tipFor, empty: "No requests yet" });
+    HC.line($("e-req-draft"), { xs: idx, xTick: (i) => reqs[Math.round(i)]?.id || "", xLabel: (i) => reqs[Math.round(i)] ? `${reqs[Math.round(i)].id}, ${hhmmss(reqs[Math.round(i)].time)}` : "", yMax: 100, fmt: (v) => Math.round(v) + "%", series: [{ name: "Kept", color: css("--s3"), values: reqs.map((q) => q.drafts_offered ? q.drafts_accepted / q.drafts_offered * 100 : null) }], tipExtra: tipFor, empty: "No drafts yet" });
     renderReqs($("e-reqs"), reqs.slice().reverse(), true);
   }
 
@@ -632,7 +750,7 @@
     HC.band($("h-band"), { t0: h.series.since, t1: now, segments: segs, marks: (h.events || []).filter((e) => e.kind === "start").map((e) => ({ t: e.t })) });
     HC.scatter($("h-scatter"), { xLog: true, xName: "prompt tokens", yName: "decode t/s", xFmt: tok, yFmt: (v) => Math.round(v),
       points: reqs.filter((r) => r.decode_tok_s).map((r) => ({ x: Math.max(1, r.prompt_tokens || 1), y: r.decode_tok_s, color: color(r.model),
-        html: `<div class="tt">${esc(label(r.model))} · ${esc(new Date(r.t * 1000).toLocaleString())}</div><div class="tr"><span>prompt</span><b>${tok(r.prompt_tokens)}</b></div><div class="tr"><span>decode</span><b>${n1(r.decode_tok_s)} t/s</b></div><div class="tr"><span>out</span><b>${tok(r.output_tokens)}</b></div>` })) });
+        html: `<div class="tt">${esc(label(r.model))}, ${esc(new Date(r.t * 1000).toLocaleString())}</div><div class="tr"><span>prompt</span><b>${tok(r.prompt_tokens)}</b></div><div class="tr"><span>decode</span><b>${n1(r.decode_tok_s)} t/s</b></div><div class="tr"><span>out</span><b>${tok(r.output_tokens)}</b></div>` })) });
     const evText = { start: "started", ready: "ready", stop: "unloading", stopped: "unloaded", failed: "failed to start", exited: "exited", "swap-out": "swapped out", external: "seen running outside the console", "external-gone": "outside run ended" };
     $("h-events").innerHTML = (h.events || []).length ? h.events.map((e) => `<div class="ev"><span class="et">${esc(new Date(e.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }))}</span>
       <span><i class="swatch" style="--c:${color(e.model)}"></i>${esc(label(e.model))} ${esc(evText[e.kind] || e.kind)}${e.detail?.load_s ? ` in ${secs(e.detail.load_s)}` : ""}${e.kind === "start" && e.detail?.parallel > 1 ? ` with parallel ${esc(e.detail.parallel)}` : ""}${e.detail?.to ? ` for ${esc(label(e.detail.to))}` : ""}${e.detail?.exit != null && e.kind !== "stopped" ? ` (exit ${esc(e.detail.exit)})` : ""}${e.kind === "failed" && e.detail?.error ? `<span class="hint"> ${esc(e.detail.error)}</span>` : ""}</span></div>`).join("") : '<div class="empty">No events in this range</div>';
@@ -646,7 +764,7 @@
     const r = S.live[S.live.length - 1] || {}, hw = st.hw?.gpus?.[0] || {}, disk = st.hw || {};
     const g = st.static?.gpus?.[0];
     $("hw-gpu-name").textContent = g ? g.name : "No card read";
-    $("hw-gpu-sub").textContent = [st.static?.driver && `driver ${st.static.driver}`, st.static?.cuda && `CUDA ${st.static.cuda}`].filter(Boolean).join(" · ") || "NVML gave no GPU. Support has the checks.";
+    $("hw-gpu-sub").textContent = [st.static?.driver && `driver ${st.static.driver}`, st.static?.cuda && `CUDA ${st.static.cuda}`].filter(Boolean).join(", ") || "NVML gave no GPU. Support has the checks.";
     const plim = hw.power_limit;
     HC.gauge(hwG(0), { value: (r.gpu_util || 0) / 100, label: "Utilisation", term: "gpu_util", text: r.gpu_util != null ? `${r.gpu_util}%` : "-", color: css("--accent") });
     HC.gauge(hwG(1), { value: r.vram_total ? r.vram_used / r.vram_total : null, label: "VRAM", term: "vram", text: `${gib(r.vram_used)}`, sub: `of ${gib(r.vram_total)} GiB`, color: css("--s4") });
@@ -654,8 +772,8 @@
     HC.gauge(hwG(3), { value: (r.gpu_temp || 0) / 100, label: "Temperature", term: "temp", text: r.gpu_temp != null ? `${r.gpu_temp} °C` : "-", color: r.gpu_temp > 80 ? css("--warn") : css("--s3") });
     put($("hw-gpu-kv"), `<dl class="kv"><dt>${T("clocks", "Core clock")}</dt><dd>${n0(r.clock_sm)} MHz</dd><dt>Memory clock</dt><dd>${n0(hw.clock_mem_mhz)} MHz</dd>
       <dt>${T("pcie_link", "PCIe link")}</dt><dd>${hw.pcie_gen ? `gen ${hw.pcie_gen}${hw.pcie_gen_max && hw.pcie_gen_max !== hw.pcie_gen ? ` (max ${hw.pcie_gen_max})` : ""} x${hw.pcie_width}` : "-"}</dd>
-      <dt>${T("disk", "Disk")}</dt><dd>${disk.disk_read_mb != null ? `read ${n1(disk.disk_read_mb)} · write ${n1(disk.disk_write_mb)} MB/s` : "-"}</dd>
-      <dt>CPU</dt><dd>${esc(st.static?.cpu_name || "-")}${st.static?.cores ? ` · ${st.static.cores} cores / ${st.static.threads} threads` : ""}</dd></dl>`);
+      <dt>${T("disk", "Disk")}</dt><dd>${disk.disk_read_mb != null ? `read ${n1(disk.disk_read_mb)}, write ${n1(disk.disk_write_mb)} MB/s` : "-"}</dd>
+      <dt>CPU</dt><dd>${esc(st.static?.cpu_name || "-")}${st.static?.cores ? `, ${st.static.cores} cores / ${st.static.threads} threads` : ""}</dd></dl>`);
     const hold = st.holders || [];
     put($("hw-holders"), hold.length ? `<table class="holders"><colgroup><col class="c-pid"><col><col class="c-mib"><col class="c-who"></colgroup><thead><tr><th>PID</th><th>Process</th><th class="n">VRAM</th><th>Whose</th></tr></thead><tbody>${hold.map((a) => `<tr><td class="n">${a.pid}</td><td>${esc(a.cmd || a.name)}</td><td class="n">${n0(a.mib)} MiB</td><td>${a.ours ? '<span class="ok">this fleet</span>' : '<span class="sq">another program</span>'}</td></tr>`).join("")}</tbody></table>
       ${hold.some((a) => !a.ours) ? '<div class="hint">Another program holds VRAM. The engine sizes its expert cache from what is free when it starts: close that program, then load the model again.</div>' : ""}` : '<div class="empty">nvidia-smi lists no program with VRAM</div>');
@@ -664,7 +782,7 @@
     HC.line($("hw-util"), { xs, series: one("gpu_util", "GPU", css("--accent")), yMax: 100, unit: "%" });
     HC.line($("hw-power"), { xs, series: one("gpu_power", "Power", css("--accent-2")), yMax: plim ? HC.niceMax(plim) : null, unit: "W" });
     HC.line($("hw-temp"), { xs, series: one("gpu_temp", "Temperature", css("--s3")), yMax: 100, unit: "°C" });
-    HC.line($("hw-pcie"), { xs, series: one("pcie_rx", "Host → card", css("--s4")), unit: "MB/s" });
+    HC.line($("hw-pcie"), { xs, series: one("pcie_rx", "Host  to  card", css("--s4")), unit: "MB/s" });
     HC.line($("hw-cpu"), { xs, series: one("cpu", "CPU", css("--s5")), yMax: 100, unit: "%" });
     HC.line($("hw-ram"), { xs, series: one("ram_used", "RAM", css("--s6"), 1 / 2 ** 30), yMax: r.ram_total ? Math.ceil(r.ram_total / 2 ** 30) : null, unit: "GiB" });
   }
@@ -705,7 +823,7 @@
     $("a-console").textContent = `console ${c.version}`;
     $("a-engine").textContent = liveVersion || e.version ? `engine ${liveVersion || e.version}` : "engine version not known yet";
     $("a-source").textContent = src.branch ? `${src.branch}${src.commit ? " @" + src.commit : ""}` : src.commit ? `commit ${src.commit}` : "not a git checkout";
-    $("a-host").textContent = `${c.host} · ${c.mode} mode`;
+    $("a-host").textContent = `${c.host}, ${c.mode} mode`;
     $("foot-version").textContent = "v" + c.version;
     $("foot-host").textContent = c.host;
     const links = a.links || {};
@@ -732,7 +850,7 @@
     put($("a-terms"), Object.values(TERMS.all).map(([t, u, x]) => `<div><dt>${esc(t)}${u ? `<span>${esc(u)}</span>` : ""}</dt><dd>${esc(x)}</dd></div>`).join(""));
     const machine = [
       ["System", m.os || "-"], ["Kernel", m.kernel || "-"],
-      ["CPU", [m.cpu, m.cores ? `${m.cores} cores / ${m.threads} threads` : null].filter(Boolean).join(" · ") || "-"],
+      ["CPU", [m.cpu, m.cores ? `${m.cores} cores / ${m.threads} threads` : null].filter(Boolean).join(", ") || "-"],
       ["GPU", m.gpu || "not read"], ["Driver", m.driver || "not read"], ["CUDA", m.cuda || "not read"],
       ["Python", c.python], ["Console address", c.listens], ["API key", c.asks_for_key ? (c.local_without_key ? "asked from the network" : "asked for") : "not asked for"],
       ["History and logs", c.data_dir],
@@ -745,7 +863,7 @@
       return { ...x, label: live.label, state: live.state, version };
     });
     put($("a-fleet"), rows.length ? `<div class="tscroll"><table><thead><tr><th>Model</th><th>State</th><th>${T("quant", "Quant")}</th><th class="n">${T("context", "Context")}</th><th>${T("kv", "KV")}</th><th>Engine</th><th>${T("release", "Release")}</th></tr></thead><tbody>${
-        rows.map((x) => `<tr><td><i class="swatch" style="--c:${color(x.name)}"></i>${esc(x.label || x.name)}<div class="hint">${esc(x.name)} · :${x.port}</div></td>
+        rows.map((x) => `<tr><td><i class="swatch" style="--c:${color(x.name)}"></i>${esc(x.label || x.name)}<div class="hint">${esc(x.name)}, :${x.port}</div></td>
         <td><span class="pill"><i class="dot" data-s="${esc(x.state)}"></i>${esc(STATE_TEXT[x.state] || x.state)}</span></td>
         <td>${esc(x.quant || "?")}</td><td class="n">${x.context ? tok(x.context) : "default"}</td><td>${esc(x.kv || "?")}</td>
         <td class="num">${esc(x.version || "-")}</td><td title="${esc(x.release || "")}">${esc(x.release || "-")}${x.branch ? `<div class="hint">${esc(x.branch)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">No models in this fleet</div>');

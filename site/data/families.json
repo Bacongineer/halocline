@@ -1,0 +1,123 @@
+{
+  "_generated_by": "site/extract.py",
+  "_note": "Every value names the file it came from. Do not edit by hand; run python3 site/extract.py --write.",
+  "values": {
+    "engine": {
+      "model": "single-GPU",
+      "arches": "NVIDIA Ada (sm_89) cards",
+      "note": "Model families run as architecture adapters in one binary.",
+      "reference": "Reference card",
+      "headline": "One engine, single-GPU Ada, several model families"
+    },
+    "nav": {
+      "supported": "Supported now",
+      "next": "Next",
+      "planned": "Deferred",
+      "planned_title": "Other families",
+      "planned_note": "Deferred until they run reliably here"
+    },
+    "supported": {
+      "family": "Qwen4",
+      "state": "supported today",
+      "path": "sparse and dense paths",
+      "note": "three models"
+    },
+    "mistral5": {
+      "state": "supported today",
+      "phase": "v0.6.0",
+      "path": "new architecture adapter",
+      "note": "second model family, on main in v0.6.0; 100-chunk gate measured against its self-reference"
+    },
+    "muse": {
+      "family": "Muse-Glimmer-1.5",
+      "model": "Muse-Glimmer-1.5 dense",
+      "state": "planned",
+      "phase": "later",
+      "path": "dense line",
+      "note": "dense, planned to ride the 27B dense line later"
+    },
+    "deferred": {
+      "family": "Other families",
+      "model": "DeepSeek and NVIDIA models",
+      "state": "deferred",
+      "phase": "no version planned",
+      "note": "not planned for main soon; they join when they run reliably on our hardware"
+    },
+    "finetunes": "Uncensored and community fine-tunes of supported models run through the same architecture adapters from their packs, with no new family branch.",
+    "overview": "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.",
+    "planned": {
+      "summary": "Muse-Glimmer-1.5 dense later",
+      "after_note": "Roadmap: Qwen4 and Mistral 5 on main today; Muse-Glimmer-1.5 dense later on the 27B dense line; DeepSeek and NVIDIA model families deferred until they run reliably on our hardware. A future family has no page until its engine work and gates land."
+    }
+  },
+  "_sources": {
+    "deferred.family": "site: docs/roadmap.md 2026-12-31 family plan",
+    "deferred.model": "site: docs/roadmap.md 2026-12-31 family plan",
+    "deferred.note": "site: docs/roadmap.md 2026-12-31 family plan",
+    "deferred.phase": "site: docs/roadmap.md 2026-12-31 family plan",
+    "deferred.state": "site: docs/roadmap.md 2026-12-31 family plan",
+    "engine.arches": "plan: repo-description-draft.md (2026-12-31)",
+    "engine.headline": "site: site positioning headline",
+    "engine.model": "plan: repo-description-draft.md (2026-12-31)",
+    "engine.note": "plan: repo-description-draft.md (2026-12-31)",
+    "engine.reference": "plan: repo-description-draft.md (2026-12-31)",
+    "finetunes": "site: docs/roadmap.md 2026-12-31 family plan",
+    "mistral5.note": "site: release state v0.6.0 (docs/changelog/0.6.0.md) and gates/m5-v060.md",
+    "mistral5.path": "plan: repo-description-draft.md (2026-12-31)",
+    "mistral5.phase": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
+    "mistral5.state": "site: release state v0.6.0 (docs/changelog/0.6.0.md)",
+    "muse.family": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "muse.model": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "muse.note": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "muse.path": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "muse.phase": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "muse.state": "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST",
+    "nav.next": "site: site navigation label",
+    "nav.planned": "site: site navigation label",
+    "nav.planned_note": "site: site navigation label",
+    "nav.planned_title": "site: site navigation label",
+    "nav.supported": "site: site navigation label",
+    "overview": "site: docs/models/index.md line 7 and README.md Models on main (release 0.6.0)",
+    "planned.after_note": "site: docs/roadmap.md 2026-12-31 family plan",
+    "planned.summary": "site: docs/roadmap.md 2026-12-31 family plan",
+    "supported.family": "docs/models/index.md line 7",
+    "supported.note": "docs/models/index.md line 7",
+    "supported.path": "site: family path label",
+    "supported.state": "site: family status label"
+  },
+  "_formats": {
+    "deferred.family": "text",
+    "deferred.model": "text",
+    "deferred.note": "text",
+    "deferred.phase": "text",
+    "deferred.state": "text",
+    "engine.arches": "text",
+    "engine.headline": "text",
+    "engine.model": "text",
+    "engine.note": "text",
+    "engine.reference": "text",
+    "finetunes": "text",
+    "mistral5.note": "text",
+    "mistral5.path": "text",
+    "mistral5.phase": "text",
+    "mistral5.state": "text",
+    "muse.family": "text",
+    "muse.model": "text",
+    "muse.note": "text",
+    "muse.path": "text",
+    "muse.phase": "text",
+    "muse.state": "text",
+    "nav.next": "text",
+    "nav.planned": "text",
+    "nav.planned_note": "text",
+    "nav.planned_title": "text",
+    "nav.supported": "text",
+    "overview": "text",
+    "planned.after_note": "text",
+    "planned.summary": "text",
+    "supported.family": "text",
+    "supported.note": "text",
+    "supported.path": "text",
+    "supported.state": "text"
+  }
+}

@@ -134,6 +134,8 @@ class DataFileTests(unittest.TestCase):
         checked = 0
         for name, data in extract.build_all().items():
             for path, source in data["_sources"].items():
+                if source.startswith(("branch:", "commit:")):
+                    continue
                 m = re.fullmatch(r"(.+) line (\d+)", source)
                 if not m:
                     continue
@@ -164,6 +166,92 @@ class DataFileTests(unittest.TestCase):
         data = extract.build_dense().as_json()["values"]
         self.assertEqual(data["depth16"]["tokens"], 16384)
         self.assertEqual(data["depth36"]["tokens"], 36864)
+
+    def test_mistral5_architecture_facts(self):
+        data = extract.build_mistral5().as_json()["values"]
+        self.assertEqual(data["facts"]["gdp_layers"], 32)
+        self.assertEqual(data["facts"]["gdp_householder"], 3)
+        self.assertEqual(data["facts"]["sparse_layers"], 8)
+        self.assertEqual(data["facts"]["indexer_heads"], 4)
+        self.assertEqual(data["facts"]["indexer_topk"], 2048)
+        self.assertEqual(data["facts"]["moe_layers"], 28)
+        self.assertEqual(data["facts"]["moe_experts"], 512)
+        self.assertEqual(data["facts"]["moe_topk"], 10)
+        self.assertEqual(data["facts"]["moe_latent"], 768)
+        self.assertEqual(data["facts"]["dense_mlps"], 4)
+        self.assertEqual(data["facts"]["streams"], 3)
+        self.assertEqual(data["facts"]["context"], 262144)
+
+    def test_mistral5_pending_and_converter_result(self):
+        data = extract.build_mistral5().as_json()["values"]
+        for key in ("speed", "prefill", "bpw"):
+            self.assertEqual(data["pending"][key], "not yet measured")
+        self.assertEqual(data["pending"]["mxfp8"], "not run")
+        self.assertEqual(data["pending"]["external"], "no score")
+        self.assertEqual(data["pending"]["vision"], "not run")
+        self.assertTrue(data["pending"]["kld_note"])
+        self.assertEqual(data["pack"]["values"], 2768240640)
+        self.assertEqual(data["pack"]["bf16_bytes"], 5536481280)
+        self.assertEqual(data["pack"]["mxfp8_bytes"], 2854748160)
+        self.assertAlmostEqual(data["pack"]["bpw"], 8.25, places=2)
+        self.assertAlmostEqual(data["pack"]["mxfp8_gib"], 2.659, places=3)
+        self.assertAlmostEqual(data["pack"]["bf16_gib"], 5.157, places=3)
+        self.assertEqual(data["kv"]["target_bytes"], 528)
+        self.assertEqual(data["kv"]["indexer_bytes"], 132)
+
+    def test_mistral5_packs_and_quality_screens(self):
+        data = extract.build_mistral5().as_json()["values"]
+        self.assertEqual(data["pack"]["default"], "exact MXFP4 experts with a near-BF16 trunk")
+        self.assertEqual(data["pack"]["q8_name"], "UD-Q8_K_XL")
+        self.assertEqual(data["pack"]["q8_experts"], "the exact MXFP4 blobs")
+        self.assertEqual(data["pack"]["q8_bf16_share"], "99.2%")
+        self.assertEqual(data["pack"]["q8_size"], 63082597226)
+        self.assertEqual(data["pack"]["iq3s_keep_rule"], "withdrawn 2026-12-31")
+        self.assertTrue(data["pack"]["iq3s_role"].startswith("withdrawn"))
+        self.assertEqual(data["quality"]["chunks"], 20)
+        self.assertEqual(data["gate"]["chunks"], 100)
+        self.assertEqual(data["gate"]["rows"], 25500)
+        self.assertEqual(data["gate"]["hardware"], "RTX 4090")
+        self.assertEqual(data["gate"]["power_w"], 350)
+        self.assertAlmostEqual(data["gate"]["bf16_kld"], 0.00119, places=5)
+        self.assertAlmostEqual(data["gate"]["bf16_top1"], 98.57, places=2)
+        self.assertAlmostEqual(data["gate"]["bf16_ppl"], 6.9265, places=4)
+        self.assertAlmostEqual(data["gate"]["base_ppl"], 6.9232, places=4)
+        self.assertAlmostEqual(data["gate"]["fp8_kld"], 0.00150, places=5)
+        self.assertAlmostEqual(data["gate"]["fp8_top1"], 98.37, places=2)
+        self.assertAlmostEqual(data["gate"]["fp8_ppl"], 6.9307, places=4)
+        self.assertIn("23 of 23", data["gate"]["gpu"])
+        self.assertIn("get_weather", data["gate"]["smoke"])
+        self.assertIn("--draft-window 4", data["gate"]["identity"])
+        self.assertIn("ABBA", data["gate"]["speed_pending"])
+        self.assertEqual(data["quality"]["hardware"], "RTX 4090")
+        self.assertAlmostEqual(data["quality"]["mxfp8_kld"], 0.00372, places=5)
+        self.assertAlmostEqual(data["quality"]["mxfp8_top1"], 97.27, places=2)
+        self.assertAlmostEqual(data["quality"]["fp8kv_kld"], 0.00140, places=5)
+        self.assertAlmostEqual(data["quality"]["fp8kv_se"], 0.00022, places=5)
+        self.assertAlmostEqual(data["quality"]["fp8kv_top1"], 98.65, places=2)
+        self.assertIn("20-chunk branch screen", data["quality"]["not_gate"])
+        self.assertIn("basalt-quality-v2", data["quality"]["external_name"])
+
+    def test_family_roadmap(self):
+        raw = extract.build_families().as_json()
+        data = raw["values"]
+        self.assertEqual(data["supported"]["family"], "Qwen4")
+        self.assertEqual(data["supported"]["state"], "supported today")
+        self.assertEqual(data["mistral5"]["state"], "supported today")
+        self.assertEqual(data["mistral5"]["phase"], "v0.6.0")
+        self.assertEqual(data["deferred"]["state"], "deferred")
+        self.assertEqual(data["deferred"]["phase"], "no version planned")
+        self.assertIn("DeepSeek", data["deferred"]["model"])
+        self.assertNotIn("deepseek", data)
+        self.assertNotIn("inkling", data)
+        self.assertNotIn("nemotron", data)
+        self.assertNotIn("v0.7.0", str(raw))
+        self.assertNotIn("v0.8.0", str(raw))
+        self.assertIn("27B", data["muse"]["note"])
+        self.assertIn("Mistral 5 Nano", data["overview"])
+        self.assertIn("fine-tunes", data["finetunes"])
+        self.assertIn("deferred", data["planned"]["after_note"])
 
 
 if __name__ == "__main__":
