@@ -19,11 +19,15 @@ namespace halo::prefill {
 using namespace detail;
 
 bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
+    const auto* wo = need(v, "attn_output.weight", err);
+    if (!wo) return false;
     int64_t row = 0;
     for (const auto& part : parts) {
         if (!qsa_rows(v, part.session->qsa_states[qsa_index], row, part.pos, part.rows)) return false;
         row += part.rows;
     }
+    // bo aliases both 16-bit inputs. Project the packed rows only after every segment has consumed them.
+    if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err)) return false;
     ++qsa_index;
     return true;
 }
@@ -31,13 +35,13 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
 bool Prefill::Run::Chunk::qsa_rows(const core::LayerView& v, const core::QsaState& st, int64_t row,
                                   int64_t p0, int64_t T) {
     const core::WeightRef *wq = need(v, "attn_q.weight", err), *wk = need(v, "attn_k.weight", err),
-                          *wv = need(v, "attn_v.weight", err), *wo = need(v, "attn_output.weight", err),
+                          *wv = need(v, "attn_v.weight", err),
                           *wik = need(v, "indexer.k_proj.weight", err),
                           *wiq = need(v, "indexer.q_proj.weight", err),
                           *wqn = need(v, "attn_q_norm.weight", err), *wkn = need(v, "attn_k_norm.weight", err),
                           *wiqn = need(v, "indexer.q_norm.weight", err),
                           *wikn = need(v, "indexer.k_norm.weight", err);
-    if (!wq || !wk || !wv || !wo || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
+    if (!wq || !wk || !wv || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
     const int32_t* steps = m.steps_dev + row * halo::kernels::kStepCount;
     if (!native_proj(m.gemm, wk, m.mixed_h + row * N, m.Kc, T, v.name("attn_k.weight"), err)) return false;
     if (!native_proj(m.gemm, wv, m.mixed_h + row * N, m.Vc, T, v.name("attn_v.weight"), err)) return false;
@@ -122,8 +126,8 @@ bool Prefill::Run::Chunk::qsa_rows(const core::LayerView& v, const core::QsaStat
                                                    s, m.attn_scratch, m.attn + t0 * QD, nb, m.cs);
         }
     if (st.kv_rot || st.kv_hybrid) halo::kernels::fwht256_inplace_cuda(m.attn, T * NH, m.cs);
-    gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs);
-    return native_proj(m.gemm, wo, m.attn_h, m.bo + row * N, T, v.name("attn_output.weight"), err);
+    gate_attn(m.attn, m.Qf, m.attn_h + row * QD, T, m.cs);
+    return true;
 }
 
 }  // namespace halo::prefill

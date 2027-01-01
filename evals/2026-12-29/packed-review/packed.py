@@ -53,15 +53,23 @@ def score(child, log, chunks, start, end):
         if f[0] == 'READY':
             break
     assert f[1:] == ['4096', 'stop'] and info['batch_slots'] == '2' and info['batch_prefill'] == '1'
-    for k in range(start, end, 2):
+
+    def hold(k):
         handles = []
         for chunk in chunks[k:k+2]:
             send('PROMPTI ' + ','.join(map(str, chunk[:256])))
             tag, handle, length = read()
             assert tag == 'PROMPT' and length == '256' and handle not in handles
             handles.append(handle)
+        return handles
+
+    def pair(handles):
         # BGEN reads 255 rows and feeds token 255 to the first batch window. The pick is not in the cache.
-        send('\n'.join(f'BGEN {i} 1 #{handle}' for i, handle in enumerate(handles)))
+        return '\n'.join(f'BGEN {i} 1 #{handle}' for i, handle in enumerate(handles))
+
+    handles = hold(start)
+    send(pair(handles))
+    for k in range(start, end, 2):
         admitted, progress, picked, done = set(), set(), set(), set()
         headers = []
         while len(done) != 2:
@@ -88,10 +96,15 @@ def score(child, log, chunks, start, end):
                 assert tag == 'BDONE' and slot in picked and slot not in done
                 assert f[2] == '1' and f[3] in ('length', 'stop')
                 done.add(slot)
+        following = hold(k + 2) if k + 2 < end else []
         for slot, handle in enumerate(handles):
             index = k + slot
             tokens = chunks[index]
-            send(f'SGEN {slot} 255 ppl={index} ppl_t=3 #{handle}+{tokens[256]}')
+            request = f'SGEN {slot} 255 ppl={index} ppl_t=3 #{handle}+{tokens[256]}'
+            if slot == 1 and following:
+                # The reader queues lines separately. Let it queue both BGENs while this SGEN runs.
+                request += '\n' + pair(following)
+            send(request)
             out, reuse = [], []
             while True:
                 f = read()
@@ -109,6 +122,7 @@ def score(child, log, chunks, start, end):
                     break
             assert reuse == ['PT', 'RESUME', 'REUSED'] and out == list(tokens[257:])
             send('PFREE ' + handle)
+        handles = following
         log.flush()
     send('QUIT')
 

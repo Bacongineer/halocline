@@ -9,15 +9,23 @@ from pathlib import Path
 import subprocess
 
 
-def request(slot, rows, output):
+def request(slot, rows):
     ids = ','.join(str(1000 + (i * 37) % 20000) for i in range(rows + 1))
-    return f'BGEN {slot} {output} temperature=0 {ids}\n'
+    return f'BGEN {slot} 1 temperature=0 {ids}\n'
+
+
+def copy_request():
+    # Arbitrary input IDs can reach EOS before the late prompt's second read.
+    numbers = ','.join(map(str, range(501, 569)))
+    text = ('<|im_start|>user\nPlease copy this line exactly. Use only digits and commas. No spaces or explanation.\n'
+            + numbers + '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
+    return f'BGENT 0 384 temperature=0 {len(text.encode())}\n{text}'
 
 
 def check(child, mixed):
     rows = [300, 3072] if mixed else [1500, 1500]
-    first = request(0, rows[0], 32 if mixed else 1)
-    second = request(1, rows[1], 1)
+    first = copy_request() if mixed else request(0, rows[0])
+    second = request(1, rows[1])
     reached, produced = [0, 0], [0, 0]
     admitted, done = set(), set()
     between, windows = 0, 0
@@ -63,6 +71,9 @@ def check(child, mixed):
             produced[b] += len(f) - 2
         else:
             assert produced[b] == int(f[2]) > 0 and f[3] in ('stop', 'length'), line
+            if mixed and b == 0:
+                assert f[3] == 'stop', 'copy did not stop naturally'
+                assert reached[1] == rows[1], 'copy ended before the late prompt finished reading'
             done.add(b)
             if len(done) == 2:
                 break

@@ -11,6 +11,7 @@ Separate cases check the Mistral limit of 6,144 rows, the 12.5% decode interval 
 
 The Python tests use simulated engines. They check progress, cancellation, reused prefixes and the transition from prefill to decode.
 They do not measure model speed, GPU parity or HTTP fairness under load.
+The [device comparison](../qwen-060-device/) covers native scheduling, solo admission, the Flash-Next overlap regression and teacher-forced quality.
 The local platform check reports the same telemetry paths as `31939a67`. The other verification steps passed.
 
 ## Reproduction
