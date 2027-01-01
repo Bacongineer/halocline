@@ -69,8 +69,9 @@ class ConsoleCase(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
-        cls.con.sup.shutdown()
         cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def get(self, path):
@@ -388,10 +389,11 @@ class ParallelCase(unittest.TestCase):
         httpd = serve(self.con, "127.0.0.1", port)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{port}"
+        self.addCleanup(self.con.history.db.close)
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
-        self.addCleanup(self.con.col.stopping.set)
         self.addCleanup(self.con.sup.shutdown)
+        self.addCleanup(self.con.col.stopping.set)
         if berth:
             for m in fleet.models:
                 argv = self.con.sup.argv(m)
@@ -535,8 +537,9 @@ class KeyedEngineCase(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
-        cls.con.sup.shutdown()
         cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def get(self, path, headers=None):
@@ -846,7 +849,9 @@ class GatewayModeCase(unittest.TestCase):
             p.terminate(); p.wait(10)
         cls.httpd.shutdown(); cls.gw.shutdown()
         cls.httpd.server_close(); cls.gw.server_close()
-        cls.con.sup.stopping.set(); cls.con.col.stopping.set()
+        cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def state(self):
@@ -1320,6 +1325,15 @@ class BerthPillCase(unittest.TestCase):
         self.assertIsNone(berth.parse_status(doc, "unknown"))
         waiting = berth.parse_status({"waiting": [{"engine": "e", "state": "waiting", "position": 2}]}, "e")
         self.assertEqual((waiting["state"], waiting["position"]), ("waiting", 2))
+
+    def test_board_error_closes_the_response(self):
+        from types import SimpleNamespace
+        from console import berth
+        fleet = SimpleNamespace(gateway="http://127.0.0.1", models=[SimpleNamespace(name="Sparse", lease="halo")])
+        with urllib.error.HTTPError(fleet.gateway, 501, "unsupported", {}, io.BytesIO()) as error:
+            with mock.patch.object(urllib.request, "urlopen", side_effect=error):
+                self.assertEqual(berth.read_pills(fleet), {})
+            self.assertTrue(error.closed)
 
     def test_board_holder_and_read_pills(self):
         from console import berth
