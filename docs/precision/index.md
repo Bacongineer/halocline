@@ -7,6 +7,8 @@ Each model has one page for what it computes in and what each rounding costs. Th
   tokens and at depth.
 - [Qwen4-35B-A3B](../models/qwen4-a3b.md#quality-against-bf16): KLD against its own BF16 base for UD-Q8_K_XL,
   UD-Q6_K_XL and UD-IQ4_XS, on the model guide until it has its own page.
+- [NemoChonk IQ3_S and mixed IQ3_XXS](../../evals/2027-01-01/mistral5-mixed-gguf/#quality):
+  the local reference uses a BF16 trunk and MXFP4 experts. It is not the frozen WikiText base.
 - [How quality is measured](quality.md): the gate, the BF16 references, greedy identity and reproduction commands.
 
 The [Q8_0 CPU row check](../../evals/2026-12-12/q8-pool/) compares multi-token expert outputs with single-token

@@ -1,0 +1,25 @@
+id,expected,A_B_solo_batch,C_solo,C_batch
+arith-01,42,42,42,42
+arith-02,54,54,54,54
+arith-03,101,12,12,12
+arith-04,204,204,204,204
+reason-01,yes,yes,yes,yes
+reason-02,64,32,32,32
+reason-03,no,no,no,no
+reason-04,3,6,2,3
+fact-01,Paris,Paris,Paris,Paris
+fact-02,H2O,H2O,H2O,H2O
+fact-03,Mars,Mars,Mars,Mars
+fact-04,7,7,7,7
+code-01,16,16,16,16
+code-02,6,6,6,6
+code-03,12,1,1,1
+code-04,cba,cba,cba,cba
+extract-01,7,7,7,7
+extract-02,gamma,gamma,gamma,gamma
+extract-03,12,12,12,12
+extract-04,3,3,3,3
+struct-01,11,11,3 + 8 = 11,3 + 8 = 11
+struct-02,green,green,green,green
+struct-03,Ben,Ben,Ben,Ben
+struct-04,42,42,42,42

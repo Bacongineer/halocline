@@ -291,6 +291,8 @@ void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng
                   cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
                   cudaMemcpy(f.w_dev, w.data(), w.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
               "native IQ test inputs");
+        // The readback copies the entire plan, including padding and inactive task slots.
+        check(cudaMemset(f.plan, 0x5A, sizeof(*f.plan)) == cudaSuccess, "native IQ plan poison");
         mxfp4_device_plan(f.ids_dev, T, kTopk, kNRes, 1, f.res_dev, f.slot_ptrs, kNRes, f.plan, f.mb_d, f.x_dev,
                           kLatent, nullptr);
         check(cudaDeviceSynchronize() == cudaSuccess, "native IQ plan sync");
@@ -895,16 +897,7 @@ void test_combined_wait_combine(Fixture& f, std::mt19937& rng) {
     cudaFree(w_d);
 }
 
-}  // namespace
-
-int main() {
-    if (const int status = halo::test::require_gpu()) return status;
-    Fixture f;
-    if (!setup(f)) {
-        std::printf("FAIL fixture setup\n");
-        return 1;
-    }
-    std::mt19937 rng(321);
+void test_mailbox_and_graphs(Fixture& f, std::mt19937& rng) {
     std::vector<uint8_t> blobs((size_t) kExperts * kBlob);
     for (uint8_t& v : blobs) v = (uint8_t) (rng() & 0xff);
     for (int e = 0; e < kExperts; ++e) {
@@ -1358,6 +1351,25 @@ int main() {
         cudaFree(kv_h_new); cudaFree(raw); cudaFree(k); cudaFree(v); cudaFree(sc_old); cudaFree(sc_new);
         cudaFree(nw); cudaFree(nb); cudaFree(cell_dev); cudaFree(idx_old); cudaFree(idx_new); cudaFree(q); cudaFree(w);
     }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    // A sanitizer can serialize the device wait with the host code that acknowledges its mailbox.
+    const bool native_only = argc == 2 && std::strcmp(argv[1], "--native-iq") == 0;
+    if (argc != 1 && !native_only) {
+        std::printf("usage: mistral5_device_moe_gpu_test [--native-iq]\n");
+        return 2;
+    }
+    if (const int status = halo::test::require_gpu()) return status;
+    Fixture f;
+    if (!setup(f)) {
+        std::printf("FAIL fixture setup\n");
+        return 1;
+    }
+    std::mt19937 rng(321);
+    if (!native_only) test_mailbox_and_graphs(f, rng);
     // Native IQ device-planned MoE kernels: plan task ordering, duplicate expert rows, bounds and bitwise parity with
     // the existing grouped single-W path for every supported type pair.
     {
@@ -1385,6 +1397,10 @@ int main() {
                               {39, 18}, {39, 17}, {18, 17}, {21, 17}}) {
             test_native_iq_pair(f, w1, w2, iq_rng);
         }
+    }
+    if (native_only) {
+        if (failures == 0) std::printf("OK native IQ device plan\n");
+        return failures == 0 ? 0 : 1;
     }
     test_plan_parity_all_T(f);
     test_combine_parity_all_T(f, rng);
