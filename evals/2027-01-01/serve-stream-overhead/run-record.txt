@@ -43,3 +43,8 @@ python3 site/build.py
 python3 -m unittest discover -s site/tests -v
 built 9 pages from 1551 sourced values
 Rendered site: Ran 45 tests in 0.633s / OK
+
+The local suite above ran on 279caf58. The hosted status test also counted reads from a periodic sampler.
+https://github.com/T-Crypt/halocline/actions/runs/53205414756/job/164761869354
+The HTTP fixture now starts without the sampler. The server code is identical.
+See tests-against-main.txt for the isolated replay.

@@ -80,7 +80,9 @@ class StreamWork(unittest.TestCase):
         text = "x" * 606 + "é"
         svc = self.service(text)
         svc.rate = Rate(maxlen=1024)
-        httpd = serve(svc, port=0)
+        # The periodic sampler also reads the aggregate and per-slot rates. Count only the HTTP request.
+        with mock.patch("serve.router.Router.start_telemetry"):
+            httpd = serve(svc, port=0)
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         events = svc.run([1], False, None, 800, {}, threading.Event())

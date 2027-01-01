@@ -57,13 +57,13 @@ AssertionError: 3.0 != 4.0
 FAIL: test_status_reads_the_exact_tail_without_copying_the_rate_window (serve.tests.test_stream_work.StreamWork.test_status_reads_the_exact_tail_without_copying_the_rate_window)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "serve/tests/test_stream_work.py", line 96, in test_status_reads_the_exact_tail_without_copying_the_rate_window
+  File "serve/tests/test_stream_work.py", line 98, in test_status_reads_the_exact_tail_without_copying_the_rate_window
     self.assertEqual(svc.rate.visited, 1)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 608 != 1
 
 ----------------------------------------------------------------------
-Ran 5 tests in 1.153s
+Ran 5 tests in 1.146s
 
 FAILED (failures=5)
 Candidate
@@ -74,6 +74,6 @@ test_sample_windows_but_settle_the_final_count (serve.tests.test_stream_work.Str
 test_status_reads_the_exact_tail_without_copying_the_rate_window (serve.tests.test_stream_work.StreamWork.test_status_reads_the_exact_tail_without_copying_the_rate_window) ... ok
 
 ----------------------------------------------------------------------
-Ran 5 tests in 1.147s
+Ran 5 tests in 1.140s
 
 OK
