@@ -37,6 +37,7 @@ cudaError_t cudaGetLastError() { return cudaSuccess; }
 const char* cudaGetErrorString(cudaError_t) { return "copy error"; }
 
 struct Model {
+    Model() { adapt_victim_buf.configure({1, 1}); }
     struct {
         int owner = 0;
         uint8_t data = 42;

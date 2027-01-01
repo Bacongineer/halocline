@@ -28,6 +28,7 @@
 #include "halo/kernels/sampler.hpp"
 #include "halo/log.hpp"
 #include "halo/models/mistral5/bf16x.hpp"
+#include "halo/models/mistral5/embedding.hpp"
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/models/mistral5/host_kv.hpp"
@@ -840,7 +841,7 @@ struct Model {
         bool save_old = false;
     };
     std::vector<AdaptCandidate> adapt_cand_buf;
-    std::vector<AdaptVictim> adapt_victim_buf;
+    AdaptVictims adapt_victim_buf;
     std::vector<AdaptSwapPlan> adapt_plan_buf;
     int adapt_every = 4;
     int adapt_swaps = 16;
@@ -956,8 +957,8 @@ struct Model {
     std::string profile_error;
     std::string cvec_summary = "0";
     std::vector<LayerW> layers;
-    const uint16_t* host_embeddings = nullptr;
-    std::vector<uint16_t> host_embedding_copy;
+    std::vector<uint8_t> host_embeddings;
+    bool embedding_q5_k = false;
     const uint16_t* out_head = nullptr;
     const uint16_t* final_norm = nullptr;
     const uint16_t* final_read = nullptr;
@@ -1140,11 +1141,21 @@ struct Model {
     }
 
     void copy_embedding(int32_t token, uint16_t* dst) const {
+        constexpr size_t row_bytes = kH * sizeof(uint16_t);
+        // The unmapped draft vocabulary is the exact prefix of the main table.
+        if (embedding_q5_k && mtp_draft_embed_host && draft_ids.empty() && (unsigned) token < draft_rows) {
+            std::memcpy(dst, mtp_draft_embed_host + (size_t) token * kH, row_bytes);
+            return;
+        }
         if (host_embedding_compressed) {
             bf16x::decode_row_host(host_embedding_bf16x, token, dst);
             return;
         }
-        std::memcpy(dst, host_embeddings + (size_t) token * (size_t) kH, (size_t) kH * sizeof(uint16_t));
+        if (embedding_q5_k) {
+            copy_q5_k_embedding(host_embeddings.data(), token, kH, dst);
+            return;
+        }
+        std::memcpy(dst, host_embeddings.data() + (size_t) token * row_bytes, row_bytes);
     }
 
     const uint16_t* bf16(const std::string& name, int64_t elements = 0) const {
@@ -1793,9 +1804,8 @@ void Model::queue_proactive_swaps() {
     float margin = kAdaptMargin;
     const float hit_target = adapt_multi ? adapt_target_multi : adapt_target_single;
     if (adapt_rate_seen && adapt_hit_rate_ema + 0.03f < hit_target) margin = 0.5f;
-    std::vector<Victim>& vict = adapt_victim_buf;
+    auto& vict = adapt_victim_buf;
     vict.clear();
-    if (vict.capacity() < slot_expert.size()) vict.reserve(slot_expert.size());
     int draft_slots = 0;
     for (size_t s = 0; s < slot_expert.size(); ++s) {
         const int32_t l = slot_layer[s];
@@ -1805,32 +1815,23 @@ void Model::queue_proactive_swaps() {
         if (!expert_cache.slot_backed((int32_t) s)) continue;
         const float u = expert_usage[(size_t) l * kExperts + (size_t) e];
         if (max_cand_usage < u + margin) continue;
-        vict.push_back({u, slot_stamp[s], (int32_t) s, l, e});
+        vict.add({u, slot_stamp[s], (int32_t) s, l, e});
     }
-    if (vict.empty()) return;
     // A round normally consumes only the heads of both queues.
     std::make_heap(cand.begin(), cand.end());
-    std::make_heap(vict.begin(), vict.end());
+    vict.prepare();
     const int draft_victim_budget = std::max(0, draft_slots - 32);
     std::vector<SwapPlan>& plans = adapt_plan_buf;
     plans.clear();
     if (plans.capacity() < (size_t) adapt_swaps) plans.reserve((size_t) adapt_swaps);
     int draft_evictions = 0;
-    auto next_victim = [&] {
-        std::pop_heap(vict.begin(), vict.end());
-        vict.pop_back();
-    };
-    while (!cand.empty() && !vict.empty() && adapt_swaps_left_ > 0) {
+    while (!cand.empty() && adapt_swaps_left_ > 0) {
         const Cand c = cand.front();
-        const Victim& v = vict.front();
-        if (c.usage < v.usage + margin) break;
-        if ((v.layer == kMtpLayer && draft_evictions >= draft_victim_budget) ||
-            expert_cache.slot_capacity(v.slot) < expert_blob_bytes(c.layer)) {
-            next_victim();
-            continue;
-        }
         std::pop_heap(cand.begin(), cand.end());
         cand.pop_back();
+        Victim v;
+        if (!vict.take(c, margin, draft_evictions >= draft_victim_budget ? kMtpLayer : -1, v)) continue;
+        if (expert_cache.slot_capacity(v.slot) < expert_blob_bytes(c.layer)) continue;
         const uint8_t* src = expert_source.blob(c.layer, c.expert);
         uint8_t* dst = expert_cache.device_slot(v.slot);
         if (src == nullptr || dst == nullptr) continue;
@@ -1838,7 +1839,7 @@ void Model::queue_proactive_swaps() {
         SwapPlan p{c, v, dst, src};
         if (!old_resident) {
             uint8_t* spare = expert_source.spare_take(v.layer, p.old_off);
-            if (spare == nullptr) break;
+            if (spare == nullptr) continue;
             if (cudaMemcpyAsync(spare, dst, (size_t) expert_blob_bytes(v.layer), cudaMemcpyDeviceToHost,
                                 adapt_stream_) !=
                 cudaSuccess) {
@@ -1852,7 +1853,6 @@ void Model::queue_proactive_swaps() {
         if (v.layer == kMtpLayer) ++draft_evictions;
         --adapt_swaps_left_;
         ++adapt_swaps_total_;
-        next_victim();
     }
     if (plans.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
@@ -2380,7 +2380,8 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
                 const uint64_t w1_bytes = w1b->u64(), w2_bytes = w2b->u64();
                 if (w1_type < 0 || w2_type < 0 || w1_type > std::numeric_limits<int>::max() ||
                     w2_type > std::numeric_limits<int>::max() ||
-                    !halo::kernels::iq_supported((int) w1_type) ||
+                    (w1_type == GGML_TYPE_MXFP4 ? !hk::iq_native_device_plan_supported((int) w1_type, (int) w2_type)
+                                                : !hk::iq_supported((int) w1_type)) ||
                     !halo::kernels::iq_supported((int) w2_type) || w1_bytes == 0 || w2_bytes == 0 ||
                     w1_bytes > std::numeric_limits<uint64_t>::max() - w2_bytes) {
                     err = "mistral5: meta.native_experts entry " + std::to_string(i) + " has an invalid type or size";
@@ -2409,6 +2410,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             m->expert_slot_bytes_ = kBlobBytes;
         }
         m->expert_blob_sizes_ = std::move(layer_bytes);
+        m->adapt_victim_buf.configure(m->expert_blob_sizes_);
     }
     const core::ModelFile::Section* es = mf.find("experts");
     if (es == nullptr) {
@@ -2470,11 +2472,16 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
     }
     std::map<std::string, TensorInfo> quantized_trunk;
     for (const auto& [name, t] : m->infos) {
-        if (t.type == 30 || t.type == 0 || t.type == 44 || t.type == 24) continue;
         if (name == "tok_embeddings.weight") {
-            err = "mistral5: a quantized token embedding is not supported";
-            return nullptr;
+            if ((t.type != 30 && t.type != GGML_TYPE_Q5_K) || t.shape.size() != 2 ||
+                t.shape[0] != kH || t.shape[1] != kVocab) {
+                err = "mistral5: expected a 3072 x 262144 BF16 or Q5_K token embedding";
+                return nullptr;
+            }
+            m->embedding_q5_k = t.type == GGML_TYPE_Q5_K;
+            continue;
         }
+        if (t.type == 30 || t.type == 0 || t.type == 44 || t.type == 24) continue;
         int block_elems = 0, block_bytes = 0;
         if (!halo::kernels::iq_supported((int) t.type) || !block_geometry(t.type, block_elems, block_bytes) ||
             t.shape.size() != 2 || t.shape[0] == 0 || t.shape[1] == 0 ||
@@ -2588,7 +2595,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
     for (const auto& [name, t] : m->infos) {
         const bool mx_pair = t.type == 44 || (t.type == 24 && name.size() >= 14 &&
                                               name.compare(name.size() - 14, 14, ".qscale_weight") == 0);
-        if (t.type != 30 && t.type != 0 && !mx_pair && quantized_trunk.count(name) == 0) {
+        if (name != "tok_embeddings.weight" && t.type != 30 && t.type != 0 && !mx_pair && quantized_trunk.count(name) == 0) {
             err = "mistral5: unsupported kept tensor type for " + name;
             return nullptr;
         }
@@ -2774,20 +2781,10 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         }
     }
     try {
-        {
-            if (m->host_embedding_compressed) {
-                m->host_embeddings = nullptr;
-            } else {
-                const uint16_t* mapped_embeddings = m->bf16("tok_embeddings.weight", (int64_t) kVocab * kH);
-                const size_t embedding_values = (size_t) kVocab * (size_t) kH;
-                try {
-                    m->host_embedding_copy.assign(mapped_embeddings, mapped_embeddings + embedding_values);
-                } catch (const std::exception& e) {
-                    err = std::string("mistral5: caching host embeddings failed: ") + e.what();
-                    return nullptr;
-                }
-                m->host_embeddings = m->host_embedding_copy.data();
-            }
+        if (!m->host_embedding_compressed) {
+            const auto* table = static_cast<const uint8_t*>(m->raw("tok_embeddings.weight"));
+            const size_t bytes = tensor_payload_bytes(m->infos.at("tok_embeddings.weight"));
+            m->host_embeddings.assign(table, table + bytes);
         }
         m->out_head = m->mat("output.weight", (int64_t) kVocab * kH);
         m->final_norm = m->bf16("norm.weight", kH);
@@ -5955,7 +5952,7 @@ public:
                                   ? m_->host_embedding_bf16x.blocks.size() +
                                         m_->host_embedding_bf16x.row_off.size() * sizeof(uint32_t) +
                                         m_->host_embedding_bf16x.entries.size() * sizeof(uint16_t)
-                                  : (size_t) kVocab * kH * 2) +
+                                  : m_->host_embeddings.size()) +
                (draft_ ? " drafter=mtp" : "") +
                (mtp_window_ > 0 ? " mtp_window=" + std::to_string((long long) mtp_window_) : "") +
                (mtp_ringed() ? " mtp_ring=" + std::to_string((long long) mtp_cells_) : "") +
@@ -6874,6 +6871,8 @@ private:
                 halo::kernels::native_iq4_xs_mmvq(w, native_act_, y, n_in, n_out, n_tok, st);
             else if (aligned && l.type == 13 && n_in % 256 == 0)
                 halo::kernels::native_q5_k_mmvq(w, native_act_, y, n_in, n_out, n_tok, st);
+            else if (aligned && l.type == GGML_TYPE_Q6_K && n_in % 256 == 0)
+                hk::native_q6_k_mmvq(w, native_act_, y, n_in, n_out, n_tok, st);
             else
                 hk::iq_mmvq(l.type, w, native_act_, y, n_in, n_out, n_tok, st);
             return true;

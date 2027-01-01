@@ -166,6 +166,10 @@ if(BUILD_TESTING)
   halo_cpu_test(NAME mistral5_vision_decode_test COMMAND mistral5_vision_decode_test)
   set_tests_properties(mistral5_vision_decode_test PROPERTIES TIMEOUT 60)
 
+  add_executable(mistral5_embedding_test tests/models/mistral5/embedding_test.cpp)
+  target_link_libraries(mistral5_embedding_test PRIVATE artifact ggml_quants warnings)
+  halo_cpu_test(NAME mistral5_embedding_test COMMAND mistral5_embedding_test)
+
   # --draft-vocab's file: strictly ascending int32 ids inside the vocabulary, every other shape a named refusal (host only)
   # --kv fp8 cache formats: E4M3 rounding, per-group power-of-two scales, 528/132-byte rows and byte math (host only)
   add_executable(mistral5_fp8_cache_test tests/models/mistral5/fp8_cache_test.cpp)
@@ -1732,7 +1736,7 @@ if(BUILD_TESTING)
 endif()
 # MMQ (ggml-cuda) for the prompt path's experts: the kernel, one instance per format the packs use, and the
 # activation quantizer; mmq_host.cu holds its few host symbols
-set(_mmq_types q2_0 iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs q8_0 q5_0 q5_1 q2_k q3_k q4_k q5_k q6_k nvfp4)
+set(_mmq_types q2_0 iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs q8_0 q5_0 q5_1 q2_k q3_k q4_k q5_k q6_k mxfp4 nvfp4)
 # the Q2_0 pack's prompt experts on the engine's own int8 kernels (moe_fused.cu)
 add_library(mmq STATIC src/prefill/moe_mmq.cu
             src/prefill/mmq/mmq_host.cu src/prefill/mmq/quantize.cu)

@@ -135,9 +135,17 @@ The converter also takes a split main GGUF and MXFP4 target experts (2026-12-29)
 files. Pass shard 1; the others are found beside it, and a missing shard or `split.*` keys that disagree stop the
 conversion. When all 28 target layers are MXFP4, `experts` holds uniform 3,342,336-byte blobs in the plane layout of a
 checkpoint pack, `meta.native_experts` is absent, and `experts.layout` (still JSON `version` 2) and
-`mistral5.moe.expert_format` say `mxfp4_e2m1_ue8m0`. A source that mixes MXFP4 and IQ target matrices is refused,
-because the loader takes MXFP4 beside IQ only for the MTP layer. The BF16 trunk is stored exactly, but the engine's
-default `--trunk bf16x` is not: use `--trunk bf16x-lossless` or `--trunk bf16` to keep every weight bit.
+`mistral5.moe.expert_format` say `mxfp4_e2m1_ue8m0`.
+Use `--trunk bf16x-lossless` or `--trunk bf16` to keep every BF16 weight bit. The default `--trunk bf16x` is lossy.
+
+For [Xylolabs IQ3_XXS](https://huggingface.co/Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/tree/4cbd4c25ac527ad3690c65b42f9c9e24bc73362f), the pack keeps the original MXFP4 up blocks beside the IQ down blocks.
+It records each projection in `meta.native_experts`. Only uniform MXFP4 packs use plane storage for the target layers.
+Pair an MXFP4 up projection with an `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ3_XXS` or `IQ3_S` down projection.
+The Q5_K embedding stays compressed in host memory.
+The engine decodes requested rows and uses the cached draft prefix when available.
+The converter accepts Q6_K projections, Q8_0 decay and beta matrices, and diagonal FP16 hyper-connection matrices.
+
+Adaptive swaps match outgoing and incoming expert sizes. This preserves reusable RAM slots but prevents exchanges between different sizes.
 
 ## Drafters
 

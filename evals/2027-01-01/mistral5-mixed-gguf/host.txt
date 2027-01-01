@@ -1,0 +1,52 @@
+Parent 2f3330ae3cf505785f69c8fe99cdc07b6ffa2254 with new tests
+FAIL: test_split_mixed_up_preserves_gguf_blocks (test_mistral5_gguf.SplitMxfp4Tests.test_split_mixed_up_preserves_gguf_blocks)
+AssertionError: mixed target projections rejected: 1 of 56 target expert matrices are MXFP4 and 55 are not (first: blk.4.ffn_up_exps.weight, IQ2_XS); the engine loads target layers that are all MXFP4 or all IQ
+FAIL: test_padded_mixed_experts (test_mistral5_gguf.TensorContractTests.test_padded_mixed_experts)
+AssertionError: valid padded GGUF rejected: token_embd.weight: type Q5_K, expected one of ['BF16']
+FAIL: test_half_retention_rounds_to_source_bf16 (test_mistral5_gguf.TransformTests.test_half_retention_rounds_to_source_bf16)
+AssertionError: rounded endpoint rejected: hyper-connection retention factor does not map to a finite logit
+Ran 3 tests in 0.030s
+FAILED (failures=3)
+
+Candidate
+test_mixed_target_expert_formats_rejected (test_mistral5_gguf.SplitMxfp4Tests.test_mixed_target_expert_formats_rejected) ... ok
+test_split_mixed_up_preserves_gguf_blocks (test_mistral5_gguf.SplitMxfp4Tests.test_split_mixed_up_preserves_gguf_blocks) ... ok
+test_split_mxfp4_expert_values (test_mistral5_gguf.SplitMxfp4Tests.test_split_mxfp4_expert_values) ... ok
+test_split_mxfp4_metadata_is_the_uniform_pack (test_mistral5_gguf.SplitMxfp4Tests.test_split_mxfp4_metadata_is_the_uniform_pack) ... ok
+test_invalid_padding_and_unsupported_down_projection (test_mistral5_gguf.TensorContractTests.test_invalid_padding_and_unsupported_down_projection) ... ok
+test_padded_mixed_experts (test_mistral5_gguf.TensorContractTests.test_padded_mixed_experts) ... ok
+test_half_retention_rounds_to_source_bf16 (test_mistral5_gguf.TransformTests.test_half_retention_rounds_to_source_bf16) ... ok
+Ran 60 tests in 51.134s
+
+OK
+
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+
+Native CPU tests: 126 registered, 126 passed
+Build: sm_89, Release, WERROR=ON, CUDA 13.5.79, GNU 16.2.1, 885 Ninja steps
+Engine SHA-256: 1493fc22209c237c660c5c64dba23b11d0f381944f199311158ab01acd5a6716
+
+Converter sections: name, bytes, SHA-256
+gguf 4909281280 947db28613aa2bca5d849d8b05152f62d75d20644af61e2073b96cd8356868ad
+experts 38151389184 4809befaef44117bf330f5534b41174ae6b68e11747c9b216d2efe7b53fb9ef3
+experts.layout 13661 685017e8c32f0f70dc1e567de25c8245910f10482801fc8924d7b5554948808e
+vision/mmproj 3339257984 b77f163dfc7e571bb775a9298aef556eb7af3f86cf05d60634fc5f59b8b50e4c
+tokenizer/tekken.json 11753193 9a8d9d1e8710727433eabf31557ce7dd22b0b6d46ca8f455a199469705505b7e
+tokenizer/vocab.json 5989252 cb401b7e22a897d8e449bc2b206fc0602baf8a52ba3c76209fc82c2c07e76946
+tokenizer/token_type.json 524289 29961f2f6a719d6eac5e915ba03f19c3a3ef7dcf11d5994ef3aa3d31aec20014
+tokenizer/tokenizer.json 952 73bcc45505e960475ab2313803b6719641b19f8e7cf96b36051584265a277d46
+tokenizer/chat_template.jinja 5216 a1b926c103d07566827200c62e8a52b9f8b77c33841e28a560a4541c43ba65a6
+metadata differences: []
+All sections and decoded metadata match production. No model launch.

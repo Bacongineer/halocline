@@ -15,7 +15,7 @@ prose = ['Explain ' + topic + ' to a software engineer. Write about 150 words an
 prose_lengths = [37, 36, 37, 36, 37, 36, 36, 37]
 
 
-def run(child, log, case):
+def run(child, log, case, context=65536):
     def send(raw):
         child.stdin.write(raw)
         child.stdin.flush()
@@ -59,6 +59,7 @@ def run(child, log, case):
         counts, reused = [0]*n, [0]*n
         ids = [[] for _ in range(n)]
         early, pending, t0, t1 = [], None, None, None
+        reading = {}
         gaps, last = [], [None]*n
         while len(finished) < n:
             f = recv()
@@ -70,16 +71,30 @@ def run(child, log, case):
                 pending = f
             elif f[0] == 'BADM':
                 i = int(f[1])
-                assert i in range(n) and i not in admitted and len(f) == 3 and f[2] in ('1','2')
-                assert pending and int(pending[2]) == sizes[i], (pending, f)
-                reused[i] = int(pending[8])
+                assert i in range(n) and i not in admitted
+                if pending is None:
+                    assert not early and len(f) == 5 and f[2] == '2' and int(f[3]) == sizes[i], f
+                    reused[i] = int(f[4])
+                    assert 0 <= reused[i] < sizes[i]
+                    reading[i] = -1
+                else:
+                    assert len(f) == 3 and f[2] in ('1', '2') and int(pending[2]) == sizes[i], (pending, f)
+                    reused[i] = int(pending[8])
                 admitted.add(i)
                 ids[i], early, pending = early, [], None
-                if len(admitted) == n:
+                if len(admitted) == n and not reading:
+                    t0 = now
+            elif f[0] == 'BR':
+                i, pos = map(int, f[1:3])
+                assert len(f) == 4 and i in reading and reading[i] < pos < sizes[i] and float(f[3]) >= 0, f
+                reading[i] = pos
+                if pos == sizes[i] - 1:
+                    del reading[i]
+                if len(admitted) == n and not reading:
                     t0 = now
             elif f[0] == 'BT':
                 i = int(f[1])
-                assert i in admitted - finished and len(f) > 2
+                assert i in admitted - finished and i not in reading and len(f) > 2
                 ids[i].extend(map(int, f[2:]))
                 if last[i]:
                     gaps.append(now-last[i])
@@ -95,20 +110,20 @@ def run(child, log, case):
                 finished.add(i)
             else:
                 raise RuntimeError(f)
-        assert not pending and not early and t0 and t1 > t0 and min(counts) > 0 and len({tuple(x) for x in ids}) == n
+        assert not reading and not pending and not early and t0 and t1 > t0 and min(counts) > 0 and len({tuple(x) for x in ids}) == n
         records[name] = dict(ms=(t1-t0)*1000, rate=sum(counts)/(t1-t0), overlap=counts, reused=reused,
                              admission_ms=(t0-start)*1000, max_gap_ms=max(gaps)*1000)
         traces[name] = ids
         log.flush()
 
-    assert recv() == ['READY','65536','stop']
+    assert recv() == ['READY', str(context), 'stop']
     solo('warm', 0, 'Reply with only the word OK.', 24)
     assert traces['warm'] == [9372, 2]
     solo('solo', 0, short[0], 35)
     batch('short4', short[:4], [35]*4)
     batch('short8', short, [35]*8)
     batch('prose8', prose, prose_lengths)
-    if case == 'adaptive':
+    if case in ('adaptive', 'serving'):
         prime = deep[7].split('Record 1740:')[0] + deep[7][deep[7].rindex('\nIgnore the records.'):]
         solo('prime', 7, prime, 16490)
         batch('mixed', short[:7]+deep[7:], [35]*7+lengths[7:])
@@ -117,5 +132,16 @@ def run(child, log, case):
             solo(f'slot{i}', i, prompt, lengths[i])
         batch('deep8', deep, lengths)
         assert records['deep8']['reused'] == [x-1 for x in lengths]
+    if case == 'serving':
+        records_text = ''.join(f'Record {i}: measured {i * 57 % 1031} units.\n' for i in range(3600))
+        prompt = records_text.replace('Record 743:', 'The code for the elderberry shipment is QZ-7184.\nRecord 743:')
+        send(encode(prompt + 'Return only the code for the elderberry shipment.', 1, 64, False))
+        ids = []
+        while (f := recv())[0] == 'T':
+            ids.extend(map(int, f[1:]))
+        assert len(f) == 16 and f[:2] == ['DONE', str(len(ids))] and f[5] == 'stop', f
+        assert 32000 < int(f[2]) < context and len(ids) > 1 and ids[-1] == 2
+        records['recall'] = dict(prompt=int(f[2]), prompt_ms=float(f[3]), reused=int(f[8]))
+        traces['recall'] = ids
     send(b'QUIT\n')
     return records, traces

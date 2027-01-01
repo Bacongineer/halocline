@@ -194,6 +194,10 @@ std::vector<uint8_t> make_native_iq_blob(int w1_type, int w2_type, size_t w1_byt
     std::vector<uint8_t> b(w1_bytes + w2_bytes);
     for (uint8_t& v : b) v = (uint8_t) (rng() & 0xff);
     const auto finite_scales = [&](size_t off, size_t bytes, int type) {
+        if (type == 39) {
+            for (size_t o = off; o < off + bytes; o += 17) b[o] = (uint8_t) (117 + rng() % 7);
+            return;
+        }
         const size_t bs = hk::iq_row_bytes(type, 256);
         for (size_t o = off; o + 2 <= off + bytes; o += bs) {
             const uint16_t d = (uint16_t) (((2 + rng() % 5) << 10) | (rng() & 0x3ff));
@@ -1360,7 +1364,8 @@ int main() {
         std::mt19937 iq_rng(777);
         check(hk::iq_native_device_plan_supported(16, 16) && hk::iq_native_device_plan_supported(17, 16) &&
                   hk::iq_native_device_plan_supported(18, 18) && hk::iq_native_device_plan_supported(21, 21) &&
-                  hk::iq_native_device_plan_supported(22, 22),
+                  hk::iq_native_device_plan_supported(22, 22) && hk::iq_native_device_plan_supported(39, 18) &&
+                  hk::iq_native_device_plan_supported(39, 17) && !hk::iq_native_device_plan_supported(18, 39),
               "native IQ device-plan supported types");
         check(!hk::iq_native_device_plan_supported(23, 23) && !hk::iq_native_device_plan_supported(16, 20) &&
                   !hk::iq_native_device_plan_supported(40, 40),
@@ -1376,7 +1381,8 @@ int main() {
               "native IQ devplan w1 no-op");
         check(hk::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
               "native IQ devplan act-quant no-op");
-        for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16}}) {
+        for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16},
+                              {39, 18}, {39, 17}, {18, 17}, {21, 17}}) {
             test_native_iq_pair(f, w1, w2, iq_rng);
         }
     }
