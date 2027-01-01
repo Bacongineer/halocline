@@ -25,3 +25,32 @@ Only the platform boundary check failed. The base reported the same telemetry pa
 The base also fails with `WERROR=ON` on the unused `n_expert` parameter in Qwen prefill sizing.
 No CUDA source changed. The device tests and model measurements have not run on this branch.
 On a free card, check `expert_cache_per_layer_test`, `expert_cache_segmented_test` and `file_expert_homes_test` before the full GPU suite.
+
+## Saved profiles and cache regrowth
+
+[Lifecycle checks](lifecycle.txt) compare the new tests on `893f208272dad67766856324587afc8008672c92` with the fixes here.
+The adapter test writes a learned profile and checks which file reaches the model.
+It covers an absent file, an empty file and an explicit input profile.
+
+[The host fixture](resize_host.py) compiles the Mistral shrink method with `src/core/expert_cache.cpp`.
+It substitutes host memory for CUDA allocations and records which experts have RAM copies.
+Physical slots correspond to logical slots `0, 2, 1, 3` in that order.
+The cases cover success, refusal of the first or second unmap, and a failed handle release after unmapping.
+Only slots that lost their backing belong in the refill queue. An existing RAM copy must survive a failed shrink.
+
+Use the build above. For the comparison, copy only `adapter_vision_test.cpp` and `resize_host.py` into the same paths on the parent.
+Run these commands from each repository root:
+
+```sh
+cmake --build build --target mistral5_adapter_vision_test --parallel 2
+ctest --test-dir build -R '^mistral5_adapter_vision_test$' --no-tests=error --output-on-failure
+python3 evals/2027-01-01/mistral5-expert-placement/resize_host.py /opt/cuda/targets/x86_64-linux/include
+```
+
+The host fixture does not run a driver or validate the refilled weights.
+On a free GPU, use a supported Mistral 5 Nano pack for the separate device regression.
+The test compares the saved expert order before and after a shrink and regrowth without intervening requests.
+
+```sh
+HALO_MISTRAL5_PACK=/path/to/model.halo ctest --test-dir build -R '^mistral5_expert_resize_test$' --no-tests=error --output-on-failure
+```

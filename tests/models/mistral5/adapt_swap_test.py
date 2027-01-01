@@ -15,6 +15,7 @@ def section(start, end):
 
 
 STUBS = r'''
+#include "halo/core/expert_source.hpp"
 #include "models/mistral5/expert_group.hpp"
 #include <chrono>
 #include <cstring>
@@ -133,9 +134,10 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = src.with_suffix('')
     src.write_text(STUBS + section('    struct AdaptSwapPlan {', '    int adapt_every =')
                    + section('    void queue_proactive_swaps();', '    struct PlacementSlot {')
-                   + '    std::vector<AdaptJob> adapt_jobs_; std::vector<EvictedSlot> vrefill_pending;\n'
+                   + '    std::vector<AdaptJob> adapt_jobs_; std::vector<halo::core::ExpertHomePlace> vrefill_pending;\n'
                    + section('    bool finish_adapt_swaps(', '    int layer_owned_slots(')
                    + section('    bool pending_expert(', '    size_t reserve_bytes(') + '};\n'
                    + section('void Model::queue_proactive_swaps()', 'bool Model::finish_pending_refills(') + CASES)
-    subprocess.run([sys.argv[1], '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', ROOT / 'src', src, '-o', exe], check=True)
+    subprocess.run([sys.argv[1], '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', ROOT / 'src',
+                    '-I', ROOT / 'include', src, '-o', exe], check=True)
     sys.exit(subprocess.run([exe]).returncode)

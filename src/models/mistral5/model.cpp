@@ -897,11 +897,6 @@ struct Model {
         adapt_swaps_left_ = 0;
     }
     void queue_proactive_swaps();
-    struct EvictedSlot {
-        int32_t layer = 0;
-        int32_t expert = 0;
-        int32_t slot = 0;
-    };
     struct RefillJob {
         uint8_t* dst = nullptr;
         const uint8_t* src = nullptr;
@@ -925,8 +920,8 @@ struct Model {
     std::vector<PlacementSlot> initial_placement;
     std::vector<int32_t> initial_slot_order;
     bool initial_placement_ready = false;
-    std::vector<EvictedSlot> vram_evicted;   ///< tail slots a VRAM shrink gave back, refilled on grow
-    std::vector<EvictedSlot> vrefill_pending;  ///< copies in flight into mapped slots marked kPendingExpertSlot
+    std::vector<core::ExpertHomePlace> vram_evicted;   ///< tail slots a VRAM shrink gave back, refilled on grow
+    std::vector<core::ExpertHomePlace> vrefill_pending;  ///< copies in flight into mapped slots marked kPendingExpertSlot
     std::vector<AdaptJob> adapt_jobs_;
     cudaStream_t adapt_stream_ = nullptr;
     cudaStream_t refill_stream_ = nullptr;
@@ -1101,7 +1096,7 @@ struct Model {
         return n;
     }
     bool pending_expert(int64_t layer, int64_t expert) const {
-        for (const EvictedSlot& ev : vrefill_pending)
+        for (const auto& ev : vrefill_pending)
             if (ev.layer == layer && ev.expert == expert) return true;
         return pending_adapt_expert(layer, expert);
     }
@@ -1628,38 +1623,23 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
     if (moved > 0)
         halo::log::info("halo mistral5", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", moved,
                         (double) expert_source.homes_bytes() / 1048576.0);
-    if (!expert_cache.shrink(keep_bytes, err)) {
-        for (size_t i = 0; i < places.size(); ++i) {
-            const auto& p = places[i];
-            const int32_t slot = expert_cache.slot_of(p.layer, p.expert);
-            if (slot < 0) continue;
-            if (!expert_cache.slot_backed(slot)) {
-                // A partial shrink already unmapped this slot: its RAM home is now the only copy.
-                vram_evicted.push_back({p.layer, p.expert, slot});
-                expert_cache.evict(p.layer, p.expert);
-                if ((size_t) slot < slot_expert.size()) {
-                    slot_expert[(size_t) slot] = -1;
-                    slot_layer[(size_t) slot] = -1;
-                }
-            } else if (had_home[i] == 0) {
-                expert_source.home_release(p.layer, p.expert);
-            }
+    // shrink retires the forward mapping even on a partial unmap. Only the snapshot still names those slots.
+    const bool shrunk = expert_cache.shrink(keep_bytes, err);
+    for (size_t i = 0; i < places.size(); ++i) {
+        const auto& p = places[i];
+        if (expert_cache.slot_backed(p.slot)) {
+            if (!had_home[i]) expert_source.home_release(p.layer, p.expert);
+            continue;
         }
+        vram_evicted.push_back(p);
+        slot_expert[(size_t) p.slot] = -1;
+        slot_layer[(size_t) p.slot] = -1;
+    }
+    if (!shrunk) {
         (void) expert_source.homes_reclaim();
         err = "mistral5: " + err;
-        return false;
     }
-    for (const auto& p : places) {
-        const int32_t slot = expert_cache.slot_of(p.layer, p.expert);
-        if (slot < 0) continue;
-        vram_evicted.push_back({p.layer, p.expert, slot});
-        expert_cache.evict(p.layer, p.expert);
-        if ((size_t) slot < slot_expert.size()) {
-            slot_expert[(size_t) slot] = -1;
-            slot_layer[(size_t) slot] = -1;
-        }
-    }
-    return true;
+    return shrunk;
 }
 
 size_t Model::release_resident_homes() {
@@ -1735,7 +1715,7 @@ bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill, bool 
     const int64_t want_free =
         free_floor_bytes_ > 0 ? free_floor_bytes_ : (int64_t) reserve_bytes(std::max(sessions, 1));
     const auto drop_evicted = [this]() {
-        for (const EvictedSlot& ev : vram_evicted) {
+        for (const auto& ev : vram_evicted) {
             if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size()) continue;
             slot_expert[(size_t) ev.slot] = -1;
             if (expert_cache.slot_backed(ev.slot)) slot_layer[(size_t) ev.slot] = (int32_t) ev.layer;
@@ -1940,7 +1920,7 @@ bool Model::finish_pending_refills(std::string& err) {
     const int ok_count = refill_ok_count_;
     bool ok = refill_err.empty();
     for (size_t i = 0; i < vrefill_pending.size(); ++i) {
-        const EvictedSlot& ev = vrefill_pending[i];
+        const auto& ev = vrefill_pending[i];
         if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size() ||
             slot_expert[(size_t) ev.slot] != kPendingExpertSlot)
             continue;
@@ -1988,10 +1968,10 @@ bool Model::refill_evicted_slots_async(std::string& err) {
         err = "mistral5: refilling the expert cache failed: cannot create a copy stream";
         return false;
     }
-    std::vector<EvictedSlot> keep;
+    std::vector<core::ExpertHomePlace> keep;
     std::vector<RefillJob> jobs;
     jobs.reserve(vram_evicted.size());
-    for (const EvictedSlot& ev : vram_evicted) {
+    for (const auto& ev : vram_evicted) {
         if (!expert_cache.slot_backed(ev.slot)) {
             keep.push_back(ev);
             continue;
@@ -2001,7 +1981,7 @@ bool Model::refill_evicted_slots_async(std::string& err) {
         const uint8_t* blob = expert_source.blob(ev.layer, ev.expert);
         if (blob == nullptr) {
             err = "mistral5: refilling the expert cache failed: an expert has no RAM copy";
-            for (const EvictedSlot& p : vrefill_pending) {
+            for (const auto& p : vrefill_pending) {
                 if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot) {
                     slot_expert[(size_t) p.slot] = -1;
                     slot_layer[(size_t) p.slot] = -1;
@@ -2013,7 +1993,7 @@ bool Model::refill_evicted_slots_async(std::string& err) {
         uint8_t* dst = expert_cache.device_slot(ev.slot);
         if (dst == nullptr) {
             err = "mistral5: refilling the expert cache failed: an expert slot is not backed";
-            for (const EvictedSlot& p : vrefill_pending) {
+            for (const auto& p : vrefill_pending) {
                 if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot) {
                     slot_expert[(size_t) p.slot] = -1;
                     slot_layer[(size_t) p.slot] = -1;
@@ -2065,7 +2045,7 @@ bool Model::refill_evicted_slots_async(std::string& err) {
             refill_done_.store(true, std::memory_order_release);
         });
     } catch (const std::system_error& e) {
-        for (const EvictedSlot& p : vrefill_pending) {
+        for (const auto& p : vrefill_pending) {
             if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot) {
                 slot_expert[(size_t) p.slot] = -1;
                 slot_layer[(size_t) p.slot] = -1;

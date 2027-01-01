@@ -1,9 +1,13 @@
 // tests/models/mistral5/adapter_vision_test.cpp - the Mistral 5 load request keeps --vision (dynamic) and the
 // model's own options; the load still refuses --vision-external.
+#include "halo/core/expert_cache.hpp"
 #include "halo/model/adapter.hpp"
 #include "halo/models/mistral5/options.hpp"
+#include "halo/platform/system.hpp"
 #include "halo/program/options.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -54,6 +58,26 @@ int main() {
     const auto refused = adapter->load(external, model);
     check(!refused.ok() && refused.message.find("--vision-external is not supported") != std::string::npos,
           "--vision-external is still refused");
+
+    const auto dir = std::filesystem::temp_directory_path() / ("m5-profile-" + std::to_string(halo::platform::process_id()));
+    if (!std::filesystem::create_directory(dir)) return 1;
+    o.expert_profile_save = (dir / "learned.prof").string();
+    const auto selected = [&] {
+        halo::model::LoadRequest load;
+        load.expert_profile = o.expert_profile.empty() ? "shipped.prof" : o.expert_profile;
+        adapter->fill_load_request(o, load);
+        return load.expert_profile;
+    };
+    check(selected() == "shipped.prof", "a missing save does not replace the shipped profile");
+    std::ofstream(o.expert_profile_save).close();
+    check(selected() == "shipped.prof", "an empty save does not replace the shipped profile");
+    std::string error;
+    check(halo::core::write_expert_profile(o.expert_profile_save, 1, 2, {{0, 1}, {0, 0}}, error), "write a learned profile");
+    check(selected() == o.expert_profile_save, "the next load uses the learned profile");
+    o.expert_profile = "explicit.prof";
+    check(selected() == o.expert_profile, "--expert-profile takes precedence over a saved profile");
+    std::filesystem::remove(o.expert_profile_save);
+    std::filesystem::remove(dir);
 
     if (failures != 0) return 1;
     std::printf("mistral5 adapter vision test: PASSED\n");
