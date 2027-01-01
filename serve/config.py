@@ -531,6 +531,7 @@ def video_tokens(text: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog="/slots reports tool names and argument lengths to authorized readers, not argument text.",
                                  allow_abbrev=False)
     ap.add_argument("--mock-engine", action="store_true",
                     help="run a scripted engine instead of the model, for clients and tests (no --model needed)")

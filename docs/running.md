@@ -87,6 +87,12 @@ read the vision projector inside it.
 The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
 RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
 
+`GET /slots` reports `parser_state` during generation (`reasoning`, `content` or `call`). Otherwise it returns `null`.
+During a call, `tool` shows the declared name when available. `tool_argument_chars` counts JSON characters so far.
+The count includes punctuation. It can advance even when the client receives no argument chunks.
+Authorized readers can see the tool name and argument length, but this route never returns the arguments.
+Outside a call, the name is `null` and the count is zero.
+
 Three quiet figures sit in it, each from `/metrics`:
 
 - `N chats cached · X GiB` at the right of the Speed footer: the conversations parked in RAM (`conversation`: `parked`,
