@@ -42,7 +42,8 @@ struct Model {
         uint8_t data = 42;
         int slot_of(int layer, int expert) const { return layer == owner && expert == owner ? 0 : -1; }
         bool slot_backed(int slot) const { return slot == 0; }
-        uint64_t slot_capacity(int) const { return 1; }
+        uint64_t capacity = 1;
+        uint64_t slot_capacity(int) const { return capacity; }
         uint8_t* device_slot(int) { return &data; }
         void evict(int layer, int expert) { if (slot_of(layer, expert) == 0) owner = -1; }
         bool place_global(int layer, int slot, int expert) {
@@ -69,7 +70,12 @@ struct Model {
     std::vector<int32_t> slot_expert{0}, slot_layer{0};
     std::vector<uint64_t> slot_stamp{0};
     std::vector<float> expert_usage{0, 0, 0, 10};
-    uint64_t expert_blob_bytes(int) const { return 1; }
+    std::vector<uint64_t> bytes;
+    Model(uint64_t old_bytes = 1, uint64_t new_bytes = 1) : bytes{old_bytes, new_bytes} {
+        expert_cache.capacity = old_bytes;
+        adapt_victim_buf.configure(bytes);
+    }
+    uint64_t expert_blob_bytes(int layer) const { return bytes.at(layer); }
 '''
 
 CASES = r'''
@@ -95,6 +101,17 @@ int main() {
             check(!ok && !err.empty() && m.expert_cache.owner == -1 && m.slot_expert[0] == -1 && m.slot_layer[0] == -1,
                   "a failed stream must not publish either expert");
         }
+    }
+    {
+        Model mixed(1, 2);
+        mixed.expert_usage[1] = 5;
+        mixed.queue_proactive_swaps();
+        check(mixed.pending_expert(0, 1), "oversized candidate discarded the only compatible victim");
+    }
+    {
+        Model shrink(2, 1);
+        shrink.queue_proactive_swaps();
+        check(shrink.adapt_jobs_.empty(), "a smaller expert consumed a larger RAM spare class");
     }
     Model sync;
     sync.queue_proactive_swaps();

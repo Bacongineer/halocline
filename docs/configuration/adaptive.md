@@ -2,8 +2,9 @@
 
 Flash-Next and Mistral5. The card holds part of the experts. The adaptive tier counts what the conversation routes to
 and, in rounds beside decode, moves the most used experts into VRAM. The dense path has no experts and no such tier.
-On Mistral5 the defaults are `adapt-swaps` 16 (Flash-Next: 96) and the same round and decay rules; on Mistral5 all
-target MoE layers rank together because the expert blobs are one size.
+`adapt-swaps` defaults to 16 on Mistral5 and 96 on Flash-Next.
+Mistral5 ranks candidates across layers. Each candidate can replace only an expert with the same byte count.
+This keeps the released RAM slot reusable. A round can move fewer experts if a size has no eligible replacement.
 
 ## How a round works
 
