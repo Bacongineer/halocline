@@ -1025,7 +1025,14 @@ struct Model {
             old_layer >= 0 && old_expert >= 0 && expert_source.has_resident(old_layer, old_expert);
         const bool new_resident = can_exchange && expert_source.has_resident(new_layer, new_expert);
         if (new_resident) {
+            // Resolve the incoming bytes before touching the slot or the RAM homes.
+            const uint8_t* host = expert_source.blob(new_layer, new_expert);
+            if (host == nullptr) {
+                (void) cudaGetLastError();
+                return false;
+            }
             bool saved_old = old_resident;
+            bool landed_old = false;
             if (old_layer >= 0 && old_expert >= 0 && !old_resident) {
                 uint64_t off = 0;
                 uint8_t* spare = expert_source.spare_take(old_layer, off);
@@ -1047,18 +1054,16 @@ struct Model {
                         return false;
                     }
                     if (!expert_source.spare_land(old_layer, old_expert, off)) {
+                        // The copy may still be writing into `spare`; wait before returning the place.
+                        if (!old_must_sync) (void) cudaStreamSynchronize(copy_stream);
                         expert_source.spare_return(old_layer, off);
                         return false;
                     }
+                    landed_old = true;
                     saved_old = true;
                 }
             }
             if (saved_old) {
-                const uint8_t* host = expert_source.blob(new_layer, new_expert);
-                if (host == nullptr) {
-                    (void) cudaGetLastError();
-                    return false;
-                }
                 bool ok = true;
                 const uint64_t new_bytes = (uint64_t) expert_blob_bytes(new_layer);
                 if (old_must_sync) {
@@ -1073,15 +1078,28 @@ struct Model {
                 }
                 if (!ok) {
                     (void) cudaGetLastError();
+                    if (landed_old && !old_resident) {
+                        if (!old_must_sync) (void) cudaStreamSynchronize(copy_stream);
+                        (void) expert_source.spare_release(old_layer, old_expert);
+                    }
                     return false;
                 }
                 if (!old_must_sync) queued = true;
-                if (!expert_source.spare_release(new_layer, new_expert)) return false;
+                // The slot now holds the incoming expert, so publish it below even if the redundant
+                // RAM place cannot be released. Leaving a duplicate copy is safe; an unmapped slot is not.
+                if (expert_source.has_resident(new_layer, new_expert))
+                    (void) expert_source.spare_release(new_layer, new_expert);
                 copied = true;
             }
         }
         if (old_layer >= 0 && old_expert >= 0) expert_cache.evict(old_layer, old_expert);
-        if (!expert_cache.place_global(new_layer, slot, new_expert)) return false;
+        if (!expert_cache.place_global(new_layer, slot, new_expert)) {
+            if ((size_t) slot < slot_expert.size()) {
+                slot_expert[(size_t) slot] = -1;
+                slot_layer[(size_t) slot] = -1;
+            }
+            return false;
+        }
         if ((size_t) slot < slot_layer.size()) slot_layer[(size_t) slot] = (int32_t) new_layer;
         return true;
     }
@@ -1102,8 +1120,12 @@ struct Model {
         return pending_adapt_expert(layer, expert);
     }
     bool pending_adapt_expert(int64_t layer, int64_t expert) const {
+        // An evicted expert whose copy to RAM is in flight must not be admitted again either: a second save
+        // would collide at landing and the first slot would be overwritten under the pending copy.
         for (const AdaptJob& job : adapt_jobs_)
-            if (job.layer == layer && job.expert == expert) return true;
+            if ((job.layer == layer && job.expert == expert) ||
+                (job.old_layer == layer && job.old_expert == expert))
+                return true;
         return false;
     }
     size_t reserve_bytes(int sessions) const {
@@ -1775,6 +1797,8 @@ void Model::queue_proactive_swaps() {
         if (l == kMtpLayer && e >= 0) ++draft_slots;
         if (l < 0 || l >= cache_layers || e < 0 || e >= kExperts) continue;
         if (!expert_cache.slot_backed((int32_t) s)) continue;
+        if (expert_cache.slot_of(l, e) != (int32_t) s) continue;
+        if (pending_adapt_expert(l, e)) continue;
         const float u = expert_usage[(size_t) l * kExperts + (size_t) e];
         if (max_cand_usage < u + margin) continue;
         vict.add({u, slot_stamp[s], (int32_t) s, l, e});
@@ -1869,17 +1893,34 @@ bool Model::finish_adapt_swaps(std::string& err, bool wait) {
     bool ok = true;
     std::string detail;
     for (const AdaptJob& job : adapt_jobs_) {
-        if (job.save_old && job.old_layer >= 0 && job.old_expert >= 0 &&
-            !expert_source.spare_land(job.old_layer, job.old_expert, job.old_off)) {
-            detail = "cannot keep an evicted expert in RAM";
-            ok = false;
-        }
-        if (job.release_new && !expert_source.spare_release(job.layer, job.expert)) {
-            detail = "cannot release an incoming expert's RAM place";
-            ok = false;
+        if (job.save_old && job.old_layer >= 0 && job.old_expert >= 0) {
+            if (expert_source.has_resident(job.old_layer, job.old_expert)) {
+                // A second save for one expert means the slot table is inconsistent again. Neither place can
+                // be trusted, so drop both and let later reads use the file, then fail loudly.
+                const bool discarded = expert_source.spare_release(job.old_layer, job.old_expert);
+                expert_source.spare_return(job.old_layer, job.old_off);
+                detail = discarded ? "a duplicate save for an evicted expert"
+                                   : "a duplicate save and the RAM place could not be discarded";
+                ok = false;
+            } else if (!expert_source.spare_land(job.old_layer, job.old_expert, job.old_off)) {
+                expert_source.spare_return(job.old_layer, job.old_off);
+                detail = "cannot keep an evicted expert in RAM";
+                ok = false;
+            }
         }
         if (!expert_cache.place_global(job.layer, job.slot, job.expert)) {
+            if (job.slot >= 0 && (size_t) job.slot < slot_expert.size() &&
+                slot_expert[(size_t) job.slot] == kPendingExpertSlot) {
+                slot_expert[(size_t) job.slot] = -1;
+                slot_layer[(size_t) job.slot] = -1;
+            }
             detail = "cannot place an incoming expert";
+            ok = false;
+            continue;
+        }
+        if (expert_source.has_resident(job.layer, job.expert) &&
+            !expert_source.spare_release(job.layer, job.expert)) {
+            detail = "cannot release an incoming expert's RAM place";
             ok = false;
         }
         if (job.slot >= 0 && (size_t) job.slot < slot_expert.size()) {
@@ -7784,6 +7825,8 @@ private:
             if (ev.layer == layer) resident[(size_t) ev.expert] = 0;
         for (const auto& job : m_->adapt_jobs_)
             if (job.layer == layer) resident[(size_t) job.expert] = 0;
+        for (const auto& job : m_->adapt_jobs_)
+            if (job.old_layer == layer && job.old_expert >= 0) resident[(size_t) job.old_expert] = 0;
 
         // Cache hit counters for this block (cache contents before this block's expert loads).
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
