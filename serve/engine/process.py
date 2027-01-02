@@ -74,6 +74,7 @@ PP_SLACK = 3.0
 ENGINE_READY_S = 900.0
 QUIT_S = 20.0            # an engine's time to end after QUIT
 QUIT_DISK_S = 300.0      # ... with a disk tier: it writes the conversations it holds first
+SLOT_OWNER_GRACE_S = 5.0
 
 
 def conversation_facts(line: str) -> dict:
@@ -903,7 +904,8 @@ class ProcessEngine:
                 lp = logprob_line(line.split()[1:])
                 continue
             if line.startswith("T "):
-                on_token(logprob_token(int(line[2:]), lp))
+                t = int(line[2:])
+                on_token(logprob_token(t, lp) if lp is not None else t)
                 lp = None
                 if not stopped and (cancel.is_set() or (stop_when is not None and stop_when())):
                     self._send("STOP")
@@ -989,25 +991,28 @@ class ProcessEngine:
                 if line.startswith("BT "):
                     tail[0] += len(line.split()) - 2
                 if line.startswith("BDONE "):
-                    f = line.split()
-                    self._note_bdone(slot, f)
-                    return "done", f
+                    return "done", line.split()
             return "wait", None
 
-        def free():
-            self._hold(slot, tail[0] - 1 if stream and tail[0] else 0)
+        def free(fields):
             with self.slot_cv:
+                if busy is not self.slot_busy:  # a late reply belongs to the previous engine
+                    return
+                if fields is not None:
+                    self._note_bdone(slot, fields)
+                self._hold(slot, tail[0] - 1 if stream and tail[0] else 0)
+                self.slot_used[slot] = time.monotonic()
                 busy[slot] = False
                 self.slot_cv.notify_all()
 
         state, fields = drain(time.monotonic() + wait_s) if wait_s > 0 else ("wait", None)
         if state != "wait":
-            free()
+            free(fields)
             return fields
 
         def wait():
-            drain(time.monotonic() + 600.0)
-            free()
+            _, done = drain(time.monotonic() + 600.0)
+            free(done)
         threading.Thread(target=wait, daemon=True).start()
         return None
 
@@ -1321,7 +1326,8 @@ class ProcessEngine:
                                         self.ctl.release()
                                         holding = False
                                         self.slot_cv.notify_all()
-                                    self.slot_cv.wait(timeout=10.0)
+                                    # An idle session slot can become eligible without a release notification.
+                                    self.slot_cv.wait(timeout=0.5 if session is None else 10.0)
                                     if cancel.is_set():
                                         return
                             finally:
@@ -1431,12 +1437,14 @@ class ProcessEngine:
                         slot_lp.append(logprob_line(line.split()[2:]))
                         continue
                     if line.startswith("BT "):
+                        fields = line.split()
                         if read is not None and not read.complete:
                             raise EngineError("missing final batch prompt progress")
-                        self._count_window(len(line.split()) - 2)
-                        lps, slot_lp[:] = list(slot_lp), []
-                        for k, t in enumerate(int(x) for x in line.split()[2:]):   # a window's tokens for this slot, in order
-                            t = logprob_token(t, lps[k] if k < len(lps) else None)
+                        self._count_window(len(fields) - 2)
+                        for i in range(2, len(fields)):
+                            t = int(fields[i])
+                            if i - 2 < len(slot_lp):
+                                t = logprob_token(t, slot_lp[i - 2])
                             out.append(t)
                             if cancel.is_set():
                                 if not stop_sent:
@@ -1444,6 +1452,7 @@ class ProcessEngine:
                                     stop_sent = True
                                 continue
                             yield t
+                        slot_lp.clear()
                         if not going_solo and not stop_sent and not cancel.is_set() and \
                                 self._may_go_solo(int(max_new) - len(out), solo_again, embeddings):
                             self._send(f"BSTOP {slot}")         # alone now: continue solo
@@ -1469,7 +1478,7 @@ class ProcessEngine:
                         self._carry_run(carry, first, last0, not again)
                         if again:
                             # continue on the solo path
-                            self.slot_used[slot] = time.time()
+                            self.slot_used[slot] = time.monotonic()
                             with self.slot_cv:
                                 self.slot_busy[slot] = False
                                 self.slot_cv.notify_all()
@@ -1506,7 +1515,6 @@ class ProcessEngine:
                     self.slot_busy[reserved] = False
                     self.slot_cv.notify_all()
             if slot is not None:
-                self.slot_used[slot] = time.time()
                 if phase == "slot":
                     self._hold(slot, 0)
                     stream = run_size + len(out) - gen0 if gen0 is not None and len(out) > gen0 else None
@@ -1521,6 +1529,7 @@ class ProcessEngine:
                         carry[:] = [0, 0]
                 else:
                     with self.slot_cv:
+                        self.slot_used[slot] = time.monotonic()
                         self.slot_busy[slot] = False
                         self.slot_cv.notify_all()
             if last_slot is not None and self.last is not last0:
@@ -1537,7 +1546,7 @@ class ProcessEngine:
         if slot is None:
             return
         self._hold(slot, run_size + len(gen) - 1 if gen else 0)
-        self.slot_used[slot] = time.time()
+        self.slot_used[slot] = time.monotonic()
 
     def _hold_prompt(self, ids, embeddings):
         """Hand the engine the prompt once: its text to tokenize, or its ids (a picture's request, a continued one).
@@ -1601,10 +1610,9 @@ class ProcessEngine:
     def pick_slot(self, meet: list[int], session: str | None = None) -> int | None:
         """A free slot (caller holds slot_cv). The engine leaves a final token to read. A match counts held pieces,
         so it can exceed the canonical prompt size. Choose this session's own slot first (a conversation stays
-        where its K/V sits), then the longest held prefix, else an empty one, then the least recently used; None
-        when none is free.  A slot owned by another session is taken only when no unowned one is free: the owner
-        lost its conversation either way, and the least recently used goes first.  Read-only: `claim_slot` records
-        the choice."""
+        where its K/V sits). Prefer unowned slots. Without a session, wait for the owner's grace period.
+        Among eligible slots choose the longest held prefix, then an empty slot, then the least recently used.
+        Return None if none qualify. Only `claim_slot` changes ownership."""
         free = [b for b in self.slot_order if not self.slot_busy[b]]
         if not free:
             return None
@@ -1612,7 +1620,14 @@ class ProcessEngine:
         if own is not None and own in free:
             return own
 
-        pool = [b for b in free if b not in self.slot_owner] or free   # slot_owner is keyed by slot
+        pool = [b for b in free if b not in self.slot_owner]
+        if not pool:
+            if session is None:
+                cutoff = time.monotonic() - SLOT_OWNER_GRACE_S
+                free = [b for b in free if self.slot_used[b] <= cutoff]
+                if not free:
+                    return None
+            pool = free
         best = max(pool, key=meet.__getitem__)
         return best if meet[best] > 0 else min(pool, key=lambda b: (self.slot_held[b] > 0, self.slot_used[b]))
 
@@ -1620,14 +1635,13 @@ class ProcessEngine:
         """Bind `slot` to `session` (caller holds slot_cv), dropping whoever held it and the session's own previous
         slot: two owners of one slot, or one session in two slots, would both be lies the next turn acts on."""
         self.slot_thread[slot] = threading.get_ident()
+        previous = self.slot_owner.pop(slot, None)
+        if previous is not None:
+            del self.session_slot[previous]
         if session is None:
             return
-        for s, o in list(self.session_slot.items()):    # anyone else owning this slot loses it
-            if o == slot:
-                del self.session_slot[s]
-                self.slot_owner.pop(slot, None)
-        old = self.session_slot.get(session)           # the session's previous slot, replaced
-        if old is not None and old != slot and self.slot_owner.get(old) == session:
+        old = self.session_slot.get(session)
+        if old is not None:
             del self.slot_owner[old]
         self.slot_owner[slot] = session
         self.session_slot[session] = slot
@@ -1737,7 +1751,8 @@ class ProcessEngine:
                     allow = silence
                     if cancel.is_set():
                         return
-                    yield logprob_token(int(line[2:]), lp)
+                    t = int(line[2:])
+                    yield logprob_token(t, lp) if lp is not None else t
                     lp = None
                 elif line.startswith("PT "):
                     physical, _, _ = self._settled(line, ids)
