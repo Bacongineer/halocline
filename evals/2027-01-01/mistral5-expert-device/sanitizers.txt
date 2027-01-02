@@ -1,0 +1,75 @@
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/expert_cache_per_layer_test
+========= COMPUTE-SANITIZER
+expert cache per-layer admission: uniform, sized and layered sized caches passed
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/expert_cache_segmented_test
+========= COMPUTE-SANITIZER
+expert cache segments: shrink gives VRAM back and keeps the slots, grow maps them again
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/file_expert_homes_test
+========= COMPUTE-SANITIZER
+file_expert_homes_test: PASS
+========= ERROR SUMMARY: 0 errors
+halo: FileExpertSource: allocating 0.32 GiB pageable resident cache complement
+halo load: plan ram 339456000
+halo load: ram 0 339456000
+halo load: ram 169728000 339456000
+halo load: ram 339456000 339456000
+halo: FileExpertSource: copied cache complement through layer 2/2 (0.32 GiB, 0 s)
+halo load: ram 339456000 339456000
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (9.15 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.32 GiB, pinned 0.00 GiB in 0 s
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/file_expert_repin_test
+========= COMPUTE-SANITIZER
+file_expert_repin_test: PASS
+========= ERROR SUMMARY: 0 errors
+halo: FileExpertSource: allocating 0.44 GiB page-locked cache complement
+halo load: plan ram 470016000
+halo load: ram 0 470016000
+halo load: ram 235008000 470016000
+halo load: ram 470016000 470016000
+halo: FileExpertSource: copied cache complement through layer 2/2 (0.44 GiB, 0 s)
+halo load: ram 470016000 470016000
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (10.85 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: mapped pinned cache complement ready: resident 0.44 GiB, pinned 0.44 GiB in 0 s; page-locked and mapped
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/expert_cache_per_layer_test
+========= COMPUTE-SANITIZER
+expert cache per-layer admission: uniform, sized and layered sized caches passed
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/expert_cache_segmented_test
+========= COMPUTE-SANITIZER
+expert cache segments: shrink gives VRAM back and keeps the slots, grow maps them again
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/file_expert_homes_test
+========= COMPUTE-SANITIZER
+file_expert_homes_test: PASS
+========= ERROR SUMMARY: 0 errors
+halo: FileExpertSource: allocating 0.32 GiB pageable resident cache complement
+halo load: plan ram 339456000
+halo load: ram 0 339456000
+halo load: ram 169728000 339456000
+halo load: ram 339456000 339456000
+halo: FileExpertSource: copied cache complement through layer 2/2 (0.32 GiB, 0 s)
+halo load: ram 339456000 339456000
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (6.90 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.32 GiB, pinned 0.00 GiB in 0 s
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/file_expert_repin_test
+========= COMPUTE-SANITIZER
+file_expert_repin_test: PASS
+========= ERROR SUMMARY: 0 errors
+halo: FileExpertSource: allocating 0.44 GiB page-locked cache complement
+halo load: plan ram 470016000
+halo load: ram 0 470016000
+halo load: ram 235008000 470016000
+halo load: ram 470016000 470016000
+halo: FileExpertSource: copied cache complement through layer 2/2 (0.44 GiB, 0 s)
+halo load: ram 470016000 470016000
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.1 s (9.28 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: mapped pinned cache complement ready: resident 0.44 GiB, pinned 0.44 GiB in 0 s; page-locked and mapped
