@@ -920,7 +920,8 @@ struct Model {
     std::vector<PlacementSlot> initial_placement;
     std::vector<int32_t> initial_slot_order;
     bool initial_placement_ready = false;
-    std::vector<core::ExpertHomePlace> vram_evicted;   ///< tail slots a VRAM shrink gave back, refilled on grow
+    // Unbacked slots retain their layer. An empty slot has no expert to copy on regrowth.
+    std::vector<core::ExpertHomePlace> vram_evicted;
     std::vector<core::ExpertHomePlace> vrefill_pending;  ///< copies in flight into mapped slots marked kPendingExpertSlot
     std::vector<AdaptJob> adapt_jobs_;
     cudaStream_t adapt_stream_ = nullptr;
@@ -1010,7 +1011,7 @@ struct Model {
     bool lease_expert_vram(int64_t bytes, std::string& err);
     bool shrink_expert_cache(int64_t keep_bytes, std::string& err);
     size_t release_resident_homes();
-    bool grow_expert_cache_to_free(std::string& err, bool async_refill = false, bool lazy_refill = false);
+    bool grow_expert_cache_to_free(std::string& err, bool lazy_refill = false);
     bool admit_exchanged_slot(int64_t new_layer, int32_t slot, int64_t new_expert, int64_t old_layer,
                               int64_t old_expert, bool& copied, cudaStream_t stream, cudaStream_t copy_stream,
                               cudaEvent_t slots_done, bool old_must_sync, bool& queued) {
@@ -1601,7 +1602,6 @@ bool Model::enable_colmajor_down(std::string& err) {
 }
 
 // Give back tail segments of the segmented expert cache until `bytes` more VRAM is free above the reserve.
-// Evicted experts stay in vram_evicted and are refilled when the cache grows again.
 bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
     const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
     std::vector<core::ExpertHomePlace> places;
@@ -1634,6 +1634,11 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
         vram_evicted.push_back(p);
         slot_expert[(size_t) p.slot] = -1;
         slot_layer[(size_t) p.slot] = -1;
+    }
+    for (size_t s = 0; s < slot_layer.size(); ++s) {
+        if (slot_expert[s] != -1 || slot_layer[s] < 0 || expert_cache.slot_backed((int32_t) s)) continue;
+        vram_evicted.push_back({slot_layer[s], -1, (int32_t) s});
+        slot_layer[s] = -1;
     }
     if (!shrunk) {
         (void) expert_source.homes_reclaim();
@@ -1703,7 +1708,7 @@ bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
     return false;
 }
 
-bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill, bool lazy_refill) {
+bool Model::grow_expert_cache_to_free(std::string& err, bool lazy_refill) {
     if (!expert_cache.valid() || !expert_cache.segmented()) return true;
     if (!finish_pending_refills(err)) return false;
     size_t free_b = 0, total_b = 0;
@@ -1714,41 +1719,26 @@ bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill, bool 
     }
     const int64_t want_free =
         free_floor_bytes_ > 0 ? free_floor_bytes_ : (int64_t) reserve_bytes(std::max(sessions, 1));
-    const auto drop_evicted = [this]() {
-        for (const auto& ev : vram_evicted) {
-            if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size()) continue;
-            slot_expert[(size_t) ev.slot] = -1;
-            if (expert_cache.slot_backed(ev.slot)) slot_layer[(size_t) ev.slot] = (int32_t) ev.layer;
-        }
-        vram_evicted.clear();
-    };
     const int64_t mapped = expert_cache.mapped_bytes();
-    const int64_t full = expert_cache.full_bytes();
-    if (mapped >= full) {
-        if (lazy_refill) {
-            drop_evicted();
-            return true;
-        }
-        if (async_refill && !vram_evicted.empty()) return refill_evicted_slots_async(err);
-        return true;
-    }
     const int64_t room = (int64_t) free_b - want_free;
-    if (room <= 0) {
-        if (lazy_refill) drop_evicted();
-        return true;
-    }
-    std::string gerr;
-    if (!expert_cache.grow(mapped + room, gerr)) {
-        if (expert_cache.mapped_bytes() == mapped) {
-            if (lazy_refill) drop_evicted();
-            return true;
-        }
+    if (mapped < expert_cache.full_bytes() && room > 0) {
+        std::string gerr;
+        if (!expert_cache.grow(mapped + room, gerr) && expert_cache.mapped_bytes() == mapped && !lazy_refill) return true;
     }
     if (lazy_refill) {
-        drop_evicted();
+        // A later admission can move the expert. Only the slot's layer survives a lazy refill.
+        size_t keep = 0;
+        for (const auto& ev : vram_evicted) {
+            if (!expert_cache.slot_backed(ev.slot)) {
+                vram_evicted[keep++] = {ev.layer, -1, ev.slot};
+            } else if (slot_expert[(size_t) ev.slot] == -1) {
+                slot_layer[(size_t) ev.slot] = ev.layer;
+            }
+        }
+        vram_evicted.resize(keep);
         return true;
     }
-    return async_refill ? refill_evicted_slots_async(err) : refill_evicted_slots(err);
+    return refill_evicted_slots(err);
 }
 
 void Model::queue_proactive_swaps() {
@@ -1976,8 +1966,11 @@ bool Model::refill_evicted_slots_async(std::string& err) {
             keep.push_back(ev);
             continue;
         }
-        if (expert_cache.slot_of(ev.layer, ev.expert) >= 0) continue;
         if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size() || slot_expert[(size_t) ev.slot] != -1) continue;
+        if (ev.expert < 0 || expert_cache.slot_of(ev.layer, ev.expert) >= 0) {
+            slot_layer[(size_t) ev.slot] = ev.layer;
+            continue;
+        }
         const uint8_t* blob = expert_source.blob(ev.layer, ev.expert);
         if (blob == nullptr) {
             err = "mistral5: refilling the expert cache failed: an expert has no RAM copy";
@@ -3176,7 +3169,7 @@ public:
         prefill_rows_mapped_ = 0;
         prefill_stage_cells_mapped_ = 0;
         use_rows(decode_rows_);
-        return m_->grow_expert_cache_to_free(err, false, true);
+        return m_->grow_expert_cache_to_free(err, true);
     }
 
     static void store_target_kv_bf16_into(Session& s, int si, int64_t pos, int T, const float* k, const float* v,

@@ -37,7 +37,8 @@ Physical slots correspond to logical slots `0, 2, 1, 3` in that order.
 The cases cover success, refusal of the first or second unmap, and a failed handle release after unmapping.
 Only slots that lost their backing belong in the refill queue. An existing RAM copy must survive a failed shrink.
 
-Use the build above. For the comparison, copy only `adapter_vision_test.cpp` and `resize_host.py` into the same paths on the parent.
+Use the build above. For the historical comparison, use `adapter_vision_test.cpp` and `resize_host.py` from `d183e050`.
+Copy them to the same paths on the parent.
 Run these commands from each repository root:
 
 ```sh
@@ -52,4 +53,20 @@ The test compares the saved expert order before and after a shrink and regrowth 
 
 ```sh
 HALO_MISTRAL5_PACK=/path/to/model.halo ctest --test-dir build -R '^mistral5_expert_resize_test$' --no-tests=error --output-on-failure
+```
+
+## Lazy regrowth (2027-01-01)
+
+[Regrowth results](regrowth.txt) distinguish two failures.
+On `107ff0c6`, shrink loses the slot mapping before it can record the refill.
+On `d183e050`, shrink records both slots. Lazy growth then clears both records even when no slot returns.
+The current fixture checks zero, partial and full growth. It shrinks the empty slots again, then fills both after regrowth.
+The device test above checks ordinary regrowth, not the lazy sequence.
+
+Run the current host fixture as above. For the older revisions, set `OLD` to a separate checkout of either revision.
+`--base` adapts the fixture declarations and calls to the older method signature. It leaves the assertions and engine unchanged.
+
+```sh
+F="$PWD/evals/2027-01-01/mistral5-expert-placement/resize_host.py"
+(cd "$OLD" && python3 "$F" /opt/cuda/targets/x86_64-linux/include --base)
 ```
