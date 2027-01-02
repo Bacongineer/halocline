@@ -15,6 +15,7 @@ def section(start, end):
 
 
 STUBS = r'''
+#include "halo/core/expert_source.hpp"
 #include "models/mistral5/expert_group.hpp"
 #include <chrono>
 #include <cstring>
@@ -42,7 +43,8 @@ struct Model {
         uint8_t data = 42;
         int slot_of(int layer, int expert) const { return layer == owner && expert == owner ? 0 : -1; }
         bool slot_backed(int slot) const { return slot == 0; }
-        uint64_t slot_capacity(int) const { return 1; }
+        uint64_t capacity = 1;
+        uint64_t slot_capacity(int) const { return capacity; }
         uint8_t* device_slot(int) { return &data; }
         void evict(int layer, int expert) { if (slot_of(layer, expert) == 0) owner = -1; }
         bool place_global(int layer, int slot, int expert) {
@@ -69,7 +71,12 @@ struct Model {
     std::vector<int32_t> slot_expert{0}, slot_layer{0};
     std::vector<uint64_t> slot_stamp{0};
     std::vector<float> expert_usage{0, 0, 0, 10};
-    uint64_t expert_blob_bytes(int) const { return 1; }
+    std::vector<uint64_t> bytes;
+    Model(uint64_t old_bytes = 1, uint64_t new_bytes = 1) : bytes{old_bytes, new_bytes} {
+        expert_cache.capacity = old_bytes;
+        adapt_victim_buf.configure(bytes);
+    }
+    uint64_t expert_blob_bytes(int layer) const { return bytes.at(layer); }
 '''
 
 CASES = r'''
@@ -96,6 +103,17 @@ int main() {
                   "a failed stream must not publish either expert");
         }
     }
+    {
+        Model mixed(1, 2);
+        mixed.expert_usage[1] = 5;
+        mixed.queue_proactive_swaps();
+        check(mixed.pending_expert(0, 1), "oversized candidate discarded the only compatible victim");
+    }
+    {
+        Model shrink(2, 1);
+        shrink.queue_proactive_swaps();
+        check(shrink.adapt_jobs_.empty(), "a smaller expert consumed a larger RAM spare class");
+    }
     Model sync;
     sync.queue_proactive_swaps();
     query_result = cudaErrorNotReady;
@@ -116,9 +134,10 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = src.with_suffix('')
     src.write_text(STUBS + section('    struct AdaptSwapPlan {', '    int adapt_every =')
                    + section('    void queue_proactive_swaps();', '    struct PlacementSlot {')
-                   + '    std::vector<AdaptJob> adapt_jobs_; std::vector<EvictedSlot> vrefill_pending;\n'
+                   + '    std::vector<AdaptJob> adapt_jobs_; std::vector<halo::core::ExpertHomePlace> vrefill_pending;\n'
                    + section('    bool finish_adapt_swaps(', '    int layer_owned_slots(')
                    + section('    bool pending_expert(', '    size_t reserve_bytes(') + '};\n'
                    + section('void Model::queue_proactive_swaps()', 'bool Model::finish_pending_refills(') + CASES)
-    subprocess.run([sys.argv[1], '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', ROOT / 'src', src, '-o', exe], check=True)
+    subprocess.run([sys.argv[1], '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', ROOT / 'src',
+                    '-I', ROOT / 'include', src, '-o', exe], check=True)
     sys.exit(subprocess.run([exe]).returncode)
