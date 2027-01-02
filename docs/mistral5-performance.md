@@ -949,6 +949,11 @@ removes expert slots, Mistral5 copies every GPU-only expert into the shared `Fil
 before shrinking and releases those homes as slots return; a shrink that cannot fit the homes is refused
 instead of falling back to the file mapping.
 
+[RAM home reuse (2027-01-01)](../evals/2027-01-01/expert-ram-reuse/): a warm prompt can retain duplicate RAM copies when GPU slots return.
+Before shrinking the cache, Mistral5 releases these copies only to cover a shortage of places of the same size.
+`FileExpertSource` reuses free places in home regions before requesting more RAM. The RAM reserve applies to new allocations.
+The `MiB held` log value includes unused space in allocated regions. It does not count live experts.
+
 When RAM is short, the resident mode keeps the hottest experts that fit and leaves the rest in
 the file.
 
