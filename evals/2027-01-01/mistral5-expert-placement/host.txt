@@ -1,0 +1,44 @@
+Build base: 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+Engine SHA-256: fd03c9358078fb5ca978b80645be99db40f3b6a7d0d7d2485440956dc6cfbc2f
+Build: Release, sm_89, GNU 16.2.1, CUDA 13.5.79, all models, BUILD_TESTING=ON
+CPU CTest: 146 passed, 0 failed, 0 skipped
+
+tools/verify.sh build (exit 1)
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+
+Selected CPU cases
+mistral5_expert_group_test: PASS
+mistral5_expert_slot_cache_test: PASS
+file_expert_source_test: PASS
+mistral5_adapt_swap_test: PASS
+convert_tests: PASS
+Ran 258 tests in 31.030s
+OK (skipped=4)
+
+Host regression: adaptive swaps on 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+FAIL: oversized candidate discarded the only compatible victim
+FAIL: a smaller expert consumed a larger RAM spare class
+
+Host regression: interleaved slots on 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+FAIL: admitted -1 instead of 3, published unmapped slot: 1
+
+Host fixture with the patched ExpertCache
+expert cache per-layer admission: uniform, sized and layered sized caches passed

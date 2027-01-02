@@ -129,6 +129,7 @@ QUEUE_BEAT_S = 10.0         # a request waiting for the single turn sends a keep
 KEEPALIVE_S = 10.0          # a stream quiet this long (a held-back tool argument) gets a keep-alive
 # live tok/s is a windowed rate: a mean since the first token spikes at the start of an answer
 RATE_WINDOW_S = 2.0
+WINDOW_SAMPLES_HZ = 10      # live draft length only, not the final request counts
 RATE_SAMPLES = 1024         # (time, generated) samples kept per request: the window at up to ~500 tok/s, one per token
 LOG_FIRST_LINES = 300        # lines /api/logs returns to a client with none
 LOG_MAX_LINES = 500          # ... and its maximum per answer
@@ -675,13 +676,9 @@ class Service:
     def _tok_s(self):
         """tok/s over the last RATE_WINDOW_S (summed over parallel requests); 0.0 when idle."""
         with self.status_lock:
-            many = [(dict(st), list(rt)) for st, rt in self.live_reqs.values()]
-        if many:
-            return sum(self._rate_of(st, rt) for st, rt in many)
-        with self.status_lock:
-            s = dict(self.status)
-            rate = list(self.rate)
-        return self._rate_of(s, rate)
+            if self.live_reqs:
+                return sum(self._rate_of(st, rt) for st, rt in self.live_reqs.values())
+            return self._rate_of(self.status, self.rate)
 
     @staticmethod
     def _rate_of(s, rate):
@@ -697,9 +694,10 @@ class Service:
     def _tok_s_mean(self):
         """Mean tok/s since the first token."""
         with self.status_lock:
-            many = [dict(st) for st, _ in self.live_reqs.values()] or [dict(self.status)]
-        return sum(s["generated"] / max(1e-6, time.time() - s["first_token"]) for s in many
-                   if s.get("busy") and s.get("first_token"))
+            now = time.time()
+            requests = self.live_reqs.values() or ((self.status, self.rate),)
+            return sum(s["generated"] / max(1e-6, now - s["first_token"]) for s, _ in requests
+                       if s.get("busy") and s.get("first_token"))
 
     def _prefill_tok_s_mean(self):
         """Engine-reported mean over newly read tokens, excluding the cached prefix."""
@@ -746,7 +744,9 @@ class Service:
         runs where (an idle row then shows what its slot holds for the next turn); otherwise the oldest running
         requests take the rows, each keeping its row until it ends. The rest of the live requests wait for
         admission."""
-        base = self.slot_stats()
+        return self._slots(self.slot_stats(), queue_only=False)
+
+    def _slots(self, base: dict, *, queue_only: bool) -> tuple[list[dict], list[dict]]:
         total, active = base["total"], base["active"]
         now = time.time()
         view = self._engine_slots(total)
@@ -754,10 +754,8 @@ class Service:
         with self.status_lock:
             if self.live_reqs:
                 live = [st for st, _ in self.live_reqs.values()]
-                rates = {id(st): list(rt) for st, rt in self.live_reqs.values()}
             else:
                 live = [self.status] if self.status.get("busy") else []
-                rates = {id(self.status): list(self.rate)}
             live.sort(key=lambda st: st.get("started") or 0)
             if owners:                                  # a request in no slot waits for one
                 running = [st for st in live if st.get("thread") in owners]
@@ -771,10 +769,15 @@ class Service:
                 if st.get("slot") is None or st["slot"] >= total:
                     st["slot"] = next((i for i in range(total) if i not in taken), None)
                     taken.add(st["slot"])
-            by_slot = {st["slot"]: (dict(st), rates.get(id(st), [])) for st in running}
             queue = [{"api": st.get("api"), "model": st.get("model"), "prompt_tokens": st.get("prompt_tokens"),
                       "waited_s": round(now - (st.get("started") or now), 1)}
                      for st in waiting + sorted(self.waiting.values(), key=lambda w: w["started"])]
+            if queue_only:
+                return [], queue
+            by_slot = {}
+            for st in running:
+                rate = self.live_reqs[id(st)][1] if self.live_reqs else self.rate
+                by_slot[st["slot"]] = dict(st), round(self._rate_of(st, rate), 1)
             last = {k: dict(v) for k, v in self.slot_last.items()}
         reading = [i for i, (st, _) in by_slot.items() if st.get("first_token") is None]
         progress = getattr(self.engine, "progress", None)
@@ -785,6 +788,7 @@ class Service:
             if bd and bd[2] >= held.get("at", 0):      # a batch slot's own counts, when newer than a solo request's
                 held.update(accepted=bd[0], offered=bd[1])
             row = {"id": i, "n_ctx": self.engine.max_context, "is_processing": i in by_slot, "state": "idle",
+                   "parser_state": None, "tool": None, "tool_argument_chars": 0,
                    "api": None, "model": None, "tok_s": 0.0, "generated": 0, "max_tokens": None, "prompt_tokens": 0,
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
@@ -793,12 +797,14 @@ class Service:
                 row["ctx_used"] = view[i]["held"]
             if i in by_slot:
                 st, rate = by_slot[i]
+                row.update(parser_state=st.get("parser_state"), tool=st.get("tool"),
+                           tool_argument_chars=st.get("tool_argument_chars", 0))
                 prompt, gen = int(st.get("prompt_tokens") or 0), int(st.get("generated") or 0)
                 decoding = st.get("first_token") is not None
                 done = prompt if decoding else (min(progress[0], prompt) if progress and reading == [i] else None)
                 windows = st.get("windows") or 0
                 row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"),
-                           tok_s=round(self._rate_of(st, rate), 1), generated=gen, max_tokens=st.get("max_tokens"),
+                           tok_s=rate, generated=gen, max_tokens=st.get("max_tokens"),
                            prompt_tokens=prompt, prefill_done=done, ctx_used=prompt + gen, reused=st.get("reused"),
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
                            else None,
@@ -812,7 +818,7 @@ class Service:
         with self.status_lock:
             s = dict(self.status)
             if self.live_reqs:                          # parallel: the newest request
-                s = {**s, **dict(list(self.live_reqs.values())[-1][0]), "queued": s.get("queued", 0)}
+                s.update(next(reversed(self.live_reqs.values()))[0])
             # parallel: generating while any slot decodes, though the newest request may still wait or read
             decoding = any(st.get("first_token") is not None for st, _ in self.live_reqs.values())
             hist = list(self.history)
@@ -831,7 +837,8 @@ class Service:
         else:
             state = "idle"
         slots = self.slot_stats()
-        live = {"state": state, "load": self.load_progress(), "queued": slots["queue_depth"], "slots": slots, "queue": self.slot_table()[1],
+        live = {"state": state, "load": self.load_progress(), "queued": slots["queue_depth"], "slots": slots,
+                "queue": self._slots(slots, queue_only=True)[1],
                 "prompt_tokens": s.get("prompt_tokens") if busy else None,
                 "generated": s.get("generated") if busy else None,
                 "max_tokens": s.get("max_tokens") if busy else None,
@@ -1262,26 +1269,41 @@ class Service:
             max_new = max(1, room)          # fit_max_tokens: shorten rather than 400
         return ids, kwargs.get("enable_thinking", True) is not False, max_new
 
-    def _note(self, n, evs, st=None, rate=None):
+    def _note(self, parser, n, evs, s, rate=None):
         with self.status_lock:
-            s = self.status if st is None else st
+            # A parser can buffer a whole call without emitting argument events.
+            if parser.state == "call":
+                name = parser.tool_name
+                if s.get("parser_state") != "call" or s["tool"] != name:
+                    s["phase"] = f"writing a tool call: {name}" if name else "writing a tool call"
+                s["tool"] = name
+                s["tool_argument_chars"] = parser.argument_chars
+            elif s.get("parser_state") == "call":
+                s["tool"] = None
+                s["tool_argument_chars"] = 0
+            s["parser_state"] = parser.state
             s["generated"] = n
-            windows = getattr(self.engine, "window_stats", None)
-            if windows is not None:
-                s["windows"], s["window_tokens"] = windows()
+            now = time.time()
+            rate = self.rate if rate is None else rate
+            if not rate or int(now * WINDOW_SAMPLES_HZ) != int(rate[-1][0] * WINDOW_SAMPLES_HZ):
+                self._sample_windows(s)
             if s.get("first_token") is None:
-                s["first_token"] = time.time()
-            (self.rate if rate is None else rate).append((time.time(), n))   # live rate window
+                s["first_token"] = now
+            rate.append((now, n))
             for ev in evs:
-                if ev.kind == "reasoning":
+                if ev.kind == "reasoning" and parser.state != "call":
                     s["phase"] = "thinking"
-                elif ev.kind == "content":
+                elif ev.kind == "content" and parser.state != "call":
                     s["phase"] = "answering"
-                elif ev.kind == "tool_start":
-                    s["phase"], s["tool"] = f"writing a tool call: {ev.call.name}", ev.call.name
-                elif ev.kind == "tool_call":
+                elif ev.kind == "tool_call" and parser.state != "call":
                     s["phase"] = "tool call complete"
-                s["tail"] = ((s.get("tail") or "") + (ev.text or ""))[-600:]
+                if ev.text:
+                    s["tail"].extend(ev.text)
+
+    def _sample_windows(self, s):
+        windows = getattr(self.engine, "window_stats", None)
+        if windows is not None:
+            s["windows"], s["window_tokens"] = windows()
 
     def _slot_of(self, st) -> int | None:
         """The slot a running request holds, as the slot table shows it (the lowest free one, kept to its end).
@@ -1318,9 +1340,10 @@ class Service:
         """Print progress while a request runs: its prompt read, then the shared live line."""
         now = time.time()
         with self.status_lock:
-            s = dict(self.status if st is None else st)
-        if now - last_print < (READ_PRINT_EVERY if s.get("first_token") is None else every):
-            return last_print
+            current = self.status if st is None else st
+            if now - last_print < (READ_PRINT_EVERY if current.get("first_token") is None else every):
+                return last_print
+            s = dict(current)
         if s.get("first_token") is None:
             pr = getattr(self.engine, "progress", None)   # (position, prompt tokens); a reused prefix counts as read
             done = f"{pr[0]}/{pr[1]}" if pr and pr[1] else f"{s.get('prompt_tokens', 0)}"   # as read
@@ -1491,7 +1514,8 @@ class Service:
                         self.ensure_loaded()
                     with self.status_lock:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
-                                  generated=0, started=time.time(), first_token=None, tool=None, tail="",
+                                  generated=0, started=time.time(), first_token=None, tool=None,
+                                  tail=collections.deque(maxlen=600),
                                   max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
                                   api="anthropic" if path == "/v1/messages" else "openai",
                                   model=getattr(self.request_ctx, "model", None) or self.model)
@@ -1599,7 +1623,7 @@ class Service:
                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
                                     for item in lp_channels.token(lp, state0, parser.state, evs):
                                         yield "logprobs", item
-                                self._note(n, evs, st, rate)
+                                self._note(parser, n, evs, st, rate)
                                 if st.get("reused") is None:    # the prefix reuse, once the engine reports it
                                     run_last = getattr(self.engine, "last", None)
                                     if isinstance(run_last, dict) and run_last is not engine_last0 \
@@ -1742,7 +1766,7 @@ class Service:
                             if lp_channels is not None:       # written by the server: no entry of its own
                                 for item in lp_channels.token(None, state0, parser.state, evs):
                                     yield "logprobs", item
-                            self._note(n, evs, st, rate)
+                            self._note(parser, n, evs, st, rate)
                             for ev in evs:
                                 yield "event", ev
                         if live is not None:
@@ -1799,6 +1823,8 @@ class Service:
                                                         "accepted": last.get("drafts_accepted"), "at": time.time()}
                             ft = st.get("first_token")
                             ttft = ft - st["started"] if ft and st.get("started") else None
+                            if n:
+                                self._sample_windows(st)
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
                             dl = window_tokens / windows if windows else None
                             # the wait before its turn and the load after it; None where the server cannot see it
@@ -1838,14 +1864,18 @@ class Service:
                         st["busy"] = False
                         st.pop("tail", None)                     # drop the tail once done
                         st.pop("tool", None)
+                        st.pop("parser_state", None)
+                        st.pop("tool_argument_chars", None)
                         if par:
                             self.live_reqs.pop(id(st), None)
                             if self.live_reqs:              # the newest request still running
-                                self.status.update(list(self.live_reqs.values())[-1][0])
+                                self.status.update(next(reversed(self.live_reqs.values()))[0])
                             else:
                                 self.status.update(busy=False)
                                 self.status.pop("tail", None)
                                 self.status.pop("tool", None)
+                                self.status.pop("parser_state", None)
+                                self.status.pop("tool_argument_chars", None)
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)

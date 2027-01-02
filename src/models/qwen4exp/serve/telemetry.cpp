@@ -24,67 +24,28 @@ void telem_progress_hook() {
 QfnRuntime::~QfnRuntime() { telem_close(); }
 
 void QfnRuntime::telem_init() {
-#if defined(__linux__)
-    if (telem_page_ != nullptr) return;
-    const char* env = std::getenv("HALO_TELEM_PORT");
-    if (env == nullptr || *env == '\0') return;
-    const int port = std::atoi(env);
-    if (port <= 0 || port > 65535) return;
-    const std::string path = halo::core::telem_path(port);
-    bool created = false;
-    int fd = -1;
-    halo::core::HaloTelemShm* page = halo::core::telem_map(path.c_str(), fd, true, &created);
-    if (page == nullptr) return;
-    (void) created;
-    telem_page_ = page;
-    telem_fd_ = fd;
+    if (telem_writer_.active()) return;
+    if (!telem_writer_.open("HALO_TELEM_PORT")) return;
     telem_hook_ = true;
     g_telem_runtime = this;
     halo::core::progress_hook_fn().store(&telem_progress_hook, std::memory_order_release);
-    telem_stop_.store(false, std::memory_order_relaxed);
-    telem_thread_ = std::thread([this] {
-        for (;;) {
-            if (telem_stop_.load(std::memory_order_relaxed)) return;
-            telem_poll();
-            const bool fresh = telem_page_ != nullptr &&
-                               halo::core::telem_viewer_fresh(*telem_page_, halo::core::telem_now_ns());
-            std::this_thread::sleep_for(std::chrono::milliseconds(fresh ? 100 : 1000));
-        }
-    });
-#endif
+    telem_writer_.start([this] { telem_poll(); });
 }
 
 void QfnRuntime::telem_close() {
-#if defined(__linux__)
-    if (telem_page_ == nullptr) return;
-    telem_stop_.store(true, std::memory_order_relaxed);
-    if (telem_thread_.joinable()) telem_thread_.join();
+    if (!telem_writer_.active()) return;
+    telem_writer_.close();
     if (telem_hook_) {
         halo::core::progress_hook_fn().store(nullptr, std::memory_order_release);
-        if (g_telem_runtime == this) g_telem_runtime = nullptr;
-        telem_hook_ = false;
+        g_telem_runtime = nullptr;
     }
-    halo::core::telem_unmap(telem_page_, telem_fd_);
-    telem_page_ = nullptr;
-    telem_fd_ = -1;
-#endif
 }
 
 void QfnRuntime::telem_poll() {
-    halo::core::HaloTelemShm* page = telem_page_;
+    halo::core::HaloTelemShm* page = telem_writer_.page();
     if (page == nullptr) return;
-    const uint64_t v = halo::core::telem_viewer_load(page->header);
-    if (v == 0) return;
-    if (v == telem_stale_v_.load(std::memory_order_relaxed)) return;
-    const uint64_t now = halo::core::telem_now_ns();
-    if (now < v || now - v > halo::core::kHaloTelemViewerMaxAgeNs) {
-        telem_stale_v_.store(v, std::memory_order_relaxed);
-        return;
-    }
-    telem_stale_v_.store(0, std::memory_order_relaxed);
-    const uint64_t last = telem_last_pack_ns_.load(std::memory_order_relaxed);
-    if (last != 0 && now - last < 100000000ull) return;   // at most 10 Hz, while watched
-    if (telem_busy_.test_and_set(std::memory_order_acquire)) return;
+    uint64_t now = 0;
+    if (!telem_writer_.begin_pack(now)) return;
 
     halo::core::HaloTelemScalars s{};
     const halo::core::Progress& pr = halo::core::progress();
@@ -182,8 +143,7 @@ void QfnRuntime::telem_poll() {
     a.ram_resident = telem_ram_.data();
     a.n_cells = n;
     halo::core::telem_write(*page, s, a);
-    telem_last_pack_ns_.store(now, std::memory_order_relaxed);
-    telem_busy_.clear(std::memory_order_release);
+    telem_writer_.end_pack(now);
 }
 
 }  // namespace halo::models::qwen4exp::serve

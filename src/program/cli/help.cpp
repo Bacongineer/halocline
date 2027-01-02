@@ -227,6 +227,7 @@ void usage() {
                  "                       Mistral 5 Nano; 0 = off). On a server without a layer split, a\n"
                  "                       round after one that found twice as many misses swaps four times as many,\n"
                  "                       and the RAM copy keeps 4 N free places\n"
+                 "                       Mistral 5 swaps only equal-sized experts. A round can move fewer than N.\n"
                  "  --pool-workers N     CPU expert pool worker count.  Auto when not set: every physical core\n"
                  "                       except the one the host loop spins on (on a hybrid CPU, with --pool-affinity\n"
                  "                       auto: P-cores minus 1 plus half the E-cores; p-cores: P-cores minus 1),\n"

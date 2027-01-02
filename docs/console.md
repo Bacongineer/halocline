@@ -192,6 +192,10 @@ the progress hook (plus one load per second in the idle sampler); the pack uses 
 arithmetic changed. Still dashes because the engine does not export them yet: per-position verify survival, NVMe
 checkpoint state, per-expert slot, DDR5 spill traffic, bytes per window, exact static-core and KV byte split.
 
+Use a regular file for the telemetry page. The engine and console reject symbolic links.
+Only the creator can extend a short page or initialize an incompatible header. A valid page keeps its viewer timestamp
+and sequence number when reopened. See the [mapping checks](../evals/2027-01-02/telemetry-mapping/).
+
 Tests: `python3 -m unittest console.tests.test_console` (57 tests OK; palette, XOR delta round trip, seqlock page
 reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_shm_test` passes. Build on omarchy
 2026-12-31: `cmake -DHALO_MODELS="qwen4exp;qwen35"` (qwen4exp alone still fails on main's dense_kv_planner_test),
@@ -249,3 +253,20 @@ ribbon note, layer spine and Kernel X-Ray). Verification: console tests 60 OK; h
 console and collector with a 10 Hz writer showed the water column drawn for 14 s without a drop to the empty state
 (two tabs, two SSE readers: 31 frames, 0 undecodable); the non-exporting NemoChonk model shows "This engine writes no
 telemetry page". Live on the RTX 4090 with the v0.6.0 QFN engine: loaded in 101 s; `/api/state` telem present in 20/20 samples (`vram_per_layer` 48/48 nonzero, `seq` +20/s); `/api/stream` 6/6 frames with 0 nulls; unload returned the GPU in about 10 s.
+2027-01-01 (Mistral 5 glass-box writer, feat/m5-water-column): the console water column now works for Mistral 5.
+`src/models/mistral5/model.cpp` opens `/dev/shm/halo-telem-<port>` through the shared `halo/core/telemetry_writer.hpp`
+lifecycle (thread, 10 Hz viewer gate, mapping) when `HALO_TELEM_PORT` is set, and packs the 32 KiB page with
+`src/models/mistral5/telemetry_view.hpp`: 28 target MoE layers plus the MTP layer at ordinal 28 (29 x 512 = 14848 cells,
+inside the 28672-cell page and 24576-bit prior map), tiers from VRAM slots and `expert_source.has_resident`, heat from
+`expert_usage`, and header fields `flags` bit 0 (Mistral 5 layout), `mtp_layer`, `slots_inflight` and
+`inflight_cell[252]` for slots marked `kPendingExpertSlot`. Fields with no Mistral 5 meaning stay zero (loaned bytes, KV
+cells, SSD spill, xq counters, QSA fields, draft window/policy/costs); the deck shows them as not available and overlays
+in-flight target cells. Thread safety: fixed-size state is copied into a mutex-guarded snapshot under `run_mu`: the decode thread at a decode
+boundary and the idle sampler under `run_mu` `try_lock`, so a viewer opening while idle sees current state. Both use
+`try_lock` on the snapshot mutex and skip when busy; the sampler reads live model state only while holding `run_mu`
+(longest hold: one capture, measured host cost ~36 us median / 64 us max with 29x512 arrays and 14848 slots). The
+sampler copies only the snapshot for packing and never reads the model's containers; `Session::init`, `probe_adapt`,
+`save_expert_profile` and `restore_cells` also take `run_mu`. Unwatched cost is one relaxed `viewer_ns` load. Platform code for the shared page lives in `halo::platform::map_shared_page` /
+`unmap_shared_page`, so the platform boundary check passes. qwen4exp keeps
+its behavior through the same `TelemWriter`. Host tests: `telemetry_shm_test` and new `telemetry_m5_test` ok, both also
+clean under ThreadSanitizer with a two-thread real `TelemWriter` test; console tests 61 OK. No GPU run in this change: the live Mistral 5 check belongs to m5-gpu.
