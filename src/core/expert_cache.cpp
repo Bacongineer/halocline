@@ -610,7 +610,8 @@ int32_t ExpertCache::admit(int64_t layer, int64_t expert) {
         if (layer_next_.empty()) return kNotResident;
         int64_t lo = 0, hi = 0;
         layer_slot_range(layer, lo, hi);
-        if (hi > slots()) hi = slots();   // a shrunk tail has no address to admit into
+        // Layered ranges already reflect the live physical prefix in logical slot order.
+        if (layer_lo_.empty()) hi = std::min(hi, slots());
         if ((int64_t) layer_next_[(size_t) layer] >= hi) return kNotResident;   // this layer's quota is full
         residency_[at] = layer_next_[(size_t) layer]++;
         ++resident_count_;
@@ -638,18 +639,11 @@ bool ExpertCache::place(int64_t layer, int32_t slot, int64_t expert) {
     if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) return false;
     int64_t lo = 0, hi = 0;
     layer_slot_range(layer, lo, hi);
-    if ((int64_t) slot < lo || (int64_t) slot >= hi || slot >= slots_) return false;
-    if (!layer_blob_bytes_.empty() && slot_capacity(slot) < layer_blob_bytes_[(size_t) layer]) return false;
-    const size_t at = (size_t) (layer * n_expert_ + expert);
-    if (residency_[at] == slot) return true;
-    if (residency_[at] == kNotResident) ++resident_count_;
-    residency_[at] = slot;
-    mark_residency_changed();
-    return true;
+    return slot >= lo && slot < hi && place_global(layer, slot, expert);
 }
 
 bool ExpertCache::place_global(int64_t layer, int32_t slot, int64_t expert) {
-    if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_ || slot < 0 || slot >= slots_) return false;
+    if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_ || !slot_backed(slot)) return false;
     if (!layer_blob_bytes_.empty() && slot_capacity(slot) < layer_blob_bytes_[(size_t) layer]) return false;
     const size_t at = (size_t) (layer * n_expert_ + expert);
     if (residency_[at] == slot) return true;

@@ -16,6 +16,8 @@
 // in the writer.
 #pragma once
 
+#include "halo/platform/shared_file.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -23,13 +25,6 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-
-#if defined(__linux__)
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace halo::core {
 
@@ -42,6 +37,8 @@ inline constexpr size_t kHaloTelemPriorBits = kHaloTelemPriorBytes * 8;   // 245
 inline constexpr size_t kHaloTelemMaxLayers = 64;
 inline constexpr size_t kHaloTelemDraftCosts = 17;
 inline constexpr uint64_t kHaloTelemViewerMaxAgeNs = 2000000000ull;       // 2 s
+inline constexpr uint16_t kHaloTelemFlagMistral5 = 1u;                    // writer flags: bit 0 = Mistral 5 layout
+inline constexpr size_t kHaloTelemInflightMax = 252;                      // header list entries that fit in pad2
 
 struct alignas(64) HaloTelemHeader {
     uint32_t magic;
@@ -91,7 +88,11 @@ struct alignas(64) HaloTelemHeader {
     uint32_t draft_cost_us[kHaloTelemDraftCosts];  // 0x110: cost_ms(t) * 1000 for each window size, 0 = unknown
     uint8_t pad1[44];               // 0x154..0x17f
     uint16_t vram_per_layer[kHaloTelemMaxLayers];  // 0x180: VRAM-resident experts per layer
-    uint8_t pad2[512];              // 0x200..0x3ff
+    uint16_t mtp_layer;             // 0x200: MTP layer ordinal, or 0xffff when the writer has none
+    uint16_t slots_inflight;        // 0x202: slots whose expert copy is in flight
+    uint16_t inflight_count;        // 0x204: valid entries in inflight_cell (at most kHaloTelemInflightMax)
+    uint16_t inflight_reserved;     // 0x206
+    uint16_t inflight_cell[kHaloTelemInflightMax];  // 0x208: layer * n_experts + expert
 };
 
 static_assert(sizeof(HaloTelemHeader) == kHaloTelemHeaderSize, "HaloTelemHeader must be 1024 bytes");
@@ -104,6 +105,9 @@ static_assert(offsetof(HaloTelemHeader, xq_swapped) == 0xd8);
 static_assert(offsetof(HaloTelemHeader, n_layers) == 0xf4);
 static_assert(offsetof(HaloTelemHeader, draft_cost_us) == 0x110);
 static_assert(offsetof(HaloTelemHeader, vram_per_layer) == 0x180);
+static_assert(offsetof(HaloTelemHeader, mtp_layer) == 0x200);
+static_assert(offsetof(HaloTelemHeader, inflight_cell) == 0x208);
+static_assert(offsetof(HaloTelemHeader, inflight_cell) + kHaloTelemInflightMax * sizeof(uint16_t) == 0x400);
 
 struct alignas(64) HaloTelemShm {
     HaloTelemHeader header;
@@ -160,6 +164,11 @@ struct HaloTelemScalars {
     uint16_t n_layers, n_experts, n_routed, qsa_interval, qsa_layers, slots_live, slots_full;
     uint16_t spec_S, spec_S_mtp, suffix_draft, draft_policy, mtp_max_t;
     uint32_t draft_cost_us[kHaloTelemDraftCosts];
+    uint16_t flags = 0;
+    uint16_t mtp_layer = 0xffffu;
+    uint16_t slots_inflight = 0;
+    uint16_t inflight_count = 0;
+    uint16_t inflight_cell[kHaloTelemInflightMax] = {};
 };
 
 struct HaloTelemArrays {
@@ -228,6 +237,7 @@ inline void telem_write(HaloTelemShm& page, const HaloTelemScalars& s, const Hal
     __atomic_store_n(&h.seq, s0 + 1u, __ATOMIC_RELEASE);   // odd: write in flight
     h.magic = kHaloTelemMagic;
     h.version = kHaloTelemVersion;
+    h.flags = s.flags;
     std::memcpy(h.stage, s.stage, sizeof h.stage);
     h.stage[sizeof h.stage - 1] = '\0';
     h.stage_detail = s.stage_detail;
@@ -268,27 +278,30 @@ inline void telem_write(HaloTelemShm& page, const HaloTelemScalars& s, const Hal
     h.draft_policy = s.draft_policy;
     h.mtp_max_t = s.mtp_max_t;
     std::memcpy(h.draft_cost_us, s.draft_cost_us, sizeof h.draft_cost_us);
+    h.mtp_layer = s.mtp_layer;
+    h.slots_inflight = s.slots_inflight;
+    h.inflight_count = s.inflight_count;
+    h.inflight_reserved = 0;
+    std::memcpy(h.inflight_cell, s.inflight_cell, sizeof h.inflight_cell);
     telem_fill_payload(page, s, a);
     __atomic_store_n(&h.seq, s0 + 2u, __ATOMIC_RELEASE);   // even: consistent
 }
 
-#if defined(__linux__)
-/// Opens/maps the page (creating and zeroing it when asked and absent or not ours).  Returns nullptr on failure.
-inline HaloTelemShm* telem_map(const char* path, int& fd_out, bool create, bool* created_out = nullptr) {
-    fd_out = -1;
-    const int fd = open(path, O_RDWR | (create ? O_CREAT : 0), 0644);
-    if (fd < 0) return nullptr;
-    struct stat st{};
-    if (fstat(fd, &st) != 0) { close(fd); return nullptr; }
-    const bool short_file = st.st_size < (off_t) sizeof(HaloTelemShm);
-    if (short_file) {
-        if (!create || ftruncate(fd, (off_t) sizeof(HaloTelemShm)) != 0) { close(fd); return nullptr; }
-    }
-    void* p = mmap(nullptr, sizeof(HaloTelemShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) { close(fd); return nullptr; }
-    HaloTelemShm* page = (HaloTelemShm*) p;
-    bool fresh = short_file || page->header.magic != kHaloTelemMagic || page->header.version != kHaloTelemVersion;
+inline void telem_unmap(HaloTelemShm* page) {
+    platform::unmap_shared_file(page, sizeof(HaloTelemShm));
+}
+
+/// Only the creator may initialize a short or incompatible page.
+inline HaloTelemShm* telem_map(const char* path, bool create, bool* created_out = nullptr) {
+    bool extended = false;
+    auto* page = static_cast<HaloTelemShm*>(platform::map_shared_file(path, sizeof(HaloTelemShm), create, extended));
+    if (!page) return nullptr;
+    const bool fresh = extended || page->header.magic != kHaloTelemMagic || page->header.version != kHaloTelemVersion;
     if (fresh) {
+        if (!create) {
+            telem_unmap(page);
+            return nullptr;
+        }
         std::memset(page, 0, sizeof(HaloTelemShm));
         page->header.magic = kHaloTelemMagic;
         page->header.version = kHaloTelemVersion;
@@ -296,13 +309,7 @@ inline HaloTelemShm* telem_map(const char* path, int& fd_out, bool create, bool*
         __atomic_store_n(&page->header.viewer_ns, 0u, __ATOMIC_RELEASE);
     }
     if (created_out) *created_out = fresh;
-    fd_out = fd;
     return page;
 }
-inline void telem_unmap(HaloTelemShm* page, int fd) {
-    if (page != nullptr) munmap(page, sizeof(HaloTelemShm));
-    if (fd >= 0) close(fd);
-}
-#endif
 
 }  // namespace halo::core

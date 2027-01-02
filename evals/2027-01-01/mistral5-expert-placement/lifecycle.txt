@@ -1,0 +1,208 @@
+Parent: 893f208272dad67766856324587afc8008672c92
+Base: 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+Release, sm_89, BUILD_TESTING=ON, WERROR=OFF. Host checks only.
+
+Parent with the new adapter test, before the fix:
+Test project $ROOT/build
+    Start 33: mistral5_adapter_vision_test
+1/1 Test #33: mistral5_adapter_vision_test .....***Failed    0.34 sec
+FAIL the next load uses the learned profile
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+cpu    =   0.34 sec*proc (1 test)
+
+Total Test time (real) =   0.35 sec
+
+The following tests FAILED:
+	 33 - mistral5_adapter_vision_test (Failed)             cpu
+Errors while running CTest
+
+Parent with the shrink fixture:
+case=0 removed=2 queued=0 FAIL: lost refill or stale reverse mapping
+case=1 removed=0 queued=0 PASS
+case=2 removed=1 queued=0 FAIL: lost refill or stale reverse mapping
+case=3 removed=1 queued=0 FAIL: lost refill or stale reverse mapping
+
+After the fixes:
+case=0 removed=2 queued=2 PASS
+case=1 removed=0 queued=0 PASS
+case=2 removed=1 queued=1 PASS
+case=3 removed=1 queued=1 PASS
+
+cmake --build build --parallel 2: exit 0
+mistral5_adapt_swap_test: PASS
+mistral5_adapter_vision_test: PASS
+mistral5_expert_group_test: PASS
+expert_profile_save_test: PASS
+
+tools/verify.sh build: exit 1
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+
+CPU tests from the verification run:
+abba_gate_tests: PASS
+adapter_registry_test: PASS
+auto_plan_test: PASS
+batch_draft_budget_test: PASS
+batch_plan_test: PASS
+bf16_bits_test: PASS
+cli_version_test: PASS
+community_row_fix_test: PASS
+community_row_test: PASS
+controller_test: PASS
+conv_cache_test: PASS
+conversation_cache_test: PASS
+conversation_memory_test: PASS
+conversation_store_test: PASS
+conversation_transfer_test: PASS
+conversation_validation_test: PASS
+convert_tests: PASS
+cpu_quota_test: PASS
+dec_moe_coverage_a3b: PASS
+dense_kv_planner_test: PASS
+dense_profile_test: PASS
+depth_kld_tests: PASS
+direct_file_async_test: PASS
+draft_draw_test: PASS
+draft_policy_test: PASS
+draft_vocab_tests: PASS
+draft_window_law_test: PASS
+engine_session_test: PASS
+expert_layout_test: PASS
+expert_profile_save_test: PASS
+ffmpeg_abi_test: PASS
+ffmpeg_load_test: PASS
+file_expert_source_test: PASS
+full_replay_test: PASS
+gdn_buffers_test: PASS
+gguf_reader_test: PASS
+gguf_split_test: PASS
+gpu_memory_plan_test: PASS
+gpu_select_test: PASS
+grammar_guard_test: PASS
+grammar_llama_accept_test: PASS
+grammar_llama_parser_test: PASS
+grammar_llama_schema_test: PASS
+grammar_llama_state_test: PASS
+grammar_schema_test: PASS
+grammar_test: PASS
+image_loan_test: PASS
+iq1s_parity_cpu: PASS
+iq4nl_evex_test: PASS
+iq_avx2_test: PASS
+iq_avx512_test: PASS
+iq_parity_fixtures: PASS
+kv_q4_layout_test: PASS
+layout_check_test: PASS
+load_summary_test: PASS
+loan_moves_test: PASS
+log_test: PASS
+logit_bias_test: PASS
+logprobs_test: PASS
+mapped_file_large_test: PASS
+mapped_file_test: PASS
+migration_tests: PASS
+mistral5_adapt_swap_test: PASS
+mistral5_adapter_vision_test: PASS
+mistral5_batch_logits_view_test: PASS
+mistral5_conversation_store_test: PASS
+mistral5_draft_log_flag_test: PASS
+mistral5_draft_vocab_test: PASS
+mistral5_expert_group_test: PASS
+mistral5_expert_slot_cache_test: PASS
+mistral5_fp8_cache_test: PASS
+mistral5_gdp_window_guard_test: PASS
+mistral5_graph_plan_test: PASS
+mistral5_grouped_moe_parity_test: PASS
+mistral5_host_kv_test: PASS
+mistral5_mxfp4_decoder_test: PASS
+mistral5_mxfp8_pack_test: PASS
+mistral5_parked_cells_test: PASS
+mistral5_shared_kv_cpu_test: PASS
+mistral5_sparse_bypass_test: PASS
+mistral5_topk_key_test: PASS
+mistral5_verify_state_test: PASS
+mistral5_vision_decode_test: PASS
+mmvf_multi_if_guard_test: PASS
+model_file_test: PASS
+model_layering: PASS
+mrope_positions_test: PASS
+mtp_drawn_law_test: PASS
+mtp_router_test: PASS
+mtp_vocab_test: PASS
+native_expert_parity_cpu_q2_K_q8_0: PASS
+native_expert_parity_cpu_q3_K_q8_0: PASS
+native_expert_parity_cpu_q6_K_q8_0: PASS
+native_expert_parity_q8k_quant: PASS
+nvfp4_cpu_rows_test: PASS
+nvfp4_format_test: PASS
+path_utf8_test: PASS
+pcie_probe_test: PASS
+pin_room_test: PASS
+pinned_shared_test: PASS
+placement_rank_test: PASS
+platform_compiler_test: PASS
+platform_cpu_test: PASS
+platform_file_write_test: PASS
+platform_memory_test: PASS
+platform_process_pipe_test: PASS
+platform_region_test: PASS
+platform_system_test: PASS
+ple_bf16_parity: PASS
+pool_affinity_test: PASS
+pool_native_test: PASS
+pool_stress: PASS
+ppl_gate_test: PASS
+prefill_gather_schedule_test: PASS
+prefill_ple_fixture: PASS
+prefill_weight_scratch: PASS
+prefix_anchor_test: PASS
+probe_derive_test: PASS
+probe_report_test: PASS
+prompt_chunks_test: PASS
+prompt_match_test: PASS
+prompt_parts_test: PASS
+protocol_lines_test: PASS
+protocol_test: PASS
+qsa_indexer_16x256_ref_test: PASS
+qsa_needs_index_query_test: PASS
+qsa_stream_split_test: PASS
+qwen35_draft_vocab_test: PASS
+qwen35_linear_types_test: PASS
+qwen35_mtp_levers_test: PASS
+ram_load_test: PASS
+reply_rows_test: PASS
+sampling_dist_tests: PASS
+shipped_profiles_test: PASS
+spec_sampling_law_test: PASS
+stage_rates_test: PASS
+start_refusal_test: PASS
+suffix_drafter_test: PASS
+telemetry_shm_test: PASS
+tokenizer_test: PASS
+tool_calls_tests: PASS
+video_test: PASS
+vision_mapped_identity_test: PASS
+vision_preprocess_test: PASS
+vision_resize_test: PASS
+vram_verdict_test: PASS

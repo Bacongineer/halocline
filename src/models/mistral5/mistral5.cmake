@@ -290,6 +290,10 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_sparse_bypass_gpu_test PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_sparse_bypass_gpu_test COMMAND mistral5_sparse_bypass_gpu_test)
   set_tests_properties(mistral5_sparse_bypass_gpu_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+  add_executable(mistral5_expert_resize_test tests/models/mistral5/expert_resize_test.cpp)
+  target_link_libraries(mistral5_expert_resize_test PRIVATE model_mistral5 warnings)
+  halo_gpu_test(NAME mistral5_expert_resize_test COMMAND mistral5_expert_resize_test)
+  set_tests_properties(mistral5_expert_resize_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
 
   # the adapter swap harness (Python, no GPU): its plan over synthetic swap lists
   find_package(Python3 COMPONENTS Interpreter QUIET)

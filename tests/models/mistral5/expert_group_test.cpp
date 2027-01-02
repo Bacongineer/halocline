@@ -25,6 +25,23 @@ void check(bool ok, const char* what) {
 int main() {
     using namespace halo::models::mistral5;
     {
+        AdaptVictims victims;
+        victims.configure({2113536, 2875392, 2113536, 2875392});
+        victims.add({0, 1, 0, 0, 1});
+        victims.add({0, 2, 1, 1, 1});
+        victims.prepare();
+        AdaptVictim v;
+        check(victims.take({5, 1, 2}, 1.5f, -1, v) && v.slot == 1, "large expert takes a matching slot");
+        check(!victims.take({5, 3, 2}, 1.5f, -1, v), "exhaustion stays local to a size class");
+        check(victims.take({4, 2, 2}, 1.5f, -1, v) && v.slot == 0, "small expert keeps its cold victim");
+        victims.clear();
+        victims.add({1, 1, 4, 1, 1});
+        victims.add({0, 2, 5, 3, 1});
+        victims.prepare();
+        check(!victims.take({2, 1, 2}, 1.5f, 3, v), "protect draft floor and usage margin");
+        check(victims.take({3, 1, 2}, 1.5f, 3, v) && v.slot == 4, "same-size victim remains eligible");
+    }
+    {
         std::vector<AdaptCandidate> candidates;
         for (int l = 0; l <= kMoeLayers; ++l)
             for (int e = 0; e < 61; ++e) candidates.push_back({1.5f + (float) ((e + 7 * l) % 11), l, e});
