@@ -62,6 +62,47 @@ struct AdaptVictim {
     }
 };
 
+// An exchange returns one RAM place of the incoming expert's size. Match
+// sizes so every outgoing expert has a reusable place in the next round.
+class AdaptVictims {
+public:
+    void configure(const std::vector<uint64_t>& bytes) {
+        classes_.resize(bytes.size());
+        groups_.clear();
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            const size_t first = std::find(bytes.begin(), bytes.begin() + i, bytes[i]) - bytes.begin();
+            if (first == i) {
+                classes_[i] = groups_.size();
+                groups_.emplace_back();
+            } else {
+                classes_[i] = classes_[first];
+            }
+        }
+    }
+
+    void clear() {
+        for (auto& g : groups_) g.clear();
+    }
+    void add(AdaptVictim v) { groups_[classes_[v.layer]].push_back(v); }
+    void prepare() {
+        for (auto& g : groups_) std::make_heap(g.begin(), g.end());
+    }
+    bool take(const AdaptCandidate& c, float margin, int protected_layer, AdaptVictim& v) {
+        auto& g = groups_[classes_[c.layer]];
+        while (!g.empty() && c.usage >= g.front().usage + margin) {
+            std::pop_heap(g.begin(), g.end());
+            v = g.back();
+            g.pop_back();
+            if (v.layer != protected_layer) return true;
+        }
+        return false;
+    }
+
+private:
+    std::vector<size_t> classes_;
+    std::vector<std::vector<AdaptVictim>> groups_;
+};
+
 // The first six Nano routers spread traffic across more experts. The drafter visits its layer repeatedly,
 // so keep a larger hot set there and let the adaptive tier trade slots when traffic changes.
 inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft, int draft_quota = 64) {
