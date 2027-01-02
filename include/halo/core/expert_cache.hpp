@@ -152,7 +152,7 @@ public:
     void evict(int64_t layer, int64_t expert);
     /// Publishes `(layer, expert)` at a caller-chosen slot within that layer's slot range.
     bool place(int64_t layer, int32_t slot, int64_t expert);
-    /// Publishes `(layer, expert)` at any valid slot; the caller owns slot assignment across layers.
+    /// Publishes `(layer, expert)` in a backed slot with sufficient capacity. The caller assigns slots across layers.
     bool place_global(int64_t layer, int32_t slot, int64_t expert);
 
     /// Publish a same-layer replacement after its slot copy has completed.
@@ -176,10 +176,9 @@ public:
     ///
     /// Spreading the slots evenly over layers is worth far more than letting a few layers take them all.
     ///
-    /// With this on, layer `l` may only use slots `[l*q, (l+1)*q)` where `q = slots()/n_layers`, the last
-    /// layer taking the remainder.  **EVICTION IS STILL ABSENT** - the property the comment above calls
-    /// deliberate is preserved exactly; only WHICH slot a layer may take changes.  Default off, so every
-    /// caller that predates this flag is bit-for-bit unaffected.
+    /// Per-layer admission uses the live part of each layer's logical range. It never evicts.
+    /// Layered caches enable this mode and interleave the physical slots. Other caches divide the full
+    /// range equally by layer, with the last layer taking the remainder.
     void set_per_layer_admission(bool on) { per_layer_ = on; }
     bool per_layer_admission() const { return per_layer_; }
     /// The slot range layer `l` may admit into under per-layer admission.  Exposed so a test can check it.

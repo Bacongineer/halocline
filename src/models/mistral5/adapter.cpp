@@ -8,6 +8,7 @@
 #include "halo/model/flags.hpp"
 #include "halo/models/mistral5/options.hpp"
 #include "halo/models/mistral5/mistral_forms.hpp"
+#include "halo/platform/file.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
@@ -285,6 +286,11 @@ public:
 
     void fill_load_request(const program::CommonOptions& common, model::LoadRequest& req) const override {
         const Options& o = static_cast<const Options&>(common);
+        if (o.expert_profile.empty() && !o.expert_profile_save.empty()) {
+            uint64_t bytes = 0;
+            if (platform::file_size(o.expert_profile_save, bytes) && bytes > 0)
+                req.expert_profile = o.expert_profile_save;
+        }
         req.vision = o.vision;
         req.vision_in_engine = o.vision_in_engine;
         req.vision_weights = o.vision_weights;
